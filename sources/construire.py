@@ -11,7 +11,7 @@ import base64, os, re, shutil, subprocess, sys
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 ORDRE = ['engine.js', 'seed.js', 'ai.js', 'tests.js', 'store.js', 'app1.js', 'app2.js', 'app3.js', 'app4.js',
-         'ai_ui.js', 'books.js', 'extra.js', 'onboard.js', 'prod.js', 'app5.js']
+         'ai_ui.js', 'books.js', 'extra.js', 'onboard.js', 'prod.js', 'app5.js', 'sync.js']
 
 def lire(nom):
     with open(os.path.join(ICI, nom), encoding='utf-8') as f:

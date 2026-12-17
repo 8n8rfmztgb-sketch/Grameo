@@ -55,3 +55,13 @@ NETLIFY
 Le site servi est le dossier public/ (voir netlify.toml, aucune commande de build).
 Après une modification des sources : cd sources && python3 construire.py,
 puis copier sources/index.html, logo.jpg, mark.jpg et icon-180.png dans public/.
+
+COMPTE ET SYNCHRONISATION (Supabase, projet « Grameo »)
+- sources/sync.js : connexion par e-mail, envoi automatique après chaque modification, réception au retour
+  sur l'app, fonctionnement hors connexion, photos dans un dossier privé par utilisateur (vérifiées par empreinte).
+- Anti-écrasement : chaque envoi porte le numéro de révision connu ; si le serveur a changé, l'app demande
+  quelle version garder. Les 30 versions précédentes restent restaurables (Réglages → Versions précédentes).
+- Base : tables grameo_state et grameo_history, fonction grameo_save, dossier de photos grameo-photos ;
+  règles d'accès : chaque compte ne voit que ses données.
+- Dans Claude (artifact), la synchronisation est désactivée : les données restent sur l'appareil.
+- tests-navigateur/smoke6.py : plusieurs appareils, hors connexion, conflit, historique, photo altérée.

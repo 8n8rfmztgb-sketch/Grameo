@@ -1,0 +1,217 @@
+/* ===== Compte et synchronisation (Supabase) =====
+   Principe : l'appareil reste la source de travail (fonctionne hors connexion) ; chaque enregistrement
+   est envoyé au serveur avec le numéro de révision connu. Si le serveur a changé entre-temps,
+   rien n'est écrasé : l'utilisateur choisit quelle version garder. Les 30 versions précédentes
+   restent récupérables côté serveur. Photos : dossier privé <utilisateur>/<empreinte>, vérifiées. */
+const SB_URL = 'https://rhxioidmeffcqzazsxlv.supabase.co';
+const SB_KEY = 'sb_publishable_xE6k5-S7vd3xEim3hiSHQw_c8Vj1UuO'; // clé publique (accès limité par les règles de la base)
+const SB_LIB = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js';
+const SYNC_KEY = 'grameo.sync';
+const SY = { sb: null, user: null, status: 'off', msg: '', timer: null, busy: false, again: false, conflict: null, lib: 'loading' };
+let SYM = { uid: null, rev: 0, dirty: false, last: null, up: {} };
+try { const m = JSON.parse(localStorage.getItem(SYNC_KEY) || 'null'); if (m) SYM = Object.assign(SYM, m); } catch (e) { }
+const symSave = () => { try { localStorage.setItem(SYNC_KEY, JSON.stringify(SYM)); } catch (e) { } };
+const deviceName = () => { const u = navigator.userAgent; return /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Mac/.test(u) ? 'Mac' : /Windows/.test(u) ? 'PC Windows' : 'navigateur'; };
+const localEmpty = st => !st || !((st.recipes || []).length || (st.ings || []).length || (st.projects || []).length || (st.productions || []).length || (st.lots || []).length);
+const SYNC_LABEL = { off: 'Non connecté', idle: 'À jour', pending: 'Modifications en attente d’envoi', syncing: 'Synchronisation…', offline: 'Hors connexion : envoi au retour du réseau', error: 'Erreur de synchronisation', conflict: 'Choix nécessaire : deux versions différentes', unavailable: 'Synchronisation indisponible ici' };
+function setSync(st, msg) { SY.status = st; SY.msg = msg || ''; const el = $('#syncLine'); if (el) el.innerHTML = syncLineHTML(); }
+function syncLineHTML() { const c = { idle: 'g', error: 'r', conflict: 'r', offline: 'a', pending: 'a' }[SY.status] || ''; return `<span class="pill ${c}">${esc(SYNC_LABEL[SY.status] || SY.status)}</span>${SY.msg ? ` <span class="xs muted">${esc(SY.msg)}</span>` : ''}${SYM.last && SY.user ? `<span class="xs muted" style="display:block;margin-top:4px">Dernier envoi ou réception : ${esc(new Date(SYM.last).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}</span>` : ''}`; }
+
+function loadLib() {
+  return new Promise(res => {
+    if (window.supabase && window.supabase.createClient) return res(true);
+    const s = document.createElement('script'); s.src = SB_LIB; s.async = true;
+    s.onload = () => res(!!(window.supabase && window.supabase.createClient)); s.onerror = () => res(false);
+    document.head.appendChild(s); setTimeout(() => res(!!(window.supabase && window.supabase.createClient)), 12000);
+  });
+}
+async function syncInit() {
+  if (window.claude && !/netlify\.app$|^grameo\./.test(location.hostname)) { SY.lib = 'absent'; setSync('unavailable', 'Dans Claude, les données restent sur cet appareil.'); return; }
+  const ok = await loadLib();
+  if (!ok) { SY.lib = 'absent'; setSync('unavailable', 'Bibliothèque de connexion non chargée (réseau ou environnement).'); return; }
+  SY.lib = 'ok';
+  try { SY.sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }); }
+  catch (e) { SY.lib = 'absent'; setSync('unavailable', e.message); return; }
+  SY.sb.auth.onAuthStateChange((ev, session) => {
+    if (ev === 'INITIAL_SESSION') return;
+    const u = session && session.user;
+    if (ev === 'PASSWORD_RECOVERY') setTimeout(() => ACT.syncNewPwd(), 300);
+    if (u && (!SY.user || SY.user.id !== u.id)) { SY.user = u; setTimeout(() => syncPull('login'), 0); }
+    if (!u && ev === 'SIGNED_OUT') { SY.user = null; setSync('off'); if (R.v === 'settings') render(); }
+  });
+  try { const { data } = await SY.sb.auth.getSession(); if (data && data.session) { SY.user = data.session.user; await syncPull('start'); } else setSync('off'); }
+  catch (e) { setSync('error', 'Session illisible : reconnecte-toi.'); }
+  addEventListener('online', () => SY.user && syncPush());
+  addEventListener('offline', () => SY.user && setSync('offline'));
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && SY.user && !SY.busy && SY.status !== 'conflict') syncPull('retour'); });
+  if (R.v === 'settings') render();
+}
+/* appelé après chaque enregistrement local réussi */
+function syncDirty() {
+  SYM.dirty = true; symSave();
+  if (!SY.user || SY.status === 'conflict') return;
+  setSync(navigator.onLine === false ? 'offline' : 'pending');
+  clearTimeout(SY.timer); SY.timer = setTimeout(syncPush, 2500);
+}
+const flushLocal = () => { clearTimeout(saveT); try { localStorage.setItem(KEY, JSON.stringify(S)); STORE_OK = true; return true; } catch (e) { STORE_OK = false; return false; } };
+
+/* ---- photos ---- */
+const photoPath = h => SY.user.id + '/' + h;
+async function uploadPhotos() {
+  const hs = Object.keys(S.imgs || {}); let failed = 0, missing = 0;
+  SYM.up = SYM.up || {}; if (SYM.upUid !== SY.user.id) { SYM.up = {}; SYM.upUid = SY.user.id; }
+  for (const h of hs) {
+    if (SYM.up[h]) continue;
+    const b = await imgBlob(h).catch(() => null);
+    if (!b) { missing++; continue; }
+    const { error } = await SY.sb.storage.from('grameo-photos').upload(photoPath(h), b, { upsert: true, contentType: b.type || 'image/jpeg', cacheControl: '31536000' });
+    if (error) failed++; else { SYM.up[h] = 1; symSave(); }
+  }
+  return { failed, missing };
+}
+async function downloadPhotos(st) {
+  const hs = Object.keys((st && st.imgs) || {}); let ok = 0, failed = [];
+  for (const h of hs) {
+    try {
+      if (await idbGet('m:' + h)) { ok++; continue; }
+      const { data, error } = await SY.sb.storage.from('grameo-photos').download(photoPath(h));
+      if (error || !data) throw Error('absente');
+      if (await hashBlob(data) !== h) throw Error('empreinte différente');
+      await idbPut('m:' + h, data);
+      const u = URL.createObjectURL(data); try { const im = await loadImage(u); await idbPut('t:' + h, await encode(canvasFor(im, 320), .68)); } finally { URL.revokeObjectURL(u); }
+      if (!(await idbGet('m:' + h))) throw Error('écriture non vérifiée');
+      SYM.up[h] = 1; ok++;
+    } catch (e) { failed.push(h); }
+  }
+  symSave(); return { ok, failed };
+}
+
+/* ---- envoi ---- */
+async function syncPush(force) {
+  if (!SY.user || !SY.sb) return;
+  if (SY.status === 'conflict' && !force) return;
+  if (SY.busy) { SY.again = true; return; }
+  if (navigator.onLine === false) return setSync('offline');
+  SY.busy = true; setSync('syncing');
+  try {
+    if (!flushLocal()) throw Error('enregistrement local impossible');
+    const ph = await uploadPhotos();
+    const { data, error } = await SY.sb.rpc('grameo_save', { p_data: S, p_base: force != null ? force : (SYM.uid === SY.user.id ? SYM.rev : 0), p_device: deviceName() });
+    if (error) throw error;
+    const r = Array.isArray(data) ? data[0] : data;
+    if (!r) throw Error('réponse vide du serveur');
+    if (r.ok) {
+      SYM.uid = SY.user.id; SYM.rev = r.rev; SYM.dirty = false; SYM.last = Date.now(); symSave();
+      setSync(ph.failed ? 'error' : 'idle', ph.failed ? ph.failed + ' photo(s) non envoyée(s) : nouvel essai au prochain enregistrement.' : ph.missing ? ph.missing + ' photo(s) absente(s) de cet appareil.' : '');
+    } else { SY.busy = false; return syncPull('conflit'); }
+  } catch (e) {
+    const off = navigator.onLine === false || /fetch|network|Failed/i.test(e.message || '');
+    setSync(off ? 'offline' : 'error', off ? '' : (e.message || String(e)));
+  } finally {
+    SY.busy = false;
+    if (SY.again) { SY.again = false; if (SYM.dirty) setTimeout(syncPush, 500); }
+  }
+}
+/* ---- réception ---- */
+async function syncPull(why) {
+  if (!SY.user || !SY.sb) return;
+  if (SY.busy) { SY.again = true; return; }
+  if (navigator.onLine === false) return setSync('offline');
+  SY.busy = true; setSync('syncing');
+  let row;
+  try {
+    const { data, error } = await SY.sb.from('grameo_state').select('data,rev,device,updated_at').eq('user_id', SY.user.id).maybeSingle();
+    if (error) throw error; row = data;
+  } catch (e) { SY.busy = false; return setSync(/fetch|network|Failed/i.test(e.message || '') ? 'offline' : 'error', e.message); }
+  SY.busy = false;
+  const sameAcc = SYM.uid === SY.user.id;
+  if (!row) { // compte vide : on envoie ce qu'il y a sur l'appareil
+    SYM.uid = SY.user.id; SYM.rev = 0; symSave();
+    if (localEmpty(S)) { SYM.dirty = false; symSave(); return setSync('idle', 'Compte vide : tes prochaines saisies seront enregistrées en ligne.'); }
+    return syncPush(0);
+  }
+  if (sameAcc && row.rev === SYM.rev) { return SYM.dirty ? syncPush() : (SYM.last = Date.now(), symSave(), setSync('idle')); }
+  if ((sameAcc && !SYM.dirty && row.rev > SYM.rev) || (localEmpty(S) && !SYM.dirty) || (!sameAcc && localEmpty(S))) return adoptServer(row, why);
+  // deux versions différentes : on demande
+  SY.conflict = row; setSync('conflict'); conflictSheet(row, sameAcc);
+}
+async function adoptServer(row, why) {
+  const prev = JSON.stringify(S);
+  try { localStorage.setItem('grameo.v1.avant-synchro', prev); } catch (e) { }
+  S = row.data; normalizeState(); flushLocal();
+  SYM.uid = SY.user.id; SYM.rev = row.rev; SYM.dirty = false; SYM.last = Date.now(); symSave(); SY.conflict = null;
+  closeOnboard(); render();
+  setSync('syncing', 'Récupération des photos…');
+  const ph = await downloadPhotos(S); hydrate();
+  setSync(ph.failed.length ? 'error' : 'idle', ph.failed.length ? ph.failed.length + ' photo(s) n’ont pas pu être récupérées ou vérifiées.' : '');
+  if (why !== 'retour' || ph.failed.length) toast(why === 'retour' ? 'Données mises à jour depuis ' + (row.device || 'un autre appareil') : 'Données du compte chargées (' + (S.recipes || []).length + ' recette(s))');
+  if (R.v === 'settings') render();
+}
+function normalizeState() {
+  if (!S || !S.ings) S = seedState();
+  S.aiGen = S.aiGen || []; S.imgs = S.imgs || {}; S.books = S.books || []; S.trials = S.trials || []; S.markets = S.markets || []; S.lablog = S.lablog || [];
+  for (const p of S.productions || []) { p.taken = p.taken || []; p.pending = p.pending || []; p.regs = p.regs || []; p.status = p.status || 'validée'; if (p.costKnown == null) p.costKnown = true; }
+  for (const l of S.lots || []) if (l.lotNo == null) l.lotNo = '';
+}
+const stSummary = st => `${(st.recipes || []).length} recette(s), ${(st.ings || []).length} produit(s), ${(st.projects || []).length} projet(s), ${(st.productions || []).length} fabrication(s), ${Object.keys(st.imgs || {}).length} photo(s)`;
+function conflictSheet(row, sameAcc) {
+  const when = row.updated_at ? new Date(row.updated_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '—';
+  sheet('Deux versions différentes', () => `<p class="muted">${sameAcc ? 'Ton compte a été modifié depuis un autre appareil pendant que celui-ci avait des changements non envoyés.' : 'Cet appareil contient déjà des données, et ton compte aussi.'} Choisis la version à garder : l’autre est conservée en secours.</p>
+   <div class="panel" style="margin-top:10px"><b>Version en ligne</b><p class="sm muted" style="margin:4px 0 0">${esc(row.device || 'appareil inconnu')} · ${esc(when)}<br>${esc(stSummary(row.data || {}))}</p></div>
+   <div class="panel" style="margin-top:10px"><b>Version de cet appareil</b><p class="sm muted" style="margin:4px 0 0">${esc(deviceName())}<br>${esc(stSummary(S))}</p></div>
+   <p class="xs muted">La version écartée reste récupérable : en ligne dans « Versions précédentes », ou sur cet appareil jusqu’à la prochaine synchronisation.</p>
+   <div class="btns" style="margin-top:12px"><button class="btn" id="cfLocal">Garder cet appareil</button><button class="btn p" id="cfServer">Garder la version en ligne</button></div>`,
+    { mount: b => {
+      $('#cfServer', b).onclick = async () => { closeSheet(); await adoptServer(row, 'choix'); };
+      $('#cfLocal', b).onclick = async () => { closeSheet(); SY.conflict = null; SY.status = 'pending'; await syncPush(row.rev); if (SY.status === 'idle') toast('Version de cet appareil enregistrée en ligne'); };
+    } });
+}
+
+/* ---- écrans ---- */
+function syncPanel() {
+  if (SY.lib === 'absent') return `<div class="note a">Synchronisation en ligne indisponible ici : les données restent sur cet appareil. Elle fonctionne sur le site Graméo en ligne.</div>`;
+  if (!SY.user) return `<p class="sm muted">Connecte-toi pour retrouver tes recettes, stocks et photos sur tous tes appareils. Sans compte, tout reste sur cet appareil.</p>
+   <div class="btns"><button class="btn p" data-act="syncLogin">Se connecter</button><button class="btn" data-act="syncSignup">Créer un compte</button></div><div id="syncLine" style="margin-top:8px">${syncLineHTML()}</div>`;
+  return `<p class="sm" style="margin:0 0 6px"><b>${esc(SY.user.email || '')}</b> · ${esc(deviceName())}</p><div id="syncLine">${syncLineHTML()}</div>
+   <div class="btns" style="margin-top:10px"><button class="btn" data-act="syncNow">Synchroniser maintenant</button><button class="btn" data-act="syncHistory">Versions précédentes</button><button class="btn" data-act="syncLogout">Se déconnecter</button></div>`;
+}
+const authForm = (mode) => `<label class="f"><span>E-mail</span><input class="i" id="auE" type="email" autocomplete="email" inputmode="email"></label>
+  <label class="f"><span>Mot de passe${mode === 'up' ? ' (8 caractères minimum)' : ''}</span><input class="i" id="auP" type="password" autocomplete="${mode === 'up' ? 'new-password' : 'current-password'}"></label>
+  <div id="auMsg"></div>`;
+function needSb() { if (!SY.sb) { toast(SY.lib === 'loading' ? 'Connexion en préparation, réessaie dans un instant.' : 'Synchronisation indisponible ici.'); return false; } return true; }
+ACT.syncLogin = () => { if (!needSb()) return; closeOnboard();
+  sheet('Se connecter', () => `${authForm('in')}<div class="btns" style="margin-top:12px"><button class="btn" id="auForgot">Mot de passe oublié</button><button class="btn p" id="auGo">Se connecter</button></div>`,
+    { mount: b => {
+      $('#auGo', b).onclick = async () => { const e = val('auE').trim(), p = val('auP'); if (!e || !p) return authMsg('Saisis ton e-mail et ton mot de passe.');
+        $('#auGo', b).disabled = true; const { error } = await SY.sb.auth.signInWithPassword({ email: e, password: p }); $('#auGo', b).disabled = false;
+        if (error) return authMsg(/confirm/i.test(error.message) ? 'Adresse pas encore confirmée : ouvre le lien reçu par e-mail.' : /Invalid login/i.test(error.message) ? 'E-mail ou mot de passe incorrect.' : error.message);
+        closeSheet(); toast('Connecté'); };
+      $('#auForgot', b).onclick = async () => { const e = val('auE').trim(); if (!e) return authMsg('Saisis d’abord ton e-mail.');
+        const { error } = await SY.sb.auth.resetPasswordForEmail(e, { redirectTo: location.origin + location.pathname }); authMsg(error ? error.message : 'Si un compte existe, un e-mail de réinitialisation vient d’être envoyé.', !error); };
+    } }); };
+ACT.syncSignup = () => { if (!needSb()) return; closeOnboard();
+  sheet('Créer un compte', () => `${authForm('up')}<p class="xs muted">Tes données actuelles seront envoyées dans ce compte à la première connexion.</p><div class="btns" style="margin-top:12px"><button class="btn" data-act="sclose">Annuler</button><button class="btn p" id="auGo">Créer le compte</button></div>`,
+    { mount: b => $('#auGo', b).onclick = async () => { const e = val('auE').trim(), p = val('auP'); if (!/^\S+@\S+\.\S+$/.test(e)) return authMsg('Adresse e-mail invalide.'); if (p.length < 8) return authMsg('8 caractères minimum.');
+      $('#auGo', b).disabled = true; const { data, error } = await SY.sb.auth.signUp({ email: e, password: p, options: { emailRedirectTo: location.origin + location.pathname } }); $('#auGo', b).disabled = false;
+      if (error) return authMsg(/already/i.test(error.message) ? 'Un compte existe déjà avec cet e-mail : connecte-toi.' : error.message);
+      if (data && data.session) { closeSheet(); toast('Compte créé et connecté'); } else authMsg('Compte créé. Ouvre le lien de confirmation reçu par e-mail, puis reviens te connecter.', true); } }); };
+function authMsg(t, ok) { const m = $('#auMsg'); if (m) m.innerHTML = `<div class="note ${ok ? 'g' : 'r'}" style="margin-top:6px">${esc(t)}</div>`; }
+ACT.syncNewPwd = () => sheet('Nouveau mot de passe', () => `<label class="f"><span>Nouveau mot de passe (8 caractères minimum)</span><input class="i" id="auP" type="password" autocomplete="new-password"></label><div id="auMsg"></div><div class="btns" style="margin-top:12px"><button class="btn p" id="auGo">Enregistrer</button></div>`,
+  { mount: b => $('#auGo', b).onclick = async () => { const p = val('auP'); if (p.length < 8) return authMsg('8 caractères minimum.'); const { error } = await SY.sb.auth.updateUser({ password: p }); if (error) return authMsg(error.message); closeSheet(); toast('Mot de passe modifié'); } });
+ACT.syncNow = () => SYM.dirty ? syncPush() : syncPull('manuel');
+ACT.syncLogout = () => ask('Se déconnecter ?', SYM.dirty ? 'Attention : des modifications n’ont pas encore été envoyées. Elles restent sur cet appareil et partiront à ta prochaine connexion.' : 'Tes données restent sur cet appareil. La synchronisation s’arrête jusqu’à ta prochaine connexion.', 'Se déconnecter', async () => { await SY.sb.auth.signOut(); SY.user = null; setSync('off'); render(); });
+ACT.syncHistory = async () => {
+  const { data, error } = await SY.sb.from('grameo_history').select('id,rev,device,saved_at').order('id', { ascending: false }).limit(30);
+  if (error) return toast('Historique indisponible : ' + error.message);
+  sheet('Versions précédentes', () => data.length ? `<p class="sm muted">Les 30 dernières versions remplacées. Restaurer une version la renvoie en ligne comme version actuelle (l’actuelle passe dans l’historique).</p>
+    <table class="t"><tbody>${data.map(v => `<tr><td>${esc(new Date(v.saved_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}<br><span class="xs muted">${esc(v.device || '')} · révision ${v.rev}</span></td><td class="n"><button class="btn sm" data-act="syncRestore" data-id="${v.id}">Restaurer</button></td></tr>`).join('')}</tbody></table>`
+    : '<p class="muted">Aucune version précédente pour l’instant.</p>');
+};
+ACT.syncRestore = el => ask('Restaurer cette version ?', 'Tes données actuelles seront remplacées sur cet appareil et en ligne. Elles resteront récupérables dans cet historique.', 'Restaurer', async () => {
+  const { data, error } = await SY.sb.from('grameo_history').select('data').eq('id', +el.dataset.id).maybeSingle();
+  if (error || !data) return toast('Version introuvable.');
+  const prev = JSON.stringify(S); S = data.data; normalizeState(); save(); render(); closeSheet();
+  const ph = await downloadPhotos(S); hydrate();
+  toast(ph.failed.length ? 'Version restaurée · ' + ph.failed.length + ' photo(s) indisponible(s)' : 'Version restaurée', () => { S = JSON.parse(prev); save(); render(); });
+});
+syncInit();

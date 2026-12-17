@@ -30,11 +30,13 @@ function showOnboard() {
   <div class="w"><img src="logo.jpg" alt="Logo Graméo"><h1>Graméo</h1><p style="letter-spacing:.14em;text-transform:uppercase;font-size:12.5px;margin:0 0 28px">Ton savoir-faire, au gramme près.</p>
   <input id="obN" placeholder="Ton prénom" autocomplete="given-name" value="${esc(S.settings.name || '')}"><div class="seg" id="obM"><button aria-pressed="${S.settings.mode !== 'pro'}" data-m="perso">Usage personnel</button><button aria-pressed="${S.settings.mode === 'pro'}" data-m="pro">Activité pro</button></div>
   <button class="btn" id="obGo" style="background:#fff7ea;color:#5c3416;border:0;margin-top:22px">Commencer</button><button class="btn" id="obEx" style="background:transparent;color:#fff7ea;border:1px solid rgb(255 236 205/.45)">Commencer avec un exemple</button>
+  <button class="btn" id="obAcc" style="background:transparent;color:#fff7ea;border:0;text-decoration:underline;margin-top:6px">J’ai déjà un compte : me connecter</button>
   <p class="xs" style="margin-top:18px">Tu pourras changer ces choix dans Réglages.</p></div>`;
   document.body.appendChild(el);
   $$('#obM button', el).forEach(b => b.onclick = () => { S.settings.mode = b.dataset.m; $$('#obM button', el).forEach(x => x.setAttribute('aria-pressed', x === b)); });
   const fin = () => { S.settings.name = $('#obN', el).value.trim(); S.settings.onboarded = true; save(); };
   $('#obGo', el).onclick = () => { fin(); closeOnboard(); render(); };
+  $('#obAcc', el).onclick = () => ACT.syncLogin();
   $('#obEx', el).onclick = () => { fin(); commit('Exemple chargé', () => loadExample(), false); closeOnboard(); go('home'); };
 }
 function closeOnboard() { const el = $('#onb'); if (el) el.remove(); }

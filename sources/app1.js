@@ -37,7 +37,7 @@ const recName = id => (E.rec(S, id) || {}).name || '?';
 
 /* ---- sauvegarde & annulation ---- */
 let saveT;
-function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); STORE_OK = true; } catch (e) { STORE_OK = false; toast('Sauvegarde locale impossible : exporte tes données (Réglages).'); } }, 150); }
+function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); STORE_OK = true; if (typeof syncDirty === 'function') syncDirty(); } catch (e) { STORE_OK = false; toast('Sauvegarde locale impossible : exporte tes données (Réglages).'); } }, 150); }
 function commit(label, fn, undoable = true) {
   const prev = undoable ? JSON.stringify(S) : null;
   try { fn(); } catch (e) { toast(e.message || 'Action impossible'); return false; }
