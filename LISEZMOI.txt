@@ -1,0 +1,57 @@
+GRAMÉO — prototype (design caramel) : page, sources, reconstruction et tests
+
+CONTENU
+- index.html ............ la page opérationnelle ; à servir avec logo.jpg, mark.jpg et icon-180.png (dossier sources/) à côté.
+- index-autonome.html ... la même page, logos intégrés : s'ouvre seule dans un navigateur.
+- sources/ .............. tous les fichiers sources + construire.py (script de reconstruction) + build.sh.
+- tests-navigateur/ ..... tests automatisés dans Chrome (Playwright).
+
+RECONSTRUIRE
+  cd sources
+  python3 construire.py        (ou : bash build.sh)
+→ régénère sources/index.html et sources/index-autonome.html.
+Python 3 suffit, sans dépendance. Si Node.js est installé, le script vérifie aussi la syntaxe
+et lance les 28 scénarios du moteur ; il s'arrête en erreur si l'un échoue.
+
+ORDRE D'ASSEMBLAGE
+head.html + <script> : engine.js, seed.js, ai.js, tests.js, store.js, app1.js, app2.js, app3.js, app4.js,
+ai_ui.js, books.js, extra.js, onboard.js, prod.js, app5.js.
+
+TESTS
+1. Moteur (Node) : lancés par construire.py. 28 scénarios :
+   A–M cahier des charges ; N–W audit précédent ; et pour cet audit :
+   X  allergènes récursifs via les préparations (instantané historique conservé, données inconnues signalées)
+   Y  correction d'un coût de lot propagée aux fabrications dépendantes, sans toucher au stock
+   Y2 régularisation propagée aux dépendantes, sans nouvelle déduction
+   Z  coût du projet calculé aux mêmes dates que les courses
+   AA contrôle d'un fichier de sauvegarde (photos manquantes, manifeste incohérent, entrées invalides)
+2. verifier.js : vérifications de l'audit ChatGPT (index.html dans le même dossier).
+3. Navigateur : pip install playwright && playwright install chromium, puis
+   python3 tests-navigateur/smoke5.py   (sauvegarde/restauration des photos, propagation, allergènes)
+   smoke2/3/4.py (parcours complets), overflow.py (largeurs 320/375/390 px), migr.py (anciennes données).
+   Construire d'abord (sources/index.html).
+
+CHANGEMENTS DE CETTE VERSION
+- Allergènes d'une fabrication : calculés à partir des lots réellement consommés, y compris à travers
+  les préparations intermédiaires (récursif). Chaque lot garde l'instantané de ses allergènes au moment
+  de la fabrication : modifier une fiche produit plus tard ne réécrit pas l'historique. Origine inconnue
+  (ancienne fabrication, préparation sans trace) : allergènes de la recette utilisés et signalés comme incertains.
+- Corrections propagées : renseigner un prix de lot, régulariser ou recalculer une fabrication met à jour
+  le coût et le statut de toutes les fabrications qui ont utilisé sa préparation, en cascade, sans aucune
+  nouvelle déduction de stock.
+- Coût d'un projet : même simulation que les courses (date propre à chaque préparation, lots datés, DLC).
+- Sauvegarde : chaque photo est relue et vérifiée par son empreinte ; un manifeste indique photos
+  attendues, incluses, manquantes. La date de dernière sauvegarde n'est mise à jour que si le fichier
+  est réellement enregistré et complet. Hors de Claude (navigateur seul), le téléchargement est lancé
+  puis Graméo demande de confirmer que le fichier est bien arrivé : rien n'est compté sans réponse.
+- Restauration : contrôle du fichier avant tout (photos manquantes, manifeste incohérent), confirmation
+  affichant ce qui sera restauré, chaque photo écrite puis relue et vérifiée, bilan « réussie » ou
+  « incomplète » avec le nombre exact, bouton pour revenir aux données précédentes.
+
+Données : même clé de stockage (grameo.v1) et migration automatique ; aucune donnée existante n'est perdue.
+- Nouveau logo (monogramme G) : logo-source.png est l'original ; logo.jpg, mark.jpg et icon-180.png (icône écran d'accueil iPhone) en sont tirés.
+
+NETLIFY
+Le site servi est le dossier public/ (voir netlify.toml, aucune commande de build).
+Après une modification des sources : cd sources && python3 construire.py,
+puis copier sources/index.html, logo.jpg, mark.jpg et icon-180.png dans public/.

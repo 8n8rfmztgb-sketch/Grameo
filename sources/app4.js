@@ -1,0 +1,311 @@
+/* ===== Assistant, mode magasin, photos, fabrication ===== */
+let PENDING = []; // actions proposées par l’assistant, en attente de confirmation
+VIEWS.assistant = () => {
+  afterRender.push(() => { if (S.chat.length) scrollTo({ top: document.body.scrollHeight }); });
+  const sug = ['Combien me reste-t-il de chocolat ?', 'J’ai acheté 2 kg de farine à 1,80 €', 'Mon sucre est terminé', 'J’ai utilisé 300 g de chocolat', 'Combien me coûte le Number Cake ?', 'Adapte mon fraisier pour 30 personnes', 'Où acheter le sucre moins cher ?', 'Organise demain', 'Prépare mes courses'];
+  return `<style>.chat{display:flex;flex-direction:column;gap:10px;margin-top:6px}.msg{max-width:86%;padding:11px 14px;border-radius:18px;font-size:15.5px;white-space:pre-wrap}.msg.u{align-self:flex-end;background:var(--ch);color:var(--bg);border-bottom-right-radius:6px}.msg.a{align-self:flex-start;background:var(--sf);box-shadow:var(--sh);border-bottom-left-radius:6px}
+   .act{align-self:flex-start;max-width:92%;border:1px solid var(--ln);background:var(--fl2);border-radius:16px;padding:12px 14px}.act b{display:block}.compose{position:sticky;bottom:calc(76px + env(safe-area-inset-bottom));display:flex;gap:8px;padding:10px 0;background:var(--bg)}@media(min-width:1000px){.compose{bottom:0}}
+   .avt{width:54px;height:54px}</style>
+  <div class="hd"><div style="display:flex;gap:14px;align-items:center"><img src="mark.jpg" alt="" class="avt" style="border-radius:16px;box-shadow:0 4px 12px -4px rgb(60 30 10/.45)"><div><h1 style="font-size:40px">Assistant</h1><p>${SAMPLE ? '<span class="chip ai" style="white-space:normal">Claude · lit tes données Graméo</span>' : '<span class="chip sim" style="white-space:normal">Moteur local par mots-clés · pas d’IA</span>'}</p></div></div>${S.chat.length ? '<button class="lnk" data-act="clearChat">Effacer</button>' : ''}</div>
+  <div class="chat" id="chatBox">${S.chat.length ? '' : `<div class="msg a">Je connais tes stocks, prix, recettes et projets. Je propose des actions, et rien n’est modifié sans ta confirmation.</div>`}
+  ${S.chat.map(m => m.role === 'act' ? actCard(m) : `<div class="msg ${m.role === 'user' ? 'u' : 'a'}">${esc(m.text)}</div>`).join('')}<div id="typing"></div></div>
+  <div class="hscroll" style="margin-top:14px">${sug.map(s => `<button class="chip" style="padding:8px 12px;cursor:pointer;border:0;font-size:13.5px" data-act="say" data-t="${esc(s)}">${esc(s)}</button>`).join('')}</div>
+  <form class="compose" id="chatF"><input class="i" id="chatIn" placeholder="Écris ou dicte une demande…" autocomplete="off"><button class="btn p" aria-label="Envoyer">${ico('send')}</button></form>
+  <p class="xs muted">Les calculs viennent du moteur de Graméo, jamais de chiffres inventés. ${SAMPLE ? 'Les réponses de Claude utilisent ta limite d’utilisation.' : ''}</p>`;
+};
+function actCard(m) {
+  const a = m.act;
+  return `<div class="act"><span class="chip ${a.status === 'fait' ? 'g' : a.status === 'annulé' ? 'r' : 'a'}">${a.status === 'fait' ? 'Appliqué' : a.status === 'annulé' ? 'Annulé' : 'À confirmer'}</span><b style="margin-top:6px">${esc(a.title)}</b><span class="sm muted">${esc(a.detail || '')}</span>
+  ${a.status === 'attente' ? `<div class="btns" style="margin-top:10px">${(a.choices || [['ok', 'Confirmer']]).map(([k, l]) => `<button class="btn ${k === 'no' ? '' : 'p'}" style="min-height:40px" data-act="actDo" data-id="${a.id}" data-k="${k}">${esc(l)}</button>`).join('')}<button class="btn" style="min-height:40px" data-act="actDo" data-id="${a.id}" data-k="no">Annuler</button></div>` : ''}</div>`;
+}
+function pushAct(act) { act.id = E.uid('a'); act.status = 'attente'; S.chat.push({ role: 'act', act }); }
+const numFr = s => parseFloat(String(s).replace(',', '.'));
+const toBaseQty = (n, u, ing) => { u = (u || '').toLowerCase(); if (u === 'kg' || u === 'l') return n * 1000; if (u === 'cl') return n * 10; if (u === 'mg') return n / 1000; if (!u && ing && ing.unit !== 'pc' && n < 20) return n * 1000; return n; };
+function localAssistant(t) {
+  const n = String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, ' ').replace(/[^a-z0-9%.,]/g, ' ').replace(/([a-z])[.,]/g, '$1 ').replace(/\s+/g, ' ').trim(); let m;
+  const findI = s => E.findIng(S, s.replace(/\b(de|du|des|d|le|la|les|mon|ma|mes)\b/g, ' '))[0];
+  if ((m = n.match(/achete (\d+(?:[ .,]\d+)?) ?(kg|g|l|ml|cl|paquets?|x)? ?(?:de |d )?(.+?) (?:a|pour) (\d+(?:[.,]\d+)?)/))) {
+    const ing = findI(m[3]); if (!ing) return `Je ne trouve pas « ${m[3]} » dans ta bibliothèque. Crée le produit dans Stocks, puis redis-le-moi.`;
+    const ref = E.favRef(S, ing.id), qty = /paquet|x/.test(m[2] || '') ? numFr(m[1]) * ref.size : toBaseQty(numFr(m[1].replace(' ', '.')), m[2], ing), price = numFr(m[4]), packs = qty / ref.size;
+    pushAct({ kind: 'buy', refId: ref.id, qty, price, title: `Achat : ${q(qty, ing.unit)} de ${ing.name}`, detail: `Référence ${ref.name}. ${eur(price)} : est-ce le prix total ou le prix par ${ing.unit === 'pc' ? 'pièce' : ing.unit === 'g' ? 'kg' : 'litre'} ?`, choices: [['total', 'Prix total ' + eur(price)], ['unit', eur(price) + perUnitLabel(ing.unit) + ' → ' + eur(price * qty / (ing.unit === 'pc' ? 1 : 1000))]], packs });
+    return 'Je prépare l’entrée en stock. Précise le type de prix pour éviter une erreur.';
+  }
+  if ((m = n.match(/(?:mon|ma|mes|le|la|les) (.+?) (?:est|sont) (?:termine|terminee|termines|fini|finie|vide)/))) {
+    const ing = findI(m[1]); if (!ing) return `Je ne trouve pas « ${m[1]} ».`;
+    pushAct({ kind: 'zero', ingId: ing.id, title: `${ing.name} terminé`, detail: `Le stock passe de ${q(E.stock(S, ing.id), ing.unit)} à 0, avec un mouvement de correction traçable.` }); return 'À confirmer ci-dessous.';
+  }
+  if ((m = n.match(/(?:utilise|consomme|pris) (\d+(?:[.,]\d+)?) ?(kg|g|l|ml|cl)? ?(?:de |d )?(.+)/))) {
+    const ing = findI(m[3]); if (!ing) return `Je ne trouve pas « ${m[3]} ».`;
+    const qty = toBaseQty(numFr(m[1]), m[2] || (ing.unit === 'pc' ? '' : 'g'), ing);
+    pushAct({ kind: 'use', ingId: ing.id, qty, title: `Utilisation de ${q(qty, ing.unit)} de ${ing.name}`, detail: `Stock actuel ${q(E.stock(S, ing.id), ing.unit)}. Déduction par lots (${ing.perish ? 'FEFO' : 'FIFO'}), hors projet.` }); return 'À confirmer ci-dessous.';
+  }
+  if ((m = n.match(/il me reste (\d+(?:[.,]\d+)?) ?(kg|g|l|ml)? ?(?:de |d )?(.+)/))) {
+    const ing = findI(m[3]); if (!ing) return `Je ne trouve pas « ${m[3]} ».`; const qty = toBaseQty(numFr(m[1]), m[2] || 'g', ing);
+    pushAct({ kind: 'set', ingId: ing.id, qty, title: `Corriger ${ing.name} à ${q(qty, ing.unit)}`, detail: `Stock théorique ${q(E.stock(S, ing.id), ing.unit)}.` }); return 'À confirmer ci-dessous.';
+  }
+  if ((m = n.match(/(?:difference|compare|comparer)s? (?:entre )?(?:la |le |ma |mon )?(.+?) et (?:la |le |ma |mon |celle )?(.+?)\s*\??$/))) {
+    const a = findAnyRecipe(m[1]), b = findAnyRecipe(m[2]);
+    if (!a || !b) return 'Je n’ai pas reconnu les deux recettes. Ouvre une fiche et utilise « Comparer ».';
+    return compSummary([compItem(a), compItem(b)]);
+  }
+  if ((m = n.match(/adapte (?:mon |ma |le |la )?(.+?) pour (\d+)/))) {
+    const r = S.recipes.map(x => ({ x, s: E.match(m[1], x.name) })).filter(x => x.s).sort((a, b) => b.s - a.s)[0]; if (!r) return 'Recette introuvable.'; const rr = r.x;
+    if (!rr.portions) return `${rr.name} n’a pas de nombre de parts : utilise le calculateur par poids ou dimensions.`;
+    const f = +m[2] / rr.portions, c = E.recipeCost(S, rr.id, f);
+    RF[rr.id] = f; return `${rr.name} pour ${m[2]} parts : facteur ×${nf(f, 3)} (${rr.portions} → ${m[2]}).\n` + rr.lines.map(l => `• ${l.type === 'r' ? recName(l.id) : ingName(l.id)} : ${q(l.qty * f, l.type === 'r' ? 'g' : E.ing(S, l.id).unit)}`).join('\n') + `\nCoût matières : ${eur(c.total)}. La fiche est ouverte à ce facteur dans Recettes.`;
+  }
+  if (/assez de/.test(n) && (m = n.match(/assez de (.+?) pour (.+)/))) {
+    const ing = findI(m[1]); const r = S.recipes.map(x => ({ x, s: E.match(m[2].replace(/^(deux|2) /, ''), x.name) })).filter(x => x.s).sort((a, b) => b.s - a.s)[0];
+    if (!ing || !r) return 'Je n’ai pas reconnu l’ingrédient ou la recette.'; const mult = /deux|2/.test(m[2]) ? 2 : 1;
+    const need = (E.expand(S, r.x.id, mult).ing[ing.id] || 0), av = E.stock(S, ing.id) - E.reserved(S, ing.id);
+    return `${r.x.name} ×${mult} demande ${q(need, ing.unit)} de ${ing.name}. Disponible (hors réservations) : ${q(av, ing.unit)}. ${av >= need ? 'C’est suffisant.' : 'Il manque ' + q(need - av, ing.unit) + '.'}`;
+  }
+  if (/reste|stock|combien.*(de|d )/.test(n) && !/coute|cout/.test(n)) {
+    const words = n.replace(/combien|me|reste|t il|il|de|d|du|en|stock|ai je|j ai|encore/g, ' ').trim(); const ing = findI(words);
+    if (ing) { const st = E.stock(S, ing.id), res = E.reserved(S, ing.id); return `${ing.name} : ${q(st, ing.unit)} en stock, ${q(res, ing.unit)} réservés, ${q(st - res, ing.unit)} disponibles. Besoin des projets à venir : ${q(E.allNeeds(S).ing[ing.id] || 0, ing.unit)}.`; }
+  }
+  if (/coute|cout|prix de revient/.test(n)) {
+    const p = S.projects.map(x => ({ x, s: E.match(n.replace(/combien|me|coute|cout|le|la|ce|mon|gateau/g, ' '), x.name) })).filter(x => x.s).sort((a, b) => b.s - a.s)[0];
+    const r = S.recipes.map(x => ({ x, s: E.match(n.replace(/combien|me|coute|cout|le|la|ce|mon/g, ' '), x.name) })).filter(x => x.s).sort((a, b) => b.s - a.s)[0];
+    if (r && (!p || r.s >= p.s)) { const c = E.recipeCost(S, r.x.id); return `${r.x.name} : ${eur(c.total)} de matières${r.x.portions ? ', soit ' + eur(c.total / r.x.portions) + ' la part' : ''}${c.missing.length ? ' (prix manquant : ' + c.missing.map(ingName).join(', ') + ')' : ''}.`; }
+    if (p) { const f = projFull(p.x); return `${p.x.name} : matières ${eur(f.food)}, fournitures ${eur(f.supplies)}, coût complet ${eur(f.complete)}, ${eur(f.perPortion)} par part. Dépense en magasin à prévoir : ${eur(E.projectSpend(S, p.x))}.`; }
+  }
+  if (/moins cher|ou acheter/.test(n)) {
+    const ing = findI(n.replace(/ou|acheter|moins|cher|le|la|les/g, ' ')); if (!ing) return 'Pour quel ingrédient ?';
+    const rs = E.refsOf(S, ing.id).map(r => [r, perKgOf(r)]).sort((a, b) => a[1] - b[1]);
+    return `${ing.name}, d’après tes relevés :\n` + rs.map(([r, k]) => `• ${r.store} · ${r.name} : ${eur(k)}${perUnitLabel(ing.unit)} (relevé ${fd(E.lastPrice(r).date)})`).join('\n') + '\nCe ne sont pas des prix en direct.';
+  }
+  if (/courses/.test(n)) { const rows = E.shopping(S).filter(r => r.missing > 0); return rows.length ? `À acheter pour tes projets (${eur(rows.reduce((a, r) => a + (r.spend || 0), 0))}) :\n` + rows.map(r => `• ${r.packs} × ${r.ref.name} (${r.ref.store})`).join('\n') + '\nLa liste interactive est dans Projets › Courses.' : 'Tes stocks couvrent tous tes projets.'; }
+  if (/demain|organise|aujourd/.test(n)) {
+    const d = /aujourd/.test(n) ? E.today() : E.addDays(E.today(), 1); const ts = []; for (const p of E.activeProjects(S)) for (const t of p.tasks) if (t.day === d && !t.done) ts.push(`• ${t.t} (${p.name})`);
+    return ts.length ? `${fdl(d)} :\n${ts.join('\n')}` : `Rien de prévu ${/aujourd/.test(n) ? 'aujourd’hui' : 'demain'}. Le prochain projet est « ${(E.activeProjects(S)[0] || {}).name || '—'} ».`;
+  }
+  if (/devis/.test(n)) { const p = E.activeProjects(S)[0]; if (p) { pushAct({ kind: 'quote', projectId: p.id, title: `Créer un devis pour « ${p.name} »`, detail: 'Lignes et prix proposés à partir des coûts et de ton taux de marque visé, modifiables en brouillon.' }); return 'À confirmer ci-dessous.'; } }
+  return 'Je comprends surtout : stocks restants, achats (« j’ai acheté 2 kg de farine à 1,80 € »), utilisations, produits terminés, coûts, adaptations de recettes, comparaisons de prix, courses, planning et devis.';
+}
+function applyAct(a, k) {
+  if (k === 'no') { a.status = 'annulé'; return; }
+  if (a.kind === 'buy') { const ref = E.ref(S, a.refId), ing = E.ing(S, ref.ingId); const total = k === 'unit' ? a.price * a.qty / (ing.unit === 'pc' ? 1 : 1000) : a.price; E.buy(S, a.refId, { packs: a.qty / ref.size, total }); }
+  if (a.kind === 'zero') E.correct(S, a.ingId, 0, 'produit terminé');
+  if (a.kind === 'use') { const c = E.consume(S, a.ingId, a.qty, { type: 'utilisation perso' }); if (c.short) toast('Stock insuffisant : ' + q(c.short, E.ing(S, a.ingId).unit) + ' signalés comme manquants.'); }
+  if (a.kind === 'set') E.correct(S, a.ingId, a.qty, 'déclaration assistant');
+  if (a.kind === 'price') E.recordPrice(S, a.refId, a.price, 'relevé', { src: 'assistant' });
+  if (a.kind === 'quote') { const x = makeQuote(E.proj(S, a.projectId)); setTimeout(() => go('quote', x.id), 50); }
+  a.status = 'fait';
+}
+async function sendChat(text, extra) {
+  if (!text.trim()) return;
+  S.chat.push({ role: 'user', text }); if (S.chat.length > 60) S.chat = S.chat.slice(-60); save(); render();
+  if (!SAMPLE) { S.chat.push({ role: 'assistant', text: extra ? extra + '\n\nPour l’effet sur la texture et le goût, l’analyse par Claude n’est pas disponible ici.' : localAssistant(text) }); save(); render(); return; }
+  $('#typing').innerHTML = '<div class="msg a">…</div>';
+  const tools = [
+    { name: 'lire_donnees', description: 'Lit les données de Graméo. sujet: stocks | projets | recettes | courses | prix | planning', inputSchema: { type: 'object', properties: { sujet: { type: 'string' } }, required: ['sujet'] }, execute: ({ sujet }) => dataFor(sujet) },
+    { name: 'calculer_recette', description: 'Calcule les quantités et le coût exact d’une recette multipliée par un facteur', inputSchema: { type: 'object', properties: { recette: { type: 'string' }, facteur: { type: 'number' } }, required: ['recette', 'facteur'] }, execute: ({ recette, facteur }) => { const r = S.recipes.map(x => ({ x, s: E.match(recette, x.name) })).filter(x => x.s).sort((a, b) => b.s - a.s)[0]; if (!r) throw new Error('recette inconnue'); const c = E.recipeCost(S, r.x.id, facteur); return { recette: r.x.name, facteur, lignes: r.x.lines.map(l => ({ nom: l.type === 'r' ? recName(l.id) : ingName(l.id), quantite: E.r2(l.qty * facteur), unite: l.type === 'r' ? 'g' : E.ing(S, l.id).unit })), cout_matieres_eur: E.r2(c.total) }; } },
+    { name: 'comparer_recettes', description: 'Compare deux ou trois recettes (tes recettes, livres ou idées IA) par leurs noms ; renvoie les quantités ramenées à 1 kg et les écarts calculés', inputSchema: { type: 'object', properties: { recettes: { type: 'array', items: { type: 'string' } } }, required: ['recettes'] }, execute: ({ recettes }) => { const items = recettes.map(findAnyRecipe).filter(Boolean).map(compItem); if (items.length < 2) throw new Error('recettes introuvables'); return compSummary(items); } },
+    { name: 'proposer_action', description: 'Propose une modification que l’utilisateur devra confirmer. type: achat (ingredient, quantite en g/ml/pièces, prix_total_eur) | utilisation (ingredient, quantite) | termine (ingredient) | corriger_stock (ingredient, quantite) | devis (projet)', inputSchema: { type: 'object', properties: { type: { type: 'string' }, ingredient: { type: 'string' }, quantite: { type: 'number' }, prix_total_eur: { type: 'number' }, projet: { type: 'string' } }, required: ['type'] }, execute: a => proposeFromClaude(a) }
+  ];
+  const ctx = `Tu es l’assistant de Graméo, application de laboratoire de pâtisserie de l’utilisateur. Réponds en français, brièvement, avec unités métriques, euros et dates françaises. Date du jour : ${fdl(E.today())}. Utilise les outils pour lire les données et calculer : n’invente aucun chiffre. Pour toute modification, appelle proposer_action ; rien n’est appliqué sans confirmation. Si une demande est ambiguë (prix total ou unitaire, quantité réellement consommée), pose une question.`;
+  const hist = S.chat.filter(m => m.role !== 'act').slice(-10).map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }));
+  while (hist.length && hist[0].role !== 'user') hist.shift();
+  hist[hist.length - 1] = { role: 'user', content: ctx + '\n\nDemande : ' + text + (extra ? '\n\nComparaison calculée par Graméo (chiffres exacts, ne les modifie pas) :\n' + extra + '\nExplique en pâtissier l’effet probable de ces différences sur la texture, le goût, la tenue et la conservation, en distinguant hypothèses et certitudes.' : '') };
+  try {
+    const res = await SAMPLE(hist, { tools, modelTier: 'default' });
+    S.chat.push({ role: 'assistant', text: res.text || '…' });
+  } catch (e) {
+    S.chat.push({ role: 'assistant', text: (e && e.code === 'rate_limited' ? 'Limite d’utilisation atteinte. ' : 'Claude est indisponible. ') + 'Réponse du moteur local :\n' + localAssistant(text) });
+  }
+  save(); render();
+}
+function dataFor(s) {
+  s = E.norm(s);
+  if (/stock/.test(s)) return S.ings.filter(i => i.id !== 'eau').map(i => ({ ingredient: i.name, unite: i.unit, stock: E.r2(E.stock(S, i.id)), reserve: E.r2(E.reserved(S, i.id)), prix_reference: (() => { const r = E.favRef(S, i.id); return r ? { ref: r.name, magasin: r.store, prix: (E.lastPrice(r) || {}).price, par: q(r.size, r.unit), date: (E.lastPrice(r) || {}).date } : null; })() }));
+  if (/projet/.test(s)) return S.projects.map(p => { const f = projFull(p); return { nom: p.name, date: p.date, statut: p.status, parts: p.portions, budget: p.budget, cout_matieres: E.r2(f.food), cout_complet: E.r2(f.complete), depense_magasin: E.r2(E.projectSpend(S, p)), recettes: p.items.map(i => recName(i.recipeId) + ' ×' + i.factor) }; });
+  if (/recette/.test(s)) return S.recipes.filter(r => !r.archived).map(r => ({ nom: r.name, categorie: r.cat, base: r.base, rendement_g: r.yield, parts: r.portions, cout: E.r2(E.recipeCost(S, r.id).total) }));
+  if (/course/.test(s)) return E.shopping(S).filter(r => r.missing > 0).map(r => ({ ingredient: ingName(r.ingId), manque: E.r2(r.missing), paquets: r.packs, reference: r.ref && r.ref.name, depense: r.spend }));
+  if (/prix/.test(s)) return S.refs.map(r => ({ ref: r.name, ingredient: ingName(r.ingId), magasin: r.store, historique: r.prices.map(p => [p.date, p.price, p.kind]) }));
+  if (/planning|tache/.test(s)) return E.activeProjects(S).flatMap(p => p.tasks.map(t => ({ projet: p.name, jour: t.day, tache: t.t, fait: t.done })));
+  return { erreur: 'sujet inconnu' };
+}
+function proposeFromClaude(a) {
+  const ing = a.ingredient ? E.findIng(S, a.ingredient)[0] : null;
+  if (a.type === 'achat' && ing) { const ref = E.favRef(S, ing.id); pushAct({ kind: 'buy', refId: ref.id, qty: a.quantite, price: a.prix_total_eur, title: `Achat : ${q(a.quantite, ing.unit)} de ${ing.name}`, detail: `${ref.name} · ${eur(a.prix_total_eur)} au total`, choices: [['total', 'Confirmer']] }); }
+  else if (a.type === 'utilisation' && ing) pushAct({ kind: 'use', ingId: ing.id, qty: a.quantite, title: `Utilisation de ${q(a.quantite, ing.unit)} de ${ing.name}`, detail: 'Déduction par lots, hors projet.' });
+  else if (a.type === 'termine' && ing) pushAct({ kind: 'zero', ingId: ing.id, title: `${ing.name} terminé`, detail: 'Stock remis à zéro avec un mouvement traçable.' });
+  else if (a.type === 'corriger_stock' && ing) pushAct({ kind: 'set', ingId: ing.id, qty: a.quantite, title: `Corriger ${ing.name} à ${q(a.quantite, ing.unit)}`, detail: '' });
+  else if (a.type === 'devis') { const p = S.projects.map(x => ({ x, s: E.match(a.projet || '', x.name) })).sort((x, y) => y.s - x.s)[0]; if (p) pushAct({ kind: 'quote', projectId: p.x.id, title: `Créer un devis pour « ${p.x.name} »`, detail: '' }); }
+  else throw new Error('Action non reconnue ou ingrédient introuvable');
+  return 'Proposition affichée à l’utilisateur, en attente de sa confirmation.';
+}
+
+/* ---- mode magasin ---- */
+const SCANS = [];
+VIEWS.shop = () => {
+  const sel = SCANS.filter(s => s.cmp);
+  return `<div style="display:flex;align-items:center;gap:6px;margin-top:8px"><button class="ib" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button><span class="chip g">Mode magasin</span></div>
+  <div class="hd" style="margin-top:0"><div><h1>En rayon</h1><p>Photographie un produit et son étiquette. Rien n’entre en stock sans ton accord.</p></div></div>
+  <button class="btn p w" style="min-height:64px;font-size:17px" data-act="photo" data-mode="shop">${ico('cam')} Photographier un produit</button>
+  <div class="btns" style="margin-top:8px"><button class="btn" data-act="barcode">${ico('bar')} Code-barres</button><button class="btn" data-go="courses">${ico('cart')} Ma liste</button></div>
+  ${SCANS.length ? '' : `<div class="note" style="margin-top:14px">Essaie l’exemple simulé : <button class="lnk" data-act="demoScan" data-k="sucre">sucre Leclerc à 1,10 €</button> · <button class="lnk" data-act="demoScan" data-k="choco">pistoles 55 %</button> · <button class="lnk" data-act="demoScan" data-k="sucrecar">sucre Carrefour</button></div>`}
+  ${SCANS.slice().reverse().map(scanCard).join('')}
+  ${sel.length > 1 ? `<div class="sec"><h2>Comparaison</h2></div><div class="panel scroll"><table class="t"><thead><tr><th>Produit</th><th class="n">Prix</th><th class="n">€/kg ou L</th></tr></thead><tbody>${sel.sort((a, b) => a.kg - b.kg).map((s, i) => `<tr><td>${esc(s.name)}${i === 0 ? ' <span class="chip g">meilleur</span>' : ''}</td><td class="n">${eur(s.price)}</td><td class="n">${eur(s.kg)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+};
+function scanCard(s) {
+  const ref = E.ref(S, s.refId), ing = ref ? E.ing(S, ref.ingId) : null, i = SCANS.indexOf(s);
+  const prev = s.prev, evo = prev ? (s.price - prev.price) / prev.price : null;
+  const st = ing ? E.stock(S, ing.id) : null, need = ing ? (E.allNeeds(S).ing[ing.id] || 0) : 0;
+  const alts = ing ? E.refsOf(S, ing.id).filter(r => r.id !== s.refId && perKgOf(r) < s.kg) : [];
+  const np = E.activeProjects(S).find(p => ing && E.projectNeeds(S, p).ing[ing.id]);
+  return `<article class="panel" style="padding:16px;margin-top:14px;display:grid;gap:10px">
+   <div style="display:flex;gap:12px;align-items:center">${s.photo ? `<img src="${esc(s.photo)}" alt="" style="width:64px;height:64px;border-radius:12px;object-fit:cover">` : `<span class="av" style="width:64px;height:64px">${ico('cam')}</span>`}<div style="flex:1"><b style="font-size:17px">${esc(s.name)}</b><div class="sm muted">${esc(s.store || '')}${s.sim ? ' · <span class="chip sim">simulation</span>' : s.ai ? ' · <span class="chip ai">analysé par Claude</span>' : ''}</div></div><div style="text-align:right"><b style="font:650 24px var(--ti)" class="num">${eur(s.price)}</b><div class="sm muted num">${eur(s.kg)}${ing ? perUnitLabel(ing.unit) : '/kg'}</div></div></div>
+   ${prev ? `<div class="note ${evo > 0.001 ? 'a' : evo < -0.001 ? 'g' : ''}">${evo > 0.001 ? `Ce produit a augmenté de ${nf(evo * 100, 1)} % depuis ton dernier relevé (${eur(prev.price)} le ${fd(prev.date)}).` : evo < -0.001 ? `En baisse de ${nf(-evo * 100, 1)} % depuis ton dernier relevé (${eur(prev.price)}).` : 'Prix identique à ton dernier relevé.'} ${ing ? `Il te reste ${q(st, ing.unit)} à domicile${need ? ` et tu as besoin de ${q(need, ing.unit)} pour tes projets${np ? ' (prochain : ' + np.name + ')' : ''}` : ''}.` : ''}</div>` : `<div class="note">${ref ? 'Premier relevé pour cette référence.' : 'Produit inconnu : il sera créé à l’enregistrement.'}</div>`}
+   ${alts.length ? `<div class="sm">Moins cher dans tes relevés : ${alts.map(r => `<b>${esc(r.store)}</b> ${esc(r.name)} à ${eur(perKgOf(r))}${perUnitLabel(r.unit)} (${fd(E.lastPrice(r).date)})`).join(' · ')}</div>` : ''}
+   ${s.done ? `<span class="chip g">${esc(s.done)}</span>` : `<div class="btns"><button class="btn" data-act="scanDo" data-i="${i}" data-k="price">Enregistrer le prix</button><button class="btn" data-act="scanDo" data-i="${i}" data-k="cmp">${s.cmp ? 'Retirer de la comparaison' : 'Comparer'}</button><button class="btn" data-act="scanDo" data-i="${i}" data-k="list">Ajouter aux courses</button><button class="btn s" data-act="scanDo" data-i="${i}" data-k="buy">Acheté, ajouter au stock</button></div>`}
+  </article>`;
+}
+const DEMO = {
+  sucre: { name: 'Sucre en poudre 1 kg', brand: 'Marque Repère', size: 1000, unit: 'g', price: 1.10, kgShown: 1.10, store: 'E.Leclerc', barcode: '3564700000017', promo: null, composition: 'Sucre', allergens: [], traces: [], unsure: [] },
+  choco: { name: 'Pistoles chocolat noir 55 % 1 kg', brand: 'Fournisseur pro', size: 1000, unit: 'g', price: 12.90, kgShown: 12.90, store: 'Metro', barcode: null, promo: null, composition: 'Pâte de cacao, sucre, beurre de cacao, émulsifiant : lécithine de soja', allergens: ['soja'], traces: ['lait'], unsure: ['barcode'] },
+  sucrecar: { name: 'Sucre semoule 1 kg', brand: 'Carrefour', size: 1000, unit: 'g', price: 1.09, kgShown: 1.09, store: 'Carrefour', barcode: null, promo: null, composition: null, allergens: [], traces: [], unsure: ['barcode', 'composition'] },
+  vanille: { name: 'Gousses de vanille Bourbon ×2', brand: 'Vahiné', size: 2, unit: 'pc', price: 4.95, kgShown: null, store: 'E.Leclerc', barcode: null, promo: '−20 % sur le 2e', composition: null, allergens: [], traces: [], unsure: ['barcode', 'composition', 'kgShown'] }
+};
+function matchRef(d) {
+  if (d.barcode) { const r = S.refs.find(x => x.barcode && x.barcode === d.barcode); if (r) return r; }
+  const ing = E.findIng(S, d.name)[0]; if (!ing) return null;
+  return E.refsOf(S, ing.id).find(r => E.norm(r.store) === E.norm(d.store) && Math.abs(r.size - d.size) < 1e-6) || null;
+}
+function addScan(d, flags) {
+  const ref = matchRef(d), prev = ref ? E.lastPrice(ref) : null;
+  SCANS.push(Object.assign({ refId: ref ? ref.id : null, prev, name: ref ? ref.name : d.name, price: d.price, kg: d.size ? d.price / d.size * (d.unit === 'pc' ? 1 : 1000) : null, store: d.store, data: d, photo: flags.photo || '' }, flags));
+}
+
+/* ---- photo : produit / ticket / recette ---- */
+let PH = null;
+function photoSheet(mode) {
+  PH = { mode, imgs: [], res: null, busy: false, sim: false, err: '' };
+  const title = { product: 'Photographier un produit', shop: 'Produit en rayon', ticket: 'Ticket ou facture', recipe: 'Photo de recette' }[mode];
+  sheet(title, photoBody);
+}
+function photoBody() {
+  const m = PH.mode, canAI = SAMPLE && SAMPLE_IMG;
+  if (PH.res) return m === 'ticket' ? ticketReview() : m === 'recipe' ? recipeReview(PH.res) : productReview();
+  return `<p class="muted sm">${m === 'ticket' ? 'Ticket papier, ticket numérique, facture ou bon de livraison.' : m === 'recipe' ? 'Recette imprimée, manuscrite ou capture d’écran.' : 'Plusieurs photos possibles : emballage, étiquette de prix, composition. Elles sont regroupées en une seule fiche.'}</p>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">${PH.imgs.map((im, i) => `<div style="position:relative"><img src="${im.url}" alt="" style="width:92px;height:92px;object-fit:cover;border-radius:14px"><button class="ib" style="position:absolute;top:-8px;right:-8px;width:30px;height:30px;background:var(--sf);box-shadow:var(--sh)" data-act="phRm" data-i="${i}" aria-label="Retirer">${ico('trash')}</button></div>`).join('')}
+   <button class="btn" style="width:92px;height:92px;flex-direction:column;font-size:12.5px" data-act="phAdd">${ico('cam')}Ajouter</button></div>
+  ${PH.err ? `<div class="note r">${esc(PH.err)}</div>` : ''}
+  <div class="note ${canAI ? 'g' : 'a'}">${canAI ? 'Analyse réelle par Claude : seuls les éléments visibles sont extraits, les champs incertains sont signalés. Utilise ta limite d’utilisation.' : 'Analyse d’image indisponible dans cet environnement. Le bouton ci-dessous charge un exemple simulé : ta photo n’est pas lue.'}</div>
+  <div class="btns" style="margin-top:12px">${canAI ? `<button class="btn p" data-act="phAnalyze" ${PH.imgs.length && !PH.busy ? '' : 'disabled'}>${PH.busy ? 'Analyse en cours…' : 'Analyser ' + PH.imgs.length + ' photo' + (PH.imgs.length > 1 ? 's' : '')}</button>` : ''}
+   ${m === 'ticket' ? `<button class="btn ${canAI ? '' : 'p'}" data-act="phSim">Exemple simulé de ticket</button>` : m === 'recipe' ? `<button class="btn ${canAI ? '' : 'p'}" data-act="phSim">Exemple simulé</button>` : Object.keys(DEMO).map(k => `<button class="btn ${canAI ? '' : 'p'}" data-act="phSim" data-k="${k}">Simulé : ${esc(DEMO[k].name.split(' ').slice(0, 3).join(' '))}</button>`).join('')}</div>`;
+}
+const PROMPTS = {
+  product: `Analyse ces photos d’UN produit alimentaire en magasin (emballage, étiquette de prix, composition). Réponds en JSON strict : {"name":string|null,"brand":string|null,"size":number|null,"unit":"g"|"ml"|"pc"|null,"price":number|null,"kgShown":number|null,"store":string|null,"barcode":string|null,"promo":string|null,"composition":string|null,"allergens":[string],"traces":[string],"unsure":[string]}. size = poids ou volume net dans l'unité (1 kg => 1000, "g"). kgShown = prix au kg ou au litre affiché. allergens/traces parmi: gluten, crustaces, oeufs, poissons, arachides, soja, lait, fruits_coque, celeri, moutarde, sesame, sulfites, lupin, mollusques. N’invente rien : null si non visible. Liste dans unsure les noms de champs incertains.`,
+  ticket: `Lis ce ticket de caisse ou cette facture. JSON strict : {"store":string|null,"date":"AAAA-MM-JJ"|null,"total":number|null,"lines":[{"label":string,"qty":number,"total":number,"discount":number|null}],"unsure":[string]}. total de ligne = montant payé après remise immédiate. N’invente rien ; null si illisible.`,
+  recipe: `Lis cette recette (une ou plusieurs photos de pages, dans l’ordre). JSON strict : {"name":string|null,"portions":number|null,"yield_g":number|null,"ingredients":[{"name":string,"qty":number|null,"unit":string|null}],"steps":[{"t":string,"min":number,"page":number,"box":[number,number,number,number]|null}]}. page = index de la photo (0 pour la première). box = zone [x, y, largeur, hauteur] en fractions de l’image (0 à 1) de la photo ou du schéma qui illustre l’étape, null s’il n’y en a pas. N’invente rien.`
+};
+async function analyzePhotos() {
+  PH.busy = true; PH.err = ''; refreshSheet();
+  try {
+    const p = PROMPTS[PH.mode === 'shop' ? 'product' : PH.mode];
+    let v; try { v = await SAMPLE.json(p, { images: PH.imgs.map(i => i.blob), modelTier: 'default' }); } catch (e) { if (e && (e.code === 'not_granted' || e.code === 'rate_limited')) throw e; const t = await SAMPLE(p + ' Réponds uniquement avec le JSON.', { images: PH.imgs.map(i => i.blob) }); v = JSON.parse(t.text.slice(t.text.indexOf('{'), t.text.lastIndexOf('}') + 1)); }
+    PH.res = normalizeRes(v); PH.sim = false; PH.ai = true;
+  } catch (e) { PH.err = e && e.code === 'rate_limited' ? 'Limite d’utilisation atteinte : réessaie plus tard ou utilise l’exemple simulé.' : 'Analyse impossible (' + ((e && e.message) || 'erreur') + '). Tu peux utiliser l’exemple simulé.'; }
+  PH.busy = false; refreshSheet();
+}
+function normalizeRes(v) {
+  v = v || {}; v.unsure = v.unsure || []; v.allergens = v.allergens || []; v.traces = v.traces || [];
+  if (PH.mode === 'ticket') { v.lines = (v.lines || []).map(l => Object.assign({ qty: 1 }, l)); return v; }
+  if (PH.mode === 'recipe') return v;
+  for (const k of ['name', 'brand', 'size', 'price', 'store', 'barcode']) if (v[k] == null && !v.unsure.includes(k)) v.unsure.push(k);
+  return v;
+}
+function productReview() {
+  const d = PH.res, uns = k => d.unsure.includes(k) || d[k] == null ? 'unc' : '';
+  const calcKg = d.price && d.size ? d.price / d.size * (d.unit === 'pc' ? 1 : 1000) : null, incoherent = calcKg && d.kgShown && Math.abs(calcKg - d.kgShown) / d.kgShown > .03;
+  const ref = matchRef(d), ing = ref ? E.ing(S, ref.ingId) : E.findIng(S, d.name || '')[0];
+  return `${PH.sim ? '<div class="note a"><b>Simulation</b> : réponse prédéfinie, ta photo n’a pas été analysée.</div>' : '<div class="note g">Analysé par Claude. Vérifie les champs surlignés.</div>'}
+  ${PH.imgs.length ? `<div style="display:flex;gap:8px;margin-top:10px">${PH.imgs.map(im => `<img src="${im.url}" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:10px">`).join('')}</div>` : ''}
+  <label class="f"><span>Nom</span><input class="i ${uns('name')}" id="pdN" value="${esc(d.name || '')}" placeholder="non visible"></label>
+  <div class="grid2"><label class="f"><span>Marque</span><input class="i ${uns('brand')}" id="pdB" value="${esc(d.brand || '')}" placeholder="non visible"></label><label class="f"><span>Magasin</span><input class="i ${uns('store')}" id="pdS" value="${esc(d.store || '')}" placeholder="non identifié"></label>
+  <label class="f"><span>Contenance</span><input class="i ${uns('size')}" inputmode="decimal" id="pdQ" value="${d.size ?? ''}"></label><label class="f"><span>Unité</span><select class="i" id="pdU">${['g', 'ml', 'pc'].map(u => `<option ${d.unit === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label>
+  <label class="f"><span>Prix affiché (€)</span><input class="i ${uns('price')}" inputmode="decimal" id="pdP" value="${d.price ?? ''}"></label><label class="f"><span>Prix au kg/L affiché</span><input class="i ${uns('kgShown')}" inputmode="decimal" id="pdK" value="${d.kgShown ?? ''}"></label>
+  <label class="f"><span>Code-barres</span><input class="i ${uns('barcode')}" inputmode="numeric" id="pdC" value="${esc(d.barcode || '')}" placeholder="non visible"></label><label class="f"><span>Promotion</span><input class="i" id="pdPr" value="${esc(d.promo || '')}" placeholder="aucune visible"></label></div>
+  <label class="f"><span>Composition</span><textarea class="i ${uns('composition')}" id="pdCo" placeholder="non visible">${esc(d.composition || '')}</textarea></label>
+  <div class="sm" style="margin-top:8px">Allergènes : ${d.allergens.length ? d.allergens.map(a => `<span class="chip r">${esc(a)}</span>`).join(' ') : '<span class="muted">aucun lu</span>'} · Traces : ${d.traces.length ? d.traces.map(a => `<span class="chip a">${esc(a)}</span>`).join(' ') : '<span class="muted">aucune lue</span>'}</div>
+  ${incoherent ? `<div class="note r" style="margin-top:10px">Incohérence : ${eur(d.price)} pour ${q(d.size, d.unit)} donne ${eur(calcKg)}/kg, l’étiquette indique ${eur(d.kgShown)}/kg. Vérifie le poids ou le prix.</div>` : calcKg ? `<div class="note g" style="margin-top:10px">Cohérence prix / poids / prix au kg vérifiée : ${eur(calcKg)}${d.unit === 'pc' ? '/pièce' : d.unit === 'g' ? '/kg' : '/L'}.</div>` : ''}
+  <label class="f"><span>Ingrédient générique</span><select class="i" id="pdI"><option value="">+ Nouvel ingrédient</option>${S.ings.map(i => `<option value="${i.id}" ${ing && ing.id === i.id ? 'selected' : ''}>${esc(i.name)}</option>`).join('')}</select></label>
+  ${ref ? `<div class="note g" style="margin-top:10px">Produit connu : <b>${esc(ref.name)}</b>. Sa fiche sera mise à jour, sans doublon.</div>` : '<div class="note" style="margin-top:10px">Nouvelle référence : elle sera créée sous l’ingrédient choisi.</div>'}
+  <div class="btns" style="margin-top:14px"><button class="btn" data-act="pdSave" data-k="price">Enregistrer le prix seulement</button><button class="btn" data-act="pdSave" data-k="list">Ajouter aux courses</button><button class="btn s" data-act="pdSave" data-k="buy">Acheté : ajouter au stock</button></div>
+  <p class="xs muted">Une photo en rayon n’est jamais un achat : seul le dernier bouton crée une entrée en stock.</p>`;
+}
+function readProductForm() {
+  const d = Object.assign({}, PH.res, { name: val('pdN').trim(), brand: val('pdB').trim(), store: val('pdS').trim(), size: numv('pdQ'), unit: val('pdU'), price: numv('pdP'), kgShown: numv('pdK'), barcode: val('pdC').trim() || null, promo: val('pdPr').trim(), composition: val('pdCo').trim() });
+  if (!d.name || !(d.size > 0) || !(d.price >= 0)) throw new Error('Nom, contenance et prix sont nécessaires.');
+  return d;
+}
+function saveProduct(d, ingId) {
+  let ref = matchRef(d);
+  if (!ref) {
+    if (!ingId) { const ni = ensureIng(d.name.replace(/\s*\d.*$/, '').replace(/\s*×.*$/, '') || d.name, d.unit); ingId = ni.id; for (const a of d.allergens) ni.alg[a] = 'P'; for (const a of d.traces) if (!ni.alg[a]) ni.alg[a] = 'T'; if (d.composition) ni.algDoc = true; }
+    ref = { id: E.uid('r'), ingId, name: d.name, brand: d.brand || '', store: d.store || '', size: d.size, unit: E.ing(S, ingId).unit, barcode: d.barcode || '', tag: '', prices: [], confirmedAt: '', composition: d.composition || '', promo: d.promo || '' };
+    S.refs.push(ref); const ing = E.ing(S, ingId); if (!ing.fav) ing.fav = ref.id;
+  } else { if (d.barcode && !ref.barcode) ref.barcode = d.barcode; if (d.composition) ref.composition = d.composition; }
+  return ref;
+}
+
+/* ---- ticket ---- */
+const SIM_TICKET = () => ({ store: 'E.Leclerc', date: E.today(), total: 20.75, unsure: ['lines.4.label'], lines: [{ label: 'SUCRE POUDRE MR 1KG', qty: 2, total: 2.20 }, { label: 'BEURRE DOUX MR 250G', qty: 2, total: 4.30 }, { label: 'FRAISES BARQ 500G', qty: 1, total: 4.00, discount: .50 }, { label: 'CREME LIQ 35% 1L', qty: 1, total: 4.35 }, { label: 'GOUSSES VANILLE X2', qty: 1, total: 5.90 }] });
+function parseSize(label) { const m = E.norm(label).match(/(\d+(?:[.,]\d+)?)\s*(kg|g|l|cl|ml)\b/); if (m) { const n = numFr(m[1]); return { size: toBaseQty(n, m[2]), unit: /l$|ml|cl/.test(m[2]) ? 'ml' : 'g' }; } const x = E.norm(label).match(/x\s?(\d+)/); return x ? { size: +x[1], unit: 'pc' } : null; }
+function prepTicket(t) {
+  t.lines.forEach(l => {
+    if (l.sel !== undefined) return;
+    const ing = E.findIng(S, l.label.replace(/\b(mr|barq|liq)\b/gi, ' ').replace(/\d\S*/g, ' ').replace(/\bx\b/gi, ' '))[0], sz = parseSize(l.label);
+    l.ingId = ing ? ing.id : ''; const refs = ing ? E.refsOf(S, ing.id) : [];
+    const same = refs.find(r => E.norm(r.store) === E.norm(t.store || '') && (!sz || Math.abs(r.size - sz.size) < 1e-6));
+    l.sel = same ? same.id : ing ? 'new' : 'newing'; l.size = sz ? sz.size : (same ? same.size : 1); l.unit = sz ? sz.unit : ing ? ing.unit : 'pc';
+    if (!ing) { const k = baseMatch(l.label.replace(/\d\S*/g, ' '), true); if (k) { l.newName = BASE_ING[k][0]; if (!sz) l.unit = BASE_ING[k][2]; } }
+  });
+}
+function ticketReview() {
+  const t = PH.res; prepTicket(t); const dup = t.store && t.date && t.total != null ? E.ticketDuplicate(S, t) : null;
+  const sum = t.lines.reduce((a, l) => a + (+l.total || 0), 0);
+  return `${PH.sim ? '<div class="note a"><b>Simulation</b> : ticket d’exemple prédéfini, ta photo n’a pas été lue.</div>' : '<div class="note g">Lu par Claude. Vérifie les lignes.</div>'}
+  <div class="grid3"><label class="f"><span>Magasin</span><input class="i ${t.store ? '' : 'unc'}" id="tkS" value="${esc(t.store || '')}" data-tk="store"></label><label class="f"><span>Date</span><input class="i ${t.date ? '' : 'unc'}" type="date" id="tkD" value="${esc(t.date || '')}" data-tk="date"></label><label class="f"><span>Total (€)</span><input class="i ${t.total != null ? '' : 'unc'}" inputmode="decimal" id="tkT" value="${t.total ?? ''}" data-tk="total"></label></div>
+  ${Math.abs(sum - (t.total || 0)) > .011 ? `<div class="note a" style="margin-top:10px">La somme des lignes (${eur(sum)}) diffère du total (${eur(t.total)}).</div>` : `<div class="note g" style="margin-top:10px">Somme des lignes conforme au total.</div>`}
+  ${dup === 'identique' ? '<div class="note r" style="margin-top:10px"><b>Ticket déjà importé</b> : même magasin, même date, même total. L’import est bloqué pour éviter une double entrée en stock.</div>' : dup === 'rapproche' ? '<div class="note a" style="margin-top:10px">Un achat saisi à la main existe à cette date pour ce montant. Vérifie qu’il ne s’agit pas du même avant de confirmer.</div>' : ''}
+  ${t.lines.map((l, i) => { const ing = E.ing(S, l.ingId); return `<div class="panel" style="padding:12px;margin-top:10px;box-shadow:none;border:1px solid var(--ln)"><div style="display:flex;justify-content:space-between;gap:8px"><b class="sm">${esc(l.label)}</b><b class="num">${eur(l.total)}</b></div>${l.discount ? `<span class="chip g">remise ${eur(l.discount)} déduite</span>` : ''}
+   <label class="f"><span>Correspondance</span><select class="i" id="tl${i}s" data-tl="${i}" data-k="sel">${ing ? E.refsOf(S, ing.id).map(r => `<option value="${r.id}" ${l.sel === r.id ? 'selected' : ''}>${esc(r.name)} · ${esc(r.store)}</option>`).join('') + `<option value="new" ${l.sel === 'new' ? 'selected' : ''}>+ Référence ${esc(t.store || '')} (${esc(ing.name)})</option>` : ''}<option value="newing" ${l.sel === 'newing' ? 'selected' : ''}>+ Nouveau produit</option><option value="skip" ${l.sel === 'skip' ? 'selected' : ''}>Ignorer (non alimentaire)</option></select></label>
+   <div class="grid2"><label class="f"><span>Paquets reçus</span><input class="i" inputmode="numeric" id="tl${i}q" value="${l.received || l.qty}" data-tl="${i}" data-k="received"></label><label class="f"><span>Contenance</span><input class="i" inputmode="decimal" id="tl${i}z" value="${l.size}" data-tl="${i}" data-k="size"></label></div>
+   ${l.sel === 'newing' ? `<label class="f"><span>Nom de l’ingrédient</span><input class="i" id="tl${i}n" value="${esc(l.newName || l.label.toLowerCase().replace(/^./, c => c.toUpperCase()))}" data-tl="${i}" data-k="newName"></label>` : ''}</div>`; }).join('')}
+  <button class="btn s w" style="margin-top:14px" data-act="tkConfirm" ${dup === 'identique' ? 'disabled' : ''}>Confirmer : achat, lots et prix payés</button>
+  <p class="xs muted">Offre « 2 achetés, 1 offert » : indique 3 paquets reçus, le prix net est réparti sur la quantité réellement reçue.</p>`;
+}
+
+/* ---- import de recette ---- */
+function parseRecipeText(txt) {
+  const out = { name: '', ingredients: [], steps: [] }; const lines = txt.split(/\n|,|;/).map(s => s.trim()).filter(Boolean);
+  for (const ln of lines) {
+    const m = ln.match(/^(\d+(?:[.,]\d+)?)\s*(kg|g|mg|ml|cl|l|L|feuilles?|pi[eè]ces?)?\s*(?:de |d’|d')?(.+)$/i);
+    if (m) out.ingredients.push({ name: m[3].trim(), qty: numFr(m[1]), unit: m[2] ? m[2].toLowerCase() : null });
+    else if (!out.name && ln.length < 60) out.name = ln.replace(/:$/, ''); else out.steps.push(ln);
+  }
+  return out;
+}
+function recipeReview(v) {
+  v.ingredients = v.ingredients || [];
+  v.ingredients.forEach(x => { if (x.ingId === undefined) { const i = E.findIng(S, x.name)[0]; x.ingId = i ? i.id : ''; } });
+  return `${PH && PH.sim ? '<div class="note a"><b>Simulation</b> : exemple prédéfini.</div>' : ''}
+  <label class="f"><span>Nom</span><input class="i" id="riN" value="${esc(v.name || '')}"></label><div class="grid2"><label class="f"><span>Ranger dans</span><select class="i" id="riDest">${destOptions(DEST).replace('<option value="newbook">+ Nouveau livre…</option>', '')}</select></label><label class="f"><span>Page</span><input class="i" id="riPg" placeholder="facultatif"></label></div>${PH && PH.imgs && PH.imgs.length ? `<p class="sm muted">${PH.imgs.length} page(s) gardée(s) en image compressée${(v.steps || []).some(t => t.box) ? ', avec la zone d’image de chaque étape' : ''}.</p>` : ''}<div class="grid2"><label class="f"><span>Parts</span><input class="i" inputmode="numeric" id="riP" value="${v.portions || ''}"></label><label class="f"><span>Rendement (g)</span><input class="i" inputmode="decimal" id="riY" value="${v.yield_g || ''}" placeholder="estimé si vide"></label></div>
+  <div class="list" style="margin-top:12px">${v.ingredients.map((x, i) => { const ing = E.ing(S, x.ingId); return `<div class="row" style="cursor:default"><span class="t"><b>${esc(x.qty ?? '?')} ${esc(x.unit || '')} ${esc(x.name)}</b><span>${ing ? '→ ' + esc(ing.name) + (E.ingUnitPrice(S, ing.id) != null ? ' · prix connu' : '') : '<span style="color:var(--am)">inconnu : à créer ou associer</span>'}</span></span><select class="i" style="max-width:170px" id="ri${i}" data-ri="${i}"><option value="">Choisir…</option>${S.ings.map(o => `<option value="${o.id}" ${o.id === x.ingId ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select></div>`; }).join('')}</div>
+  ${v.steps && v.steps.length ? `<p class="sm muted">${v.steps.length} étape(s) détectée(s).</p>` : ''}
+  <button class="btn p w" style="margin-top:12px" data-act="riSave">Vérifié : créer la recette</button><p class="xs muted">Ingrédients non associés : ils seront créés dans tes produits.</p>`;
+}
+
+function findAnyRecipe(name) {
+  const n = String(name || ''), lm = n.match(/(.+?) du livre (.+)/i), base = lm ? lm[1] : n.replace(/\b(perso|ia|idee ia)\b/gi, '');
+  let c = S.recipes.filter(r => !r.archived).map(r => ({ k: 'r:' + r.id, s: E.match(base, r.name), r }));
+  if (lm) c = c.filter(x => srcOf(x.r).type === 'livre' && E.match(lm[2], (bookOf(srcOf(x.r).bookId) || {}).title || ''));
+  else if (/\b(ia|idee)\b/i.test(n)) c = [];
+  else if (/perso|ma recette|mes recettes/i.test(n)) c = c.filter(x => srcOf(x.r).type === 'perso');
+  const ia = lm ? [] : aiAll().map(a => ({ k: 'a:' + a.id, s: E.match(base, a.name) * .99 }));
+  const best = c.concat(ia).filter(x => x.s > 0).sort((a, b) => b.s - a.s)[0];
+  return best ? best.k : null;
+}
