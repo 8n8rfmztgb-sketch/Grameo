@@ -87,7 +87,7 @@ if os.path.exists(dst): shutil.rmtree(dst)
 for p in sorted(used_imgs):
     os.makedirs(os.path.dirname(f'{dst}/{p[len("images/"):]}'), exist_ok=True); shutil.copy(f'{SRC}/{p}', f'{dst}/{p[len("images/"):]}')
 pack = {'version': 2, 'id': 'grameo-viennoiseries-v1', 'label': 'Viennoiseries : 41 recettes, 6 méthodes et le glossaire', 'collection': COL,
-        'book': {'id': 'bkmxrl0l05022r', 'title': 'Le grand livre de la vienoiserie'},
+        'book': {'id': 'bkmxrl0l05022r', 'title': 'Le grand livre de la vienoiserie', 'fixTitle': 'Le grand livre de la viennoiserie'},
         'glossary': {'entrees': glo['entrees'], 'note_materiel': glo.get('note_materiel')}, 'recipes': recipes}
 for x in recipes:
     if x.get('kind') == 'methode': x.pop('base', None)

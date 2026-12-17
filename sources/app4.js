@@ -188,7 +188,7 @@ function photoSheet(mode) {
 function photoBody() {
   const m = PH.mode, canAI = !!aiMode();
   if (PH.res) return m === 'ticket' ? ticketReview() : m === 'recipe' ? recipeReview(PH.res) : productReview();
-  return `<p class="muted sm">${m === 'ticket' ? 'Ticket papier, ticket numérique, facture ou bon de livraison.' : m === 'recipe' ? 'Recette imprimée, manuscrite ou capture d’écran.' : 'Plusieurs photos possibles : emballage, étiquette de prix, composition. Elles sont regroupées en une seule fiche.'}</p>
+  return `<p class="muted sm">${m === 'ticket' ? 'Ticket papier, ticket numérique, facture ou bon de livraison.' : m === 'recipe' ? 'Recette imprimée, manuscrite, capture d’écran ou scan PDF.' : 'Plusieurs photos possibles : emballage, étiquette de prix, composition. Elles sont regroupées en une seule fiche.'}</p>
   <div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">${PH.imgs.map((im, i) => `<div style="position:relative"><img src="${im.url}" alt="" style="width:92px;height:92px;object-fit:cover;border-radius:14px"><button class="ib" style="position:absolute;top:-8px;right:-8px;width:30px;height:30px;background:var(--sf);box-shadow:var(--sh)" data-act="phRm" data-i="${i}" aria-label="Retirer">${ico('trash')}</button></div>`).join('')}
    <button class="btn" style="width:92px;height:92px;flex-direction:column;font-size:12.5px" data-act="phAdd">${ico('cam')}Ajouter</button></div>
   ${PH.err ? `<div class="note r">${esc(PH.err)}</div>` : ''}

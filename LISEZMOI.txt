@@ -100,3 +100,12 @@ LIVRE NUMÉRISÉ (catalogue grameo-viennoiseries)
   page Glossaire dans Recettes → Outils. sources/catalog.js : affichage enrichi et import.
 - tests-navigateur/smoke9.py : import sur une copie des données, renvois, stocks, glossaire, persistance,
   import répété, remplacement et annulation.
+
+AJOUTS
+- « Voir la méthode » : sur les étapes qui citent un tourage (1 tour simple et 1 tour double, 2 tours doubles,
+  2 ou 3 tours simples), le beurrage, et sur le beurre de tourage ; la méthode s'ouvre par-dessus la recette
+  ou le mode fabrication, et l'on revient au même endroit. Le bouton retour garde la position de lecture.
+- Scans PDF (Notes ou Fichiers de l'iPhone) acceptés partout où l'on choisit une photo : chaque page devient
+  une image (pdf.js embarqué, public/vendor/, licence Apache 2.0 incluse ; 12 pages maximum par PDF).
+- Le titre du livre est corrigé à l'import (« viennoiserie »).
+- Le site principal s'ouvre sans compte Netlify ; seules les versions de test restent protégées.

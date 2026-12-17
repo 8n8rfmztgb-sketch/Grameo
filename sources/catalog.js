@@ -22,7 +22,7 @@ function linesHTML(r, f) {
     const up = E.ingUnitPrice(S, l.id);
     const qtxt = l.qs ? 'QS' : l.unk ? '?' : l.disp ? q(l.disp.qty * f, l.disp.unit) : q(qq, ing.unit);
     const sub = l.disp && !l.qs && !l.unk ? `<br><span class="xs muted">≈ ${q(qq, ing.unit)} pour les stocks</span>` : ing.pieceW && ing.unit === 'pc' && qq ? `<br><span class="xs muted">≈ ${q(qq * ing.pieceW, 'g')}</span>` : '';
-    out += `<div class="ln" data-go="ing" data-id="${l.id}" style="cursor:pointer"><span>${gloss(l.label || ing.name)}${sub}${note}${link}</span><span class="qq">${qtxt}</span><span class="cc">${l.qs || l.unk ? '—' : up == null ? 'prix ?' : eur(up * qq)}</span></div>`;
+    out += `<div class="ln" data-go="ing" data-id="${l.id}" style="cursor:pointer"><span>${gloss(l.label || ing.name)}${sub}${note}${link}${methodBtns(l.label || ing.name, r.id, ['methode_beurre'])}</span><span class="qq">${qtxt}</span><span class="cc">${l.qs || l.unk ? '—' : up == null ? 'prix ?' : eur(up * qq)}</span></div>`;
   }
   return `<style>.lgrp{padding:12px 16px 4px;font:700 12px/1.3 var(--tx, inherit);letter-spacing:.06em;text-transform:uppercase;color:var(--ca)}</style><div class="list">${out}</div>`;
 }
@@ -72,6 +72,7 @@ const catYield = lines => E.r2(lines.reduce((a, l) => { if (l.type === 'r') retu
 function importCatalog(pack) {
   const rep = { added: [], kept: [], warn: [], glossary: 0 };
   let book = pack.book && (S.books.find(b => b.id === pack.book.id) || S.books.find(b => E.norm(b.title) === E.norm(pack.book.title || '')));
+  if (book && pack.book && pack.book.fixTitle && book.title === pack.book.title) book.title = pack.book.fixTitle;
   if (!book && pack.book) { book = { id: E.uid('bk'), title: pack.book.title || 'Livre de viennoiserie', author: '', publisher: '', year: '', notes: '', cover: '' }; S.books.push(book); }
   if (pack.glossary) {
     const cur = S.glossary && S.glossary.entrees ? S.glossary : { livre: null, entrees: [] }, have = new Set(cur.entrees.map(e => e.id));
@@ -115,3 +116,33 @@ ACT.catReplace = async el => {
   el.closest('.row').querySelector('button').replaceWith(Object.assign(document.createElement('span'), { className: 'chip g', textContent: 'Remplacée' }));
   setTimeout(() => { migrateDataUrls().catch(() => { }); }, 6000); // après le délai d'annulation
 };
+
+/* ---- « Voir la méthode » : depuis une étape (recette ou mode fabrication) vers la fiche méthode ----
+   La méthode s'ouvre par-dessus, sans quitter la recette : à la fermeture on est au même endroit. */
+const MET_RULES = [
+  [/\b(1|un)\s+tour\s+simple\s+et\s+(1|un)\s+tour\s+double\b/i, 'methode_1ts1td', 'Tourage : 1 tour simple et 1 tour double'],
+  [/\b(2|deux)\s+tours\s+doubles\b/i, 'methode_2td', 'Tourage : 2 tours doubles'],
+  [/\b(3|trois)\s+tours\s+simples\b/i, 'methode_3ts', 'Tourage : 3 tours simples'],
+  [/\b(2|deux)\s+tours\s+simples\b/i, 'methode_2ts', 'Tourage : 2 tours simples'],
+  [/ench[âa]sser\s+le\s+beurre|\bbeurrage\b/i, 'methode_beurrage', 'Beurrage'],
+  [/\bbeurre\s+de\s+tourage\b(?!\s+en\s+d[ée]s)/i, 'methode_beurre', 'Préparation du beurre de tourage'],
+];
+function methodFind(k, name) { return S.recipes.find(r => !r.archived && r.kind === 'methode' && (r.ext === 'grameo-viennoiseries:' + k || E.norm(r.name) === E.norm(name))); }
+function methodsIn(text, selfId, kinds) {
+  const out = [];
+  for (const [re, k, name] of MET_RULES) { if (kinds && !kinds.includes(k)) continue; if (!re.test(String(text || ''))) continue; const m = methodFind(k, name); if (m && m.id !== selfId && !out.includes(m)) out.push(m); }
+  return out;
+}
+function methodBtns(text, selfId, kinds) {
+  const ms = methodsIn(text, selfId, kinds); if (!ms.length) return '';
+  return `<span style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">${ms.map(m => `<button type="button" class="chip a" style="cursor:pointer;border:0" data-act="seeMethod" data-id="${m.id}">${ico('book')} Voir la méthode : ${esc(m.name.replace(/^Tourage : /, ''))}</button>`).join('')}</span>`;
+}
+ACT.seeMethod = el => {
+  const m = E.rec(S, el.dataset.id); if (!m) return;
+  const from = el, y = scrollY, fy = $('#fabv') ? $('#fabv').scrollTop : null;
+  sheet(m.name, () => `${m.notes ? `<div class="note" style="white-space:pre-line">${gloss(m.notes)}</div>` : ''}
+    <div class="list" style="margin-top:12px">${(m.steps || []).map((s, i) => `<div style="padding:14px 16px;${i ? 'border-top:1px solid var(--ln)' : ''}"><div style="display:flex;gap:12px;align-items:flex-start"><span class="av" style="width:30px;height:30px;font-size:15px">${i + 1}</span><span style="flex:1">${gloss(s.t)}${s.min ? ` <span class="chip">${fmtMin(s.min)}</span>` : ''}</span></div>${s.img ? `<div style="margin:10px 0 0 42px">${stepImgHTML(s)}</div>` : ''}</div>`).join('')}</div>
+    <div class="btns" style="margin-top:14px"><button class="btn p" data-act="sclose">Revenir à la recette</button></div>`);
+  METH.back = { from, y, fy };
+};
+const METH = { back: null };

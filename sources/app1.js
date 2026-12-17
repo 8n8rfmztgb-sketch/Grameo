@@ -111,8 +111,8 @@ const ACT = {};
 let R = { v: 'home', id: null, sub: '' }; const HIST = [];
 const TABS = [['home', 'Accueil', 'home'], ['projects', 'Projets', 'proj'], ['recipes', 'Recettes', 'book'], ['stocks', 'Stocks', 'jar'], ['assistant', 'Assistant', 'chat']];
 const TAB_OF = { home: 'home', stats: 'home', prods: 'projects', projects: 'projects', project: 'projects', quote: 'projects', courses: 'projects', market: 'projects', marketday: 'projects', patterns: 'recipes', recipes: 'recipes', recipe: 'recipes', book: 'recipes', compare: 'recipes', calc: 'recipes', stocks: 'stocks', ing: 'stocks', shop: 'stocks', assistant: 'assistant', settings: '' };
-function go(v, id = null, sub = '') { if (R.v !== v || R.id !== id) HIST.push(R); R = { v, id, sub }; render(); scrollTo({ top: 0 }); }
-function back() { R = HIST.pop() || { v: 'home' }; render(); }
+function go(v, id = null, sub = '') { if (R.v !== v || R.id !== id) HIST.push(Object.assign({}, R, { y: scrollY })); R = { v, id, sub }; render(); scrollTo({ top: 0 }); }
+function back() { R = HIST.pop() || { v: 'home' }; const y = R.y || 0; delete R.y; render(); if (y) requestAnimationFrame(() => scrollTo(0, y)); }
 const VIEWS = {};
 function render() {
   $('#tabs').innerHTML = TABS.map(([v, l, i]) => `<button data-go="${v}" ${TAB_OF[R.v] === v ? 'aria-current="page"' : ''}>${ico(i)}<span>${l}</span></button>`).join('');
@@ -141,7 +141,7 @@ function refreshSheet(scrollTop) {
   if (s.opt.mount) try { s.opt.mount(b); } catch (e) { console.error(e); }
   hydrate(b);
 }
-function closeSheet() { SHEETS.length = 0; sheetOpen = false; $('#sheet').classList.remove('on'); $('#scrim').classList.remove('on'); }
+function closeSheet() { SHEETS.length = 0; sheetOpen = false; $('#sheet').classList.remove('on'); $('#scrim').classList.remove('on'); if (typeof METH !== 'undefined' && METH.back) { const b = METH.back; METH.back = null; if (b.from && document.body.contains(b.from)) b.from.focus({ preventScroll: true }); if (b.fy == null && Math.abs(scrollY - b.y) > 2) scrollTo(0, b.y); } }
 function sheetBack() { SHEETS.pop(); SHEETS.length ? refreshSheet(true) : closeSheet(); }
 
 let toastT;
@@ -165,7 +165,33 @@ function compress(file, max = 720, qual = .72) {
     img.onerror = () => rej(new Error('Image illisible (format HEIC ? essaie JPEG ou une capture).')); img.src = url;
   });
 }
-function pickFiles(accept, multiple) { return new Promise(res => { const inp = accept === 'image/*' ? $('#fileIn') : $('#fileAny'); inp.accept = accept; inp.multiple = !!multiple; inp.value = ''; inp.onchange = () => res([...inp.files]); inp.click(); }); }
+function pickRaw(accept, multiple) { return new Promise(res => { const inp = accept.startsWith('image/*') ? $('#fileIn') : $('#fileAny'); inp.accept = accept; inp.multiple = !!multiple; inp.value = ''; inp.onchange = () => res([...inp.files]); inp.click(); }); }
+/* les scans PDF (Notes ou Fichiers de l'iPhone) sont acceptés partout où l'on choisit une photo : chaque page devient une image */
+async function pickFiles(accept, multiple) {
+  if (accept !== 'image/*') return pickRaw(accept, multiple);
+  const fs = await pickRaw('image/*,application/pdf,.pdf', multiple), out = [];
+  for (const f of fs) {
+    if (!(f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''))) { out.push(f); continue; }
+    try { toast('Lecture du PDF…'); out.push(...await pdfPages(f, multiple ? 12 : 1)); }
+    catch (e) { toast('PDF illisible : ' + (e.message || 'erreur') + '. Envoie plutôt des photos.'); }
+  }
+  return out;
+}
+async function pdfPages(file, max) {
+  const lib = await import(new URL('vendor/pdf.min.mjs', location.href).href);
+  lib.GlobalWorkerOptions.workerSrc = new URL('vendor/pdf.worker.min.mjs', location.href).href;
+  const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise, out = [], n = Math.min(doc.numPages, max || 12);
+  for (let i = 1; i <= n; i++) {
+    const p = await doc.getPage(i), v0 = p.getViewport({ scale: 1 }), v = p.getViewport({ scale: Math.min(3, 2000 / Math.max(v0.width, v0.height)) });
+    const c = document.createElement('canvas'); c.width = Math.round(v.width); c.height = Math.round(v.height);
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    await p.render({ canvasContext: x, viewport: v }).promise;
+    const b = await new Promise(r => c.toBlob(r, 'image/jpeg', .88)); if (!b) throw new Error('page ' + i + ' non convertie');
+    out.push(new File([b], String(file.name || 'scan').replace(/\.pdf$/i, '') + '-p' + i + '.jpg', { type: 'image/jpeg' }));
+  }
+  if (doc.numPages > n) toast(doc.numPages + ' pages dans le PDF : seules les ' + n + ' premières sont prises.');
+  return out;
+}
 
 /* ---- statut des fonctions ---- */
 const orn = () => `<div class="orn" aria-hidden="true"><svg viewBox="0 0 46 10"><rect x="10" y="2" width="26" height="6" rx="3" fill="currentColor"/><rect x="1" y="3.6" width="9" height="2.8" rx="1.4" fill="currentColor"/><rect x="36" y="3.6" width="9" height="2.8" rx="1.4" fill="currentColor"/></svg></div>`;
