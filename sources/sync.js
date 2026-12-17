@@ -14,7 +14,7 @@ const symSave = () => { try { localStorage.setItem(SYNC_KEY, JSON.stringify(SYM)
 const deviceName = () => { const u = navigator.userAgent; return /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Mac/.test(u) ? 'Mac' : /Windows/.test(u) ? 'PC Windows' : 'navigateur'; };
 const localEmpty = st => !st || !((st.recipes || []).length || (st.ings || []).length || (st.projects || []).length || (st.productions || []).length || (st.lots || []).length);
 const SYNC_LABEL = { off: 'Non connecté', idle: 'À jour', pending: 'Modifications en attente d’envoi', syncing: 'Synchronisation…', offline: 'Hors connexion : envoi au retour du réseau', error: 'Erreur de synchronisation', conflict: 'Choix nécessaire : deux versions différentes', unavailable: 'Synchronisation indisponible ici' };
-function setSync(st, msg) { SY.status = st; SY.msg = msg || ''; if (st === 'idle') setTimeout(importPacks, 50); const el = $('#syncLine'); if (el) el.innerHTML = syncLineHTML(); }
+function setSync(st, msg) { SY.status = st; SY.msg = msg || ''; if (st === 'idle' || st === 'error') setTimeout(importPacks, 50); const el = $('#syncLine'); if (el) el.innerHTML = syncLineHTML(); }
 function syncLineHTML() { const c = { idle: 'g', error: 'r', conflict: 'r', offline: 'a', pending: 'a' }[SY.status] || ''; return `<span class="pill ${c}">${esc(SYNC_LABEL[SY.status] || SY.status)}</span>${SY.msg ? ` <span class="xs muted">${esc(SY.msg)}</span>` : ''}${SYM.last && SY.user ? `<span class="xs muted" style="display:block;margin-top:4px">Dernier envoi ou réception : ${esc(new Date(SYM.last).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}</span>` : ''}`; }
 
 function loadLib() {
@@ -138,7 +138,7 @@ async function syncPull(why) {
 async function adoptServer(row, why) {
   const prev = JSON.stringify(S);
   try { localStorage.setItem('grameo.v1.avant-synchro', prev); } catch (e) { }
-  S = row.data; normalizeState(); flushLocal();
+  S = row.data; normalizeState(); if (!localEmpty(S)) S.settings.onboarded = true; flushLocal();
   SYM.uid = SY.user.id; SYM.rev = row.rev; SYM.dirty = false; SYM.last = Date.now(); symSave(); SY.conflict = null;
   closeOnboard(); render();
   setSync('syncing', 'Récupération des photos…');
@@ -226,7 +226,12 @@ async function importPacks() {
     for (const p of idx.packs || []) {
       if (p.uid !== SY.user.id || S.settings.imports[p.id]) continue;
       const r2 = await fetch('imports/' + p.file, { cache: 'no-store' }); if (!r2.ok) continue;
-      const pack = await r2.json(), have = new Set(S.recipes.map(r => E.norm(r.name))); let n = 0;
+      const pack = await r2.json();
+      if (pack.version === 2) {
+        let rep; commit('Livre importé : ' + (pack.label || p.id), () => { rep = importCatalog(pack); S.settings.imports[p.id] = E.today(); }, false);
+        catReport(pack, rep); try { await migrateDataUrls(); } catch (e) { } continue;
+      }
+      const have = new Set(S.recipes.map(r => E.norm(r.name))); let n = 0;
       commit('Fiches ajoutées : ' + (pack.label || p.id), () => {
         for (const r of pack.recipes || []) if (!have.has(E.norm(r.name))) { S.recipes.push(Object.assign({}, r, { id: E.uid('rc') })); n++; }
         S.settings.imports[p.id] = E.today();

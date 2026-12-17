@@ -85,3 +85,18 @@ LECTURE DES PHOTOS (recettes, couvertures, produits, tickets)
 - Couverture de livre : titre, auteur, éditeur, année, seulement s'ils sont lisibles.
 - Plus aucun exemple simulé sur le site : « Remplir moi-même » si la lecture n'est pas possible.
 - tests-navigateur/smoke8.py.
+
+LIVRE NUMÉRISÉ (catalogue grameo-viennoiseries)
+- public/imports/grameo-viennoiseries-v1.json : 41 recettes + 2 pâtes de base tirées des recettes (partie pâte
+  du Croissant et de la Brioche à tête) + 6 méthodes (beurrage, tourages) + glossaire de 79 termes.
+  Photos : public/imports/viennoiserie/ et public/imports/tourage/. Construit par outils/build_catalogue.py.
+- Import unique, réservé au compte indiqué dans imports/index.json, dans le livre existant. Une fiche déjà
+  présente (même nom et même page de départ) est gardée telle quelle et signalée ; elle peut être remplacée
+  volontairement depuis le rapport, avec annulation.
+- Renvois : « fiche » → sous-recette si la quantité est en grammes, sinon lien ; « pâte seule » → pâte de base
+  dérivée (sans beurre de tourage ni finition) ; « au choix » → feuilletages à 5 tours (classique, rapide,
+  viennois ; l'inversé en fait 4) ; rognures → ingrédient distinct. QS et quantités inconnues restent inconnues.
+- sources/glossary.js : termes cliquables (ingrédients, étapes, notes, toutes fiches), fenêtre accessible,
+  page Glossaire dans Recettes → Outils. sources/catalog.js : affichage enrichi et import.
+- tests-navigateur/smoke9.py : import sur une copie des données, renvois, stocks, glossaire, persistance,
+  import répété, remplacement et annulation.

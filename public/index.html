@@ -24,6 +24,13 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-u
 h1,h2,h3{font-family:var(--ti);font-weight:600;letter-spacing:-.01em;margin:0;line-height:1.05}
 button,input,select,textarea{font:inherit;color:inherit}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.terme{font:inherit;font-weight:700;color:inherit;background:none;border:0;border-radius:0;padding:0;margin:0;min-height:0;min-width:0;line-height:inherit;display:inline;border-bottom:1.5px dotted currentColor;cursor:help;box-shadow:none;letter-spacing:inherit;text-transform:none}
+.terme:focus-visible{outline:2px solid var(--ca);outline-offset:2px;border-radius:3px}
+#glo{position:fixed;inset:0;z-index:95;display:flex;align-items:flex-end;justify-content:center}
+#glo .gloBack{position:absolute;inset:0;background:rgb(40 22 8/.45)}
+#glo .gloBox{position:relative;width:100%;max-width:560px;background:var(--sf);color:var(--ink);border-radius:26px 26px 0 0;padding:22px 20px calc(22px + env(safe-area-inset-bottom));box-shadow:0 -10px 40px rgb(40 22 8/.25)}
+#glo h2{margin:6px 0 8px;font:600 30px/1.1 var(--ti)}#glo p{margin:0 0 12px;line-height:1.5}
+@media(min-width:700px){#glo{align-items:center}#glo .gloBox{border-radius:26px}}
 </style>
 </head>
 <body>
@@ -1382,19 +1389,20 @@ VIEWS.recipe = () => {
   <div class="rh"><div class="im">${recArt(r)}<button class="ib bk" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button></div>
    <div>${srcChip(r)} <span class="chip">${esc(r.cat)}</span> ${r.base ? '<span class="chip g">Préparation de base</span>' : ''} <span class="chip">v${r.version}</span><h1 style="font-size:clamp(28px,6vw,40px);margin:10px 0 6px">${esc(r.name)}</h1>
    <p class="muted" style="margin:0">${r.kind === 'methode' ? 'Méthode de travail · ' + (r.steps || []).length + ' étape(s)' : q(E.effYield(r) * f, 'g') + (r.loss ? ' utiles (pertes ' + nf(r.loss, 1) + ' %)' : '')}${r.portions ? ' · ' + nf(r.portions * f, 1) + ' ' + PU(r) : ''}${r.dims ? ' · ' + esc(r.dims) : ''}${r.temp ? ' · ' + r.temp + ' °C' : ''}${r.times && r.times.active ? ' · ' + r.times.active + ' min actives' : ''}</p>
-  ${r.kind === 'methode' ? `<div class="sec"><h2>À retenir</h2><button class="lnk" data-act="editRecipe" data-id="${r.id}">Modifier</button></div>${r.notes ? `<div class="panel" style="padding:14px 16px;white-space:pre-line">${esc(r.notes)}</div>` : ''}` : `   <div class="kpis" style="margin-top:12px"><div class="kpi"><b>${eur(c.missing.length ? null : c.total)}</b><span>Coût matières${f !== 1 ? ' (×' + nf(f, 3) + ')' : ''}</span></div><div class="kpi"><b>${per == null ? eur(c.total / (r.yield * f) * 100) : eur(per)}</b><span>${per == null ? 'Pour 100 g' : 'Par ' + PU1(r)}</span></div></div></div></div>
+  ${r.kind === 'methode' ? `<div class="sec"><h2>À retenir</h2><button class="lnk" data-act="editRecipe" data-id="${r.id}">Modifier</button></div>${r.notes ? `<div class="panel" style="padding:14px 16px;white-space:pre-line">${gloss(r.notes)}</div>` : ''}` : `   <div class="kpis" style="margin-top:12px"><div class="kpi"><b>${eur(c.missing.length ? null : c.total)}</b><span>Coût matières${f !== 1 ? ' (×' + nf(f, 3) + ')' : ''}</span></div><div class="kpi"><b>${c.missing.length ? eur(null) : per == null ? eur(c.total / (r.yield * f) * 100) : eur(per)}</b><span>${per == null ? 'Pour 100 g' : 'Par ' + PU1(r)}</span></div></div></div></div>
   ${(() => { const ys = E.yieldStats(r); return ys ? `<div class="note" style="margin-top:12px;display:flex;gap:10px;align-items:center;justify-content:space-between"><span>Rendement constaté : ${nf(ys.avg * 100)} % du théorique sur ${ys.n} fabrication${ys.n > 1 ? 's' : ''}.</span>${Math.abs((1 - ys.avg) * 100 - (r.loss || 0)) > 1 && ys.avg < 1 ? `<button class="btn" style="min-height:40px" data-act="useLoss" data-id="${r.id}" data-v="${E.r2((1 - ys.avg) * 100)}">Utiliser ${nf((1 - ys.avg) * 100)} % de pertes</button>` : ''}</div>` : ''; })()}
   ${c.missing.length ? `<div class="note a" style="margin-top:12px;display:flex;gap:10px;align-items:center;justify-content:space-between"><span>Prix manquant : ${c.missing.map(ingName).join(', ')}.</span><button class="btn" style="min-height:40px" data-act="priceFill" data-id="${r.id}">Compléter</button></div>` : ''}${c.errors.length ? `<div class="note r" style="margin-top:12px">${c.errors.map(esc).join('<br>')}</div>` : ''}
   <div class="sec"><h2>Adapter</h2>${f !== 1 ? `<button class="lnk" data-act="rf" data-id="${r.id}" data-f="1">Revenir à ×1</button>` : ''}</div>
   <div class="seg scalegrid">${[.5, 1, 1.5, 2, 3].map(x => `<button aria-pressed="${Math.abs(f - x) < 1e-9}" data-act="rf" data-id="${r.id}" data-f="${x}">×${nf(x, 1)}</button>`).join('')}<button data-act="scaleRecipe" data-id="${r.id}">Adapter ${r.pu && r.pu !== 'parts' ? 'aux ' + PU(r) : 'aux parts'} ou au moule</button></div>
   <div class="sec"><h2>Ingrédients</h2><button class="lnk" data-act="editRecipe" data-id="${r.id}">Modifier</button></div>
-  <div class="list">${r.lines.map(l => { const qq = l.qty * f; if (l.type === 'r') { const sr = E.rec(S, l.id); const sc = E.recipeCost(S, l.id, qq / sr.yield); return `<div class="ln" data-go="recipe" data-id="${l.id}" style="cursor:pointer"><span><b>${esc(sr.name)}</b><br><span class="xs muted">Sous-recette · ${nf(qq / sr.yield * 100)} % du lot</span></span><span class="qq">${q(qq, 'g')}</span><span class="cc">${eur(sc.total)}</span></div>`; } const ing = E.ing(S, l.id), up = E.ingUnitPrice(S, l.id); return `<div class="ln" data-go="ing" data-id="${l.id}" style="cursor:pointer"><span>${esc(ing.name)}${ing.pieceW && ing.unit === 'pc' ? `<br><span class="xs muted">≈ ${q(qq * ing.pieceW, 'g')}</span>` : ''}</span><span class="qq">${q(qq, ing.unit)}</span><span class="cc">${up == null ? 'prix ?' : eur(up * qq)}</span></div>`; }).join('')}</div>
+  ${linesHTML(r, f)}
   <div class="sec"><h2>Allergènes</h2></div><div class="panel" style="padding:14px 16px">${algChips(al)}</div>`}
-  ${r.steps && r.steps.length ? `<div class="sec"><h2>Étapes</h2><span class="muted sm">${r.steps.filter(s => s.img).length} illustrée(s)</span></div><div class="list">${r.steps.map((s, i) => `<div style="padding:14px 16px;${i ? 'border-top:1px solid var(--ln)' : ''}"><div style="display:flex;gap:12px;align-items:flex-start"><span class="av" style="width:32px;height:32px;font-size:16px">${i + 1}</span><span style="flex:1">${esc(s.t)}${s.min ? ` <span class="chip">${s.min} min</span>` : ''}</span><button class="ib" data-act="stepImg" data-id="${r.id}" data-i="${i}" aria-label="Image de l’étape">${ico('cam')}</button></div>${s.img ? `<div style="margin:10px 0 0 44px">${stepImgHTML(s)}</div>` : ''}</div>`).join('')}</div>` : ''}
+  ${r.steps && r.steps.length ? `<div class="sec"><h2>Étapes</h2><span class="muted sm">${r.steps.filter(s => s.img).length} illustrée(s)</span></div><div class="list">${r.steps.map((s, i) => `<div style="padding:14px 16px;${i ? 'border-top:1px solid var(--ln)' : ''}"><div style="display:flex;gap:12px;align-items:flex-start"><span class="av" style="width:32px;height:32px;font-size:16px">${i + 1}</span><span style="flex:1;white-space:pre-line">${gloss(s.t)}${s.min ? ` <span class="chip">${fmtMin(s.min)}</span>` : ''}${s.ded ? '<span class="xs muted" style="display:block;margin-top:4px">Légende déduite de la photo</span>' : ''}</span><button class="ib" data-act="stepImg" data-id="${r.id}" data-i="${i}" aria-label="Image de l’étape">${ico('cam')}</button></div>${s.img ? `<div style="margin:10px 0 0 44px">${stepImgHTML(s)}</div>` : ''}</div>`).join('')}</div>` : ''}
   <div class="sec"><h2>Pages ${srcOf(r).type === 'livre' ? 'du livre' : 'source'}</h2><button class="lnk" data-act="addPages" data-id="${r.id}">Ajouter</button></div>
   ${(r.pages || []).length ? `<div class="hscroll">${r.pages.map(p => `<button data-act="viewPage" data-ref="${esc(p)}" style="width:96px;aspect-ratio:3/4;border:1px solid var(--gl);border-radius:12px;overflow:hidden;padding:0;cursor:pointer">${imgHTML(p, { thumb: true })}</button>`).join('')}</div>` : '<p class="sm muted">Photographie les pages : tu pourras ensuite associer une zone de page à chaque étape, sans stocker d’image supplémentaire.</p>'}
   ${trialsHTML(r)}
-  ${r.notes && r.kind !== 'methode' ? `<div class="sec"><h2>Notes</h2></div><div class="note">${esc(r.notes)}</div>` : ''}
+  ${r.notes && r.kind !== 'methode' ? `<div class="sec"><h2>${r.ext ? 'À retenir' : 'Notes'}</h2></div><div class="note" style="white-space:pre-line">${gloss(r.notes)}</div>` : ''}
+  ${unsureHTML(r)}
   ${usedIn.length ? `<div class="sec"><h2>Utilisée dans</h2></div><div class="list">${usedIn.map(x => `<button class="row" data-go="recipe" data-id="${x.id}"><span class="t"><b>${esc(x.name)}</b></span></button>`).join('')}</div>` : ''}
   <div class="sec"><h2>Actions</h2></div>
   <div class="btns"><button class="btn p" data-act="fabRecipe" data-id="${r.id}">${ico('play')} Fabriquer ×${nf(f, 2)}</button><button class="btn" data-act="toProject" data-id="${r.id}">${ico('proj')} Ajouter à un projet</button><button class="btn" data-act="favR" data-id="${r.id}">${ico('star')} ${r.fav ? 'Retirer des favoris' : 'Favori'}</button>
@@ -2152,7 +2160,7 @@ function mineView(list) {
   if (!list.length) return `<div class="panel" style="padding:26px 20px;text-align:center">${BOOK_SVG}<h2 style="font-size:30px;margin:10px 0 6px">Aucune recette perso</h2><p class="muted" style="max-width:420px;margin:0 auto">Tes créations à toi. Les recettes de tes livres se rangent dans l’onglet Livres.</p></div><div class="opt">${addOptions()}</div>`;
   const cat = R.cat || 'Toutes', cats = ['Toutes', 'Favoris', ...new Set(list.map(r => r.cat))], vis = list.filter(r => cat === 'Toutes' || (cat === 'Favoris' ? r.fav : r.cat === cat));
   return `<div class="seg" style="margin-bottom:16px">${cats.map(c => `<button aria-pressed="${c === cat}" data-act="rcat" data-k="${esc(c)}">${esc(c)}</button>`).join('')}</div><div class="rg">${vis.map(recCard).join('')}</div>
-  <div class="sec"><h2>Outils</h2></div><div class="list"><button class="row" data-go="calc"><span class="av">${ico('calc')}</span><span class="t"><b>Calculateurs</b><span>Quantités, prix, énergie, boulangerie, viennoiserie, chocolat</span></span></button><button class="row" data-act="defect"><span class="av">${ico('alert')}</span><span class="t"><b>Analyser un défaut</b><span>Causes possibles et pistes d’essai</span></span></button><button class="row" data-go="patterns"><span class="av">${ico('edit')}</span><span class="t"><b>Patrons</b><span>Chiffres, lettres et formes à taille réelle</span></span></button></div>`;
+  <div class="sec"><h2>Outils</h2></div><div class="list"><button class="row" data-go="calc"><span class="av">${ico('calc')}</span><span class="t"><b>Calculateurs</b><span>Quantités, prix, énergie, boulangerie, viennoiserie, chocolat</span></span></button><button class="row" data-act="defect"><span class="av">${ico('alert')}</span><span class="t"><b>Analyser un défaut</b><span>Causes possibles et pistes d’essai</span></span></button><button class="row" data-go="glossary"><span class="av">${ico('book')}</span><span class="t"><b>Glossaire</b><span>${((S.glossary && S.glossary.entrees) || []).length} termes du métier, touchables dans les fiches</span></span></button><button class="row" data-go="patterns"><span class="av">${ico('edit')}</span><span class="t"><b>Patrons</b><span>Chiffres, lettres et formes à taille réelle</span></span></button></div>`;
 }
 const recCard = r => { const c = E.recipeCost(S, r.id); return `<div class="rcard" data-go="recipe" data-id="${r.id}"><div class="im">${recArt(r)}</div><b>${r.fav ? '★ ' : ''}${esc(r.name)}</b><span>${isMet(r) ? 'Méthode · ' + (r.steps || []).length + ' étape' + ((r.steps || []).length > 1 ? 's' : '') : (r.portions ? r.portions + ' ' + PU(r) + ' · ' : q(r.yield, 'g') + ' · ') + (c.missing.length ? 'prix à compléter' : eur(c.total))}</span></div>`; };
 function booksView() {
@@ -2866,7 +2874,7 @@ function recipeEditor(r0) {
    <label class="f"><span>Notes</span><textarea class="i" id="reNo">${esc(D.notes)}</textarea></label>
    <div class="grid2" style="margin-top:4px"><label class="f"><span>Température (°C)</span><input class="i" inputmode="numeric" id="reT" value="${D.temp || ''}"></label><label class="f"><span>Dimensions / moule</span><input class="i" id="reD" value="${esc(D.dims || '')}"></label></div>
    <button class="btn p w" style="margin-top:14px" id="reGo">${r0 ? 'Enregistrer' : 'Créer la recette'}</button>`;
-  const keep = () => { D.name = val('reN'); D.cat = val('reC'); D.base = val('reB') === '1'; D.portions = numv('reP') || 0; D.pu = val('rePu') || 'parts'; D.yield = numv('reY') || 0; D.loss = Math.min(90, Math.max(0, numv('reLo') || 0)); D.notes = val('reNo'); D.temp = numv('reT') || ''; D.dims = val('reD'); const oldSteps = D.steps || []; D.steps = val('reSt').split('\n').map(s => s.trim()).filter(Boolean).map((s, i) => { const m = s.match(/\((\d+) ?min\)$/) || s.match(/(\d+) ?min/); const t = s.replace(/\s*\(\d+ ?min\)$/, ''); const prev = oldSteps.find(o => o.t === t) || oldSteps[i]; return Object.assign({ t, min: m ? +m[1] : 0 }, prev && prev.img ? { img: prev.img } : {}); }); const sv = val('reSrc'); if (sv && sv !== 'newbook') D.source = Object.assign(parseDest(sv), val('rePg').trim() ? { page: val('rePg').trim() } : {}); D.lines.forEach((l, i) => { const v = numv('rl' + i); if (v != null) l.qty = v; }); };
+  const keep = () => { D.name = val('reN'); D.cat = val('reC'); D.base = val('reB') === '1'; D.portions = numv('reP') || 0; D.pu = val('rePu') || 'parts'; D.yield = numv('reY') || 0; D.loss = Math.min(90, Math.max(0, numv('reLo') || 0)); D.notes = val('reNo'); D.temp = numv('reT') || ''; D.dims = val('reD'); const oldSteps = D.steps || []; D.steps = val('reSt').split('\n').map(s => s.trim()).filter(Boolean).map((s, i) => { const m = s.match(/\((\d+) ?min\)$/) || s.match(/(\d+) ?min/); const t = s.replace(/\s*\(\d+ ?min\)$/, ''); const prev = oldSteps.find(o => o.t === t) || oldSteps[i]; return Object.assign({ t, min: m ? +m[1] : 0 }, prev && prev.img ? { img: prev.img } : {}, prev && prev.ded && prev.t === t ? { ded: true } : {}); }); const sv = val('reSrc'); if (sv && sv !== 'newbook') D.source = Object.assign(parseDest(sv), val('rePg').trim() ? { page: val('rePg').trim() } : {}); D.lines.forEach((l, i) => { const v = numv('rl' + i); if (v != null) { if (Math.abs(v - l.qty) > 1e-9) { delete l.disp; if (v > 0) { delete l.qs; delete l.unk; } } l.qty = v; } }); };
   sheet(r0 ? 'Modifier la recette' : 'Nouvelle recette', body, { mount: b => {
     const qi = $('#reQ', b), box = $('#reS', b), srcSel = $('#reSrc', b); srcSel.onchange = () => { if (srcSel.value === 'newbook') { keep(); bookEditor(null, id => { D.source = { type: 'livre', bookId: id }; refreshSheet(); }); } };
     qi.oninput = () => { const t = qi.value.trim(); if (!t) { box.style.display = 'none'; return; }
@@ -3128,7 +3136,7 @@ $('#sheet').addEventListener('touchend', e => { if (sy0 != null && e.changedTouc
 const hot = window.claude && window.claude.hot;
 const start = d => { if (d && d.R) R = d.R; render(); };
 if (hot && hot.ready) { hot.ready(start); hot.snapshot && hot.snapshot(() => ({ R: { v: R.v, id: R.id, sub: R.sub } })); } else start(hot && hot.data || {});
-if (!S.settings.onboarded) showOnboard();
+if (!S.settings.onboarded && !(S.recipes.length || S.ings.length || S.projects.length)) showOnboard();
 ACT.replayOnb = () => showOnboard();
 (async () => {
   try { await migrateDataUrls(); const lim = S.settings.ticketMonths; if (lim) { const old = S.purchases.filter(p => p.photo && E.daysBetween(p.date, E.today()) > lim * 30.5); if (old.length) { const hs = old.map(p => p.photo); old.forEach(p => delete p.photo); await deleteImages(hs.filter(h => !usedImgRefs().includes(h))); save(); } } } catch (e) { }
@@ -3169,7 +3177,7 @@ const symSave = () => { try { localStorage.setItem(SYNC_KEY, JSON.stringify(SYM)
 const deviceName = () => { const u = navigator.userAgent; return /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Mac/.test(u) ? 'Mac' : /Windows/.test(u) ? 'PC Windows' : 'navigateur'; };
 const localEmpty = st => !st || !((st.recipes || []).length || (st.ings || []).length || (st.projects || []).length || (st.productions || []).length || (st.lots || []).length);
 const SYNC_LABEL = { off: 'Non connecté', idle: 'À jour', pending: 'Modifications en attente d’envoi', syncing: 'Synchronisation…', offline: 'Hors connexion : envoi au retour du réseau', error: 'Erreur de synchronisation', conflict: 'Choix nécessaire : deux versions différentes', unavailable: 'Synchronisation indisponible ici' };
-function setSync(st, msg) { SY.status = st; SY.msg = msg || ''; if (st === 'idle') setTimeout(importPacks, 50); const el = $('#syncLine'); if (el) el.innerHTML = syncLineHTML(); }
+function setSync(st, msg) { SY.status = st; SY.msg = msg || ''; if (st === 'idle' || st === 'error') setTimeout(importPacks, 50); const el = $('#syncLine'); if (el) el.innerHTML = syncLineHTML(); }
 function syncLineHTML() { const c = { idle: 'g', error: 'r', conflict: 'r', offline: 'a', pending: 'a' }[SY.status] || ''; return `<span class="pill ${c}">${esc(SYNC_LABEL[SY.status] || SY.status)}</span>${SY.msg ? ` <span class="xs muted">${esc(SY.msg)}</span>` : ''}${SYM.last && SY.user ? `<span class="xs muted" style="display:block;margin-top:4px">Dernier envoi ou réception : ${esc(new Date(SYM.last).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}</span>` : ''}`; }
 
 function loadLib() {
@@ -3293,7 +3301,7 @@ async function syncPull(why) {
 async function adoptServer(row, why) {
   const prev = JSON.stringify(S);
   try { localStorage.setItem('grameo.v1.avant-synchro', prev); } catch (e) { }
-  S = row.data; normalizeState(); flushLocal();
+  S = row.data; normalizeState(); if (!localEmpty(S)) S.settings.onboarded = true; flushLocal();
   SYM.uid = SY.user.id; SYM.rev = row.rev; SYM.dirty = false; SYM.last = Date.now(); symSave(); SY.conflict = null;
   closeOnboard(); render();
   setSync('syncing', 'Récupération des photos…');
@@ -3381,7 +3389,12 @@ async function importPacks() {
     for (const p of idx.packs || []) {
       if (p.uid !== SY.user.id || S.settings.imports[p.id]) continue;
       const r2 = await fetch('imports/' + p.file, { cache: 'no-store' }); if (!r2.ok) continue;
-      const pack = await r2.json(), have = new Set(S.recipes.map(r => E.norm(r.name))); let n = 0;
+      const pack = await r2.json();
+      if (pack.version === 2) {
+        let rep; commit('Livre importé : ' + (pack.label || p.id), () => { rep = importCatalog(pack); S.settings.imports[p.id] = E.today(); }, false);
+        catReport(pack, rep); try { await migrateDataUrls(); } catch (e) { } continue;
+      }
+      const have = new Set(S.recipes.map(r => E.norm(r.name))); let n = 0;
       commit('Fiches ajoutées : ' + (pack.label || p.id), () => {
         for (const r of pack.recipes || []) if (!have.has(E.norm(r.name))) { S.recipes.push(Object.assign({}, r, { id: E.uid('rc') })); n++; }
         S.settings.imports[p.id] = E.today();
@@ -3539,6 +3552,186 @@ ACT.bcCreate = el => {
 };
 ACT.bcBuy = el => { const r = S.refs.find(x => x.id === el.dataset.id); if (!r) return; const lp = E.lastPrice(r); buySheet(r.id, 1, lp ? lp.price : null); };
 ACT.bcPrice = el => { const r = S.refs.find(x => x.id === el.dataset.id); if (!r) return; closeSheet(); priceFill([r.ingId], 'Prix · ' + r.name); };
+/* ===== Glossaire : définitions cliquables =====
+   Adapté de grameoGlossaire : même repérage (nom + variantes, du plus long au plus court, mots entiers,
+   apostrophes et tirets équivalents ; diplômes seulement sous leur nom exact), mais rendu en HTML échappé
+   pour l'interface de Graméo. Le dictionnaire (S.glossary) est indépendant des recettes. */
+const GLO = { sig: '', re: null, index: new Map(), last: null };
+const gloNorm = s => String(s).toLocaleLowerCase('fr').replaceAll('’', "'").replace(/[‑–]/g, '-').replace(/\s+/g, ' ');
+function gloBuild() {
+  const list = (S.glossary && S.glossary.entrees) || [], sig = list.length + ':' + (list[0] ? list[0].id : '') + ':' + (list.length ? list[list.length - 1].id : '');
+  if (sig === GLO.sig) return GLO.re; GLO.sig = sig; GLO.index = new Map(); GLO.re = null;
+  for (const e of list) for (const s of [e.nom, ...(e.variantes || [])]) if (s) GLO.index.set(gloNorm(s), e);
+  if (!GLO.index.size) return null;
+  const mots = [...GLO.index.keys()].sort((a, b) => b.length - a.length).map(s => s.replace(/[^\p{L}\p{N} '-]/gu, '\\$&').replaceAll("'", "['’]").replaceAll('-', '[-‑–]').replaceAll(' ', '\\s+'));
+  try { GLO.re = new RegExp('(?<![\\p{L}\\p{N}])(' + mots.join('|') + ')(?![\\p{L}\\p{N}])', 'giu'); } catch (e) { GLO.re = null; }
+  return GLO.re;
+}
+/* texte brut → HTML échappé avec boutons .terme */
+function gloss(text) {
+  const t = String(text == null ? '' : text), re = gloBuild();
+  if (!re || !t) return esc(t);
+  let out = '', i = 0;
+  for (const m of t.matchAll(re)) {
+    const e = GLO.index.get(gloNorm(m[0])); if (!e) continue;
+    if (e.categorie === 'Diplômes et formations' && e.nom !== m[0]) continue;
+    out += esc(t.slice(i, m.index)) + `<button type="button" class="terme" data-act="term" data-tid="${esc(e.id)}" aria-haspopup="dialog">${esc(m[0])}</button>`;
+    i = m.index + m[0].length;
+  }
+  return out + esc(t.slice(i));
+}
+ACT.term = el => {
+  const e = ((S.glossary && S.glossary.entrees) || []).find(x => x.id === el.dataset.tid); if (!e) return;
+  gloOpen(e, el);
+};
+function gloOpen(e, from) {
+  gloClose(true);
+  GLO.last = { el: from, y: scrollY };
+  const d = document.createElement('div'); d.id = 'glo';
+  d.innerHTML = `<div class="gloBack" data-glo-close></div><div class="gloBox" role="dialog" aria-modal="true" aria-labelledby="gloT" aria-describedby="gloD">
+    <span class="ey">${esc(e.categorie || 'Glossaire')}</span><h2 id="gloT">${esc(e.nom)}</h2><p id="gloD">${esc(e.definition || '')}</p>
+    ${e.page ? `<p class="xs muted">Livre, page ${esc(e.page)}${S.glossary && S.glossary.livre ? ' · ' + esc(S.glossary.livre) : ''}</p>` : ''}
+    <button type="button" class="btn p w" data-glo-close id="gloX">Fermer</button></div>`;
+  document.body.appendChild(d);
+  d.addEventListener('click', ev => { if (ev.target.closest('[data-glo-close]')) { ev.stopPropagation(); gloClose(); } });
+  d.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.preventDefault(); gloClose(); } if (ev.key === 'Tab') { ev.preventDefault(); $('#gloX').focus(); } });
+  $('#gloX').focus({ preventScroll: true });
+}
+function gloClose(silent) {
+  const d = $('#glo'); if (!d) return; d.remove();
+  const l = GLO.last; GLO.last = null;
+  if (!silent && l) { if (l.el && document.body.contains(l.el)) l.el.focus({ preventScroll: true }); if (Math.abs(scrollY - l.y) > 2) scrollTo(0, l.y); }
+}
+/* page Glossaire (Recettes → Outils) */
+VIEWS.glossary = () => {
+  const list = (S.glossary && S.glossary.entrees) || [], qy = R.gq || '';
+  const vis = list.filter(e => !qy || E.match(qy, e.nom + ' ' + (e.variantes || []).join(' ') + ' ' + e.definition));
+  const cats = [...new Set(vis.map(e => e.categorie))];
+  return `<div style="display:flex;align-items:center;gap:6px;margin-top:8px"><button class="ib" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button></div>
+  <div class="hd"><div><h1>Glossaire</h1><p>${list.length} terme${list.length > 1 ? 's' : ''}${S.glossary && S.glossary.livre ? ' · ' + esc(S.glossary.livre) : ''}</p>${orn()}</div></div>
+  ${list.length ? `<input class="i" id="gq" placeholder="Chercher un terme…" value="${esc(qy)}" data-act-in="gq" style="margin-bottom:10px">
+  ${cats.map(c => `<div class="sec"><h2>${esc(c)}</h2><span class="muted sm">${vis.filter(e => e.categorie === c).length}</span></div><div class="list">${vis.filter(e => e.categorie === c).map(e => `<button class="row" data-act="term" data-tid="${esc(e.id)}" aria-haspopup="dialog"><span class="t"><b>${esc(e.nom)}</b><span>${esc(e.definition.length > 90 ? e.definition.slice(0, 88) + '…' : e.definition)}</span></span></button>`).join('')}</div>`).join('') || '<div class="empty">Aucun terme trouvé.</div>'}
+  ${S.glossary.note_materiel ? `<p class="xs muted" style="margin-top:14px">${esc(S.glossary.note_materiel)}</p>` : ''}`
+  : '<div class="note">Le glossaire est vide pour l’instant.</div>'}`;
+};
+document.addEventListener('input', e => { if (e.target && e.target.dataset && e.target.dataset.actIn === 'gq') { clearTimeout(GLO.t); GLO.t = setTimeout(() => { R.gq = e.target.value; render(); const i = $('#gq'); if (i) { i.focus(); i.setSelectionRange(99, 99); } }, 180); } });
+/* ===== Fiches de catalogue (livre numérisé) : affichage enrichi et import =====
+   Lignes : groupe du livre, texte imprimé, QS (seulement si le texte le dit), quantité inconnue,
+   quantité d'origine affichée telle que le livre (ex. 630 g d'œufs), renvoi vers une autre fiche,
+   feuilletage au choix. Aucune donnée inconnue n'est remplacée par une valeur. */
+const fmtMin = m => { m = +m || 0; if (m < 60) return m + ' min'; const h = Math.floor(m / 60), r = m % 60; return h + ' h' + (r ? ' ' + String(r).padStart(2, '0') : ''); };
+function linesHTML(r, f) {
+  let grp = null, out = '';
+  for (const [k, l] of r.lines.entries()) {
+    if ((l.group || null) !== grp) { grp = l.group || null; if (grp) out += `<div class="lgrp">${esc(grp.replace(/\n/g, ' · '))}</div>`; }
+    const qq = l.qty * f;
+    const note = l.note ? `<br><span class="xs muted">${esc(l.note)}</span>` : '';
+    const link = l.link && E.rec(S, l.link) ? `<br><button class="lnk xs" data-go="recipe" data-id="${l.link}">Voir la fiche « ${esc(E.rec(S, l.link).name)} »</button>` : '';
+    if (l.type === 'r') {
+      const sr = E.rec(S, l.id); if (!sr) { out += `<div class="ln"><span>${esc(l.label || 'Fiche introuvable')}</span><span class="qq">${q(qq, 'g')}</span><span class="cc">—</span></div>`; continue; }
+      const sc = sr.yield ? E.recipeCost(S, l.id, qq / sr.yield) : { total: null };
+      const alt = (l.alt || []).filter(id => E.rec(S, id));
+      const pick = alt.length > 1 ? `<br><label class="xs muted" style="display:inline-flex;gap:6px;align-items:center;margin-top:4px">Au choix <select class="i" style="min-height:34px;padding:4px 8px;width:auto" data-alt="${r.id}:${k}">${alt.map(id => `<option value="${id}" ${id === l.id ? 'selected' : ''}>${esc(E.rec(S, id).name)}</option>`).join('')}</select></label>` : '';
+      out += `<div class="ln"><span><button class="lnk" style="font-weight:700;text-align:left" data-go="recipe" data-id="${l.id}">${esc(l.label || sr.name)}</button>${l.label && l.label !== sr.name ? `<br><span class="xs muted">${esc(sr.name)}${l.part === 'pate' ? ' · partie pâte' : ''}</span>` : ''}<br><span class="xs muted">${l.part === 'pate' ? 'Pâte seule' : 'Sous-recette'} · ${sr.yield ? nf(qq / sr.yield * 100) + ' % du lot' : 'rendement inconnu'}</span>${note}${pick}</span><span class="qq">${q(qq, 'g')}</span><span class="cc">${sc.missing && sc.missing.length ? 'prix ?' : eur(sc.total)}</span></div>`;
+      continue;
+    }
+    const ing = E.ing(S, l.id); if (!ing) continue;
+    const up = E.ingUnitPrice(S, l.id);
+    const qtxt = l.qs ? 'QS' : l.unk ? '?' : l.disp ? q(l.disp.qty * f, l.disp.unit) : q(qq, ing.unit);
+    const sub = l.disp && !l.qs && !l.unk ? `<br><span class="xs muted">≈ ${q(qq, ing.unit)} pour les stocks</span>` : ing.pieceW && ing.unit === 'pc' && qq ? `<br><span class="xs muted">≈ ${q(qq * ing.pieceW, 'g')}</span>` : '';
+    out += `<div class="ln" data-go="ing" data-id="${l.id}" style="cursor:pointer"><span>${gloss(l.label || ing.name)}${sub}${note}${link}</span><span class="qq">${qtxt}</span><span class="cc">${l.qs || l.unk ? '—' : up == null ? 'prix ?' : eur(up * qq)}</span></div>`;
+  }
+  return `<style>.lgrp{padding:12px 16px 4px;font:700 12px/1.3 var(--tx, inherit);letter-spacing:.06em;text-transform:uppercase;color:var(--ca)}</style><div class="list">${out}</div>`;
+}
+function unsureHTML(r) {
+  const u = r.unsure || [];
+  const draft = r.status === 'brouillon' ? `<div class="note a" style="margin-top:12px"><b>Brouillon</b>${r.draftNote ? ' : ' + esc(r.draftNote) : ''}</div>` : '';
+  if (!u.length) return draft;
+  return `${draft}<details class="panel" style="padding:12px 16px;margin-top:12px"><summary class="sm" style="cursor:pointer">À vérifier sur le livre (${u.length})</summary><ul class="xs muted" style="margin:8px 0 0;padding-left:18px">${u.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>`;
+}
+document.addEventListener('change', e => {
+  const s = e.target; if (!s || !s.dataset || !s.dataset.alt) return;
+  const [rid, k] = s.dataset.alt.split(':'), r = E.rec(S, rid); if (!r || !r.lines[+k]) return;
+  commit('Feuilletage choisi', () => { r.lines[+k].id = s.value; });
+});
+
+/* ---- import d'un catalogue (format version 2) ---- */
+function catPage(p) { const m = String(p || '').match(/\d+/); return m ? m[0] : ''; }
+function catFindRecipe(x, bookId) {
+  return S.recipes.find(r => r.ext === x.key) || S.recipes.find(r => !r.archived && E.norm(r.name) === E.norm(x.name) && (!x.page || !srcOf(r).page || catPage(srcOf(r).page) === catPage(x.page)) && (!bookId || !srcOf(r).bookId || srcOf(r).bookId === bookId));
+}
+function catIng(name, unit) {
+  const clean = String(name).replace(/\s*\(voir p\.?\s*\d+\)\s*/i, '').trim();
+  const ex = S.ings.find(i => E.norm(i.name) === E.norm(clean) || E.norm(i.name.replace(/\s*\(voir p\.?\s*\d+\)\s*/i, '')) === E.norm(clean));
+  if (ex) return ex;
+  return ensureIng(clean, unit);
+}
+function catLine(x, keyId, warn) {
+  const base = Object.assign({}, x.group ? { group: x.group } : {}, x.text ? { txt: x.text } : {}, x.note ? { note: x.note } : {});
+  const qty = x.qty == null ? null : +x.qty;
+  const ref = x.ref || null, target = ref && ref.key ? keyId[ref.key] : null;
+  if (ref && ref.usage === 'au_choix') {
+    const alt = (ref.alt || []).map(k => keyId[k]).filter(Boolean);
+    if (alt.length && qty > 0 && (x.unit || 'g') === 'g') return Object.assign(base, { type: 'r', id: alt[0], qty, alt, label: x.name });
+  }
+  if (target && qty > 0 && (x.unit || 'g') === 'g' && E.rec(S, target) && E.rec(S, target).yield > 0) return Object.assign(base, { type: 'r', id: target, qty, label: x.name }, ref.usage === 'pate_seule' ? { part: 'pate' } : {});
+  const ing = catIng(x.name, x.unit || (CAT.units && CAT.units[E.norm(x.name)]) || 'g');
+  const l = Object.assign(base, { type: 'i', id: ing.id, qty: 0, label: x.name }, target ? { link: target } : {});
+  if (qty == null) { if (/\bQS\b/i.test(x.text || '')) l.qs = true; else l.unk = true; return l; }
+  const from = x.unit || ing.unit;
+  if (from === ing.unit || (from !== 'pc' && ing.unit !== 'pc')) l.qty = convQty(qty, from, ing);
+  else if (ing.unit === 'pc' && ing.pieceW) { l.qty = E.r2(qty / ing.pieceW * 1000) / 1000; l.disp = { qty, unit: from }; }
+  else if (from === 'pc' && ing.pieceW) { l.qty = qty * ing.pieceW; l.disp = { qty, unit: 'pc' }; }
+  else { const alt = ensureIng(ing.name + (from === 'pc' ? ' (pièce)' : ' (au poids)'), from); l.id = alt.id; l.qty = qty; warn.push(`« ${x.name} » : unité différente de ton produit existant, produit séparé créé.`); }
+  return l;
+}
+const catYield = lines => E.r2(lines.reduce((a, l) => { if (l.type === 'r') return a + (l.qty || 0); const i = E.ing(S, l.id); if (!i || l.qs || l.unk) return a; return a + (i.unit === 'pc' ? l.qty * (i.pieceW || 0) : l.qty * (i.density || 1)); }, 0));
+function importCatalog(pack) {
+  const rep = { added: [], kept: [], warn: [], glossary: 0 };
+  let book = pack.book && (S.books.find(b => b.id === pack.book.id) || S.books.find(b => E.norm(b.title) === E.norm(pack.book.title || '')));
+  if (!book && pack.book) { book = { id: E.uid('bk'), title: pack.book.title || 'Livre de viennoiserie', author: '', publisher: '', year: '', notes: '', cover: '' }; S.books.push(book); }
+  if (pack.glossary) {
+    const cur = S.glossary && S.glossary.entrees ? S.glossary : { livre: null, entrees: [] }, have = new Set(cur.entrees.map(e => e.id));
+    for (const e of pack.glossary.entrees || []) if (!have.has(e.id)) { cur.entrees.push(e); rep.glossary++; }
+    cur.livre = cur.livre || (book ? book.title : null); if (pack.glossary.note_materiel) cur.note_materiel = pack.glossary.note_materiel; S.glossary = cur;
+  }
+  const keyId = {}, fresh = []; CAT.units = {};
+  for (const y of pack.recipes) for (const l of y.lines) if (l.unit && !CAT.units[E.norm(l.name)]) CAT.units[E.norm(l.name)] = l.unit;
+  for (const x of pack.recipes) {
+    const ex = catFindRecipe(x, book && book.id);
+    if (ex) { keyId[x.key] = ex.id; if (ex.ext !== x.key) rep.kept.push({ key: x.key, id: ex.id, name: ex.name, page: x.page }); continue; }
+    const r = { id: E.uid('rc'), ext: x.key, name: x.name, cat: x.cat || 'Livre', base: !!x.base, yield: 0, portions: x.portions || 0, pu: x.pu || 'parts', lines: [], steps: [], pages: [],
+      source: book ? { type: 'livre', bookId: book.id, page: x.page || '' } : { type: 'perso', page: x.page || '' }, times: {}, notes: x.notes || '', temp: x.temp || '', version: 1, rating: 0, fav: false, archived: false, used: '' };
+    if (x.kind) r.kind = x.kind; if (x.photo) r.photo = x.photo; if (x.status) r.status = x.status; if (x.draftNote) r.draftNote = x.draftNote; if ((x.unsure || []).length) r.unsure = x.unsure.slice();
+    r.steps = (x.steps || []).map(s => Object.assign({ t: s.t, min: +s.min || 0 }, s.img ? { img: { ref: s.img } } : {}, s.ded ? { ded: true } : {}));
+    S.recipes.push(r); keyId[x.key] = r.id; fresh.push([r, x]); rep.added.push(r.name);
+  }
+  // 2e passage : rendements (somme des grammes du livre), puis lignes et renvois, puis rendement définitif.
+  for (const [r, x] of fresh) r.yield = x.yield_g || E.r2(x.lines.reduce((a, l) => a + (l.qty > 0 && (l.unit || 'g') === 'g' ? +l.qty : 0), 0));
+  for (const [r, x] of fresh) r.lines = x.lines.map(l => catLine(l, keyId, rep.warn));
+  for (const [r, x] of fresh) r.yield = x.yield_g || catYield(r.lines) || r.yield;
+  return rep;
+}
+function catReport(pack, rep) {
+  sheet('Import du livre', () => `<div class="note g">${rep.added.length} fiche(s) ajoutée(s)${rep.glossary ? ' · ' + rep.glossary + ' terme(s) au glossaire' : ''}.</div>
+   ${rep.kept.length ? `<div class="sec"><h2>Déjà dans Graméo</h2></div><p class="sm muted">Tes fiches existantes sont gardées telles quelles. Tu peux les remplacer par la version du livre numérisé (annulable).</p><div class="list">${rep.kept.map(k => `<div class="row" style="cursor:default"><span class="t"><b>${esc(k.name)}</b><span>p. ${esc(k.page || '')}</span></span><button class="btn" data-act="catReplace" data-k="${esc(k.key)}">Remplacer</button></div>`).join('')}</div>` : ''}
+   ${[...new Set(rep.warn)].length ? `<div class="sec"><h2>À noter</h2></div><ul class="xs muted" style="padding-left:18px">${[...new Set(rep.warn)].map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
+   <button class="btn p w" style="margin-top:14px" data-go="recipes" data-sub="livres">Voir le livre</button>`);
+  CAT.pack = pack; CAT.rep = rep;
+}
+const CAT = { pack: null };
+ACT.catReplace = async el => {
+  const pack = CAT.pack; if (!pack) return;
+  const x = pack.recipes.find(r => r.key === el.dataset.k), cur = x && catFindRecipe(x); if (!x || !cur) return;
+  const keyId = {}; for (const y of pack.recipes) { const f = catFindRecipe(y); if (f) keyId[y.key] = f.id; }
+  commit('Fiche remplacée par la version du livre', () => {
+    Object.assign(cur, { ext: x.key, name: x.name, cat: x.cat || cur.cat, base: !!x.base, portions: x.portions || 0, pu: x.pu || 'parts', notes: x.notes || '', temp: x.temp || '', status: x.status, unsure: (x.unsure || []).slice() });
+    if (x.photo) cur.photo = x.photo; cur.steps = (x.steps || []).map(s => Object.assign({ t: s.t, min: +s.min || 0 }, s.img ? { img: { ref: s.img } } : {}, s.ded ? { ded: true } : {}));
+    cur.lines = x.lines.map(l => catLine(l, keyId, [])); cur.yield = x.yield_g || catYield(cur.lines);
+  });
+  el.closest('.row').querySelector('button').replaceWith(Object.assign(document.createElement('span'), { className: 'chip g', textContent: 'Remplacée' }));
+  setTimeout(() => { migrateDataUrls().catch(() => { }); }, 6000); // après le délai d'annulation
+};
 
 </script>
 </body></html>

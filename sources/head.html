@@ -24,6 +24,13 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-u
 h1,h2,h3{font-family:var(--ti);font-weight:600;letter-spacing:-.01em;margin:0;line-height:1.05}
 button,input,select,textarea{font:inherit;color:inherit}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.terme{font:inherit;font-weight:700;color:inherit;background:none;border:0;border-radius:0;padding:0;margin:0;min-height:0;min-width:0;line-height:inherit;display:inline;border-bottom:1.5px dotted currentColor;cursor:help;box-shadow:none;letter-spacing:inherit;text-transform:none}
+.terme:focus-visible{outline:2px solid var(--ca);outline-offset:2px;border-radius:3px}
+#glo{position:fixed;inset:0;z-index:95;display:flex;align-items:flex-end;justify-content:center}
+#glo .gloBack{position:absolute;inset:0;background:rgb(40 22 8/.45)}
+#glo .gloBox{position:relative;width:100%;max-width:560px;background:var(--sf);color:var(--ink);border-radius:26px 26px 0 0;padding:22px 20px calc(22px + env(safe-area-inset-bottom));box-shadow:0 -10px 40px rgb(40 22 8/.25)}
+#glo h2{margin:6px 0 8px;font:600 30px/1.1 var(--ti)}#glo p{margin:0 0 12px;line-height:1.5}
+@media(min-width:700px){#glo{align-items:center}#glo .gloBox{border-radius:26px}}
 </style>
 </head>
 <body>
