@@ -37,8 +37,7 @@ ACT.scanDo = el => {
   if (k === 'list') commit('Ajouté aux courses', () => { S.shop[ref.ingId] = { checked: false, manual: true }; s.done = 'Dans ta liste'; });
   if (k === 'buy') buySheet(ref.id, 1, s.price, () => { s.done = 'Acheté et ajouté au stock'; });
 };
-ACT.barcode = () => sheet('Code-barres', () => `<p class="muted sm">La lecture par la caméra n’est pas disponible dans l’Artifact : saisis le code EAN imprimé. Open Food Facts est prévu pour la version suivante.</p><label class="f"><span>Code EAN</span><input class="i" inputmode="numeric" id="ean" placeholder="Ex. 3564700000017"></label><button class="btn p w" style="margin-top:12px" id="eanGo">Rechercher</button><div id="eanOut" style="margin-top:12px"></div>`,
-  { mount: b => $('#eanGo', b).onclick = () => { const c = val('ean').trim(), r = S.refs.find(x => x.barcode === c); $('#eanOut').innerHTML = r ? `<div class="note g">Référence trouvée : <b>${esc(r.name)}</b> (${esc(r.store)}), dernier prix ${eur(E.lastPrice(r).price)}.</div><button class="btn w" style="margin-top:8px" data-go="ing" data-id="${r.ingId}">Ouvrir la fiche</button>` : '<div class="note a">Code inconnu dans ta bibliothèque. Photographie le produit pour créer sa fiche.</div>'; } });
+/* ACT.barcode : voir scan.js */
 
 /* ticket */
 ACT.tkConfirm = () => {

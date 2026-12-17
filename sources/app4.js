@@ -221,7 +221,7 @@ function productReview() {
   const d = PH.res, uns = k => d.unsure.includes(k) || d[k] == null ? 'unc' : '';
   const calcKg = d.price && d.size ? d.price / d.size * (d.unit === 'pc' ? 1 : 1000) : null, incoherent = calcKg && d.kgShown && Math.abs(calcKg - d.kgShown) / d.kgShown > .03;
   const ref = matchRef(d), ing = ref ? E.ing(S, ref.ingId) : E.findIng(S, d.name || '')[0];
-  return `${PH.sim ? '<div class="note a"><b>Simulation</b> : réponse prédéfinie, ta photo n’a pas été analysée.</div>' : '<div class="note g">Analysé par Claude. Vérifie les champs surlignés.</div>'}
+  return `${PH.src === 'off' ? '<div class="note a"><b>Open Food Facts</b> : fiche collaborative trouvée par le code-barres, à vérifier sur l’emballage. Le prix et le magasin n’y figurent pas : complète-les.</div>' : PH.src === 'manual' ? '<div class="note">Saisie à la main : le code-barres lu est déjà rempli.</div>' : PH.sim ? '<div class="note a"><b>Simulation</b> : réponse prédéfinie, ta photo n’a pas été analysée.</div>' : '<div class="note g">Analysé par Claude. Vérifie les champs surlignés.</div>'}
   ${PH.imgs.length ? `<div style="display:flex;gap:8px;margin-top:10px">${PH.imgs.map(im => `<img src="${im.url}" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:10px">`).join('')}</div>` : ''}
   <label class="f"><span>Nom</span><input class="i ${uns('name')}" id="pdN" value="${esc(d.name || '')}" placeholder="non visible"></label>
   <div class="grid2"><label class="f"><span>Marque</span><input class="i ${uns('brand')}" id="pdB" value="${esc(d.brand || '')}" placeholder="non visible"></label><label class="f"><span>Magasin</span><input class="i ${uns('store')}" id="pdS" value="${esc(d.store || '')}" placeholder="non identifié"></label>

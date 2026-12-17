@@ -65,3 +65,11 @@ COMPTE ET SYNCHRONISATION (Supabase, projet « Grameo »)
   règles d'accès : chaque compte ne voit que ses données.
 - Dans Claude (artifact), la synchronisation est désactivée : les données restent sur l'appareil.
 - tests-navigateur/smoke6.py : plusieurs appareils, hors connexion, conflit, historique, photo altérée.
+
+CODES-BARRES
+- sources/scan.js : caméra arrière (lecture continue), photo du code ou saisie ; clé de contrôle vérifiée.
+- Décodeur : BarcodeDetector du navigateur s'il existe, sinon ZXing embarqué (public/vendor/, licences MIT
+  incluses), ce qui le fait marcher sur iPhone. Ces fichiers doivent rester à côté de index.html.
+- Code inconnu : fiche Open Food Facts (nom, marque, contenance, composition, allergènes) présentée « à vérifier » ;
+  le prix et le magasin restent à saisir. Absent ou hors connexion : saisie à la main avec le code déjà rempli.
+- tests-navigateur/smoke7.py (flux caméra simulé ; demande des images de test, voir l'en-tête du script).
