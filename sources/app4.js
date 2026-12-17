@@ -120,7 +120,7 @@ function dataFor(s) {
   s = E.norm(s);
   if (/stock/.test(s)) return S.ings.filter(i => i.id !== 'eau').map(i => ({ ingredient: i.name, unite: i.unit, stock: E.r2(E.stock(S, i.id)), reserve: E.r2(E.reserved(S, i.id)), prix_reference: (() => { const r = E.favRef(S, i.id); return r ? { ref: r.name, magasin: r.store, prix: (E.lastPrice(r) || {}).price, par: q(r.size, r.unit), date: (E.lastPrice(r) || {}).date } : null; })() }));
   if (/projet/.test(s)) return S.projects.map(p => { const f = projFull(p); return { nom: p.name, date: p.date, statut: p.status, parts: p.portions, budget: p.budget, cout_matieres: E.r2(f.food), cout_complet: E.r2(f.complete), depense_magasin: E.r2(E.projectSpend(S, p)), recettes: p.items.map(i => recName(i.recipeId) + ' ×' + i.factor) }; });
-  if (/recette/.test(s)) return S.recipes.filter(r => !r.archived).map(r => ({ nom: r.name, categorie: r.cat, base: r.base, rendement_g: r.yield, parts: r.portions, cout: E.r2(E.recipeCost(S, r.id).total) }));
+  if (/recette/.test(s)) return S.recipes.filter(r => !r.archived && r.kind !== 'methode').map(r => ({ nom: r.name, categorie: r.cat, base: r.base, rendement_g: r.yield, parts: r.portions, cout: E.r2(E.recipeCost(S, r.id).total) }));
   if (/course/.test(s)) return E.shopping(S).filter(r => r.missing > 0).map(r => ({ ingredient: ingName(r.ingId), manque: E.r2(r.missing), paquets: r.packs, reference: r.ref && r.ref.name, depense: r.spend }));
   if (/prix/.test(s)) return S.refs.map(r => ({ ref: r.name, ingredient: ingName(r.ingId), magasin: r.store, historique: r.prices.map(p => [p.date, p.price, p.kind]) }));
   if (/planning|tache/.test(s)) return E.activeProjects(S).flatMap(p => p.tasks.map(t => ({ projet: p.name, jour: t.day, tache: t.t, fait: t.done })));
@@ -366,7 +366,7 @@ function recipeReview(v) {
 
 function findAnyRecipe(name) {
   const n = String(name || ''), lm = n.match(/(.+?) du livre (.+)/i), base = lm ? lm[1] : n.replace(/\b(perso|ia|idee ia)\b/gi, '');
-  let c = S.recipes.filter(r => !r.archived).map(r => ({ k: 'r:' + r.id, s: E.match(base, r.name), r }));
+  let c = S.recipes.filter(r => !r.archived && r.kind !== 'methode').map(r => ({ k: 'r:' + r.id, s: E.match(base, r.name), r }));
   if (lm) c = c.filter(x => srcOf(x.r).type === 'livre' && E.match(lm[2], (bookOf(srcOf(x.r).bookId) || {}).title || ''));
   else if (/\b(ia|idee)\b/i.test(n)) c = [];
   else if (/perso|ma recette|mes recettes/i.test(n)) c = c.filter(x => srcOf(x.r).type === 'perso');

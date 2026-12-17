@@ -1064,7 +1064,7 @@ function art(kind, hue = 28, big = false) {
   };
   return `<svg viewBox="0 0 200 140" preserveAspectRatio="xMidYMid slice" ${big ? 'style="width:100%;height:100%;display:block"' : 'style="width:100%;height:100%;display:block"'} aria-hidden="true">${base}${shapes[kind] || shapes.cake}</svg>`;
 }
-const recArt = (r, thumb = true) => r.photo ? imgHTML(r.photo, { thumb }) : art(kindOf(r), r.hue ?? hueOf(r.fromAI || r.id));
+const recArt = (r, thumb = true) => { const ls = r.kind === 'methode' && (r.steps || []).filter(s => s.img && !s.img.crop).pop(); return r.photo ? imgHTML(r.photo, { thumb }) : ls ? imgHTML(ls.img.ref, { thumb }) : art(kindOf(r), r.hue ?? hueOf(r.fromAI || r.id)); };
 const projArt = (p, thumb = true) => { if (p.photos && p.photos[0]) return imgHTML(p.photos[0], { thumb }); const r = E.rec(S, (p.items[0] || {}).recipeId); return art(r ? kindOf(r) : 'cake', p.hue ?? 28); };
 
 const ACT = {};
@@ -1771,7 +1771,7 @@ function dataFor(s) {
   s = E.norm(s);
   if (/stock/.test(s)) return S.ings.filter(i => i.id !== 'eau').map(i => ({ ingredient: i.name, unite: i.unit, stock: E.r2(E.stock(S, i.id)), reserve: E.r2(E.reserved(S, i.id)), prix_reference: (() => { const r = E.favRef(S, i.id); return r ? { ref: r.name, magasin: r.store, prix: (E.lastPrice(r) || {}).price, par: q(r.size, r.unit), date: (E.lastPrice(r) || {}).date } : null; })() }));
   if (/projet/.test(s)) return S.projects.map(p => { const f = projFull(p); return { nom: p.name, date: p.date, statut: p.status, parts: p.portions, budget: p.budget, cout_matieres: E.r2(f.food), cout_complet: E.r2(f.complete), depense_magasin: E.r2(E.projectSpend(S, p)), recettes: p.items.map(i => recName(i.recipeId) + ' ×' + i.factor) }; });
-  if (/recette/.test(s)) return S.recipes.filter(r => !r.archived).map(r => ({ nom: r.name, categorie: r.cat, base: r.base, rendement_g: r.yield, parts: r.portions, cout: E.r2(E.recipeCost(S, r.id).total) }));
+  if (/recette/.test(s)) return S.recipes.filter(r => !r.archived && r.kind !== 'methode').map(r => ({ nom: r.name, categorie: r.cat, base: r.base, rendement_g: r.yield, parts: r.portions, cout: E.r2(E.recipeCost(S, r.id).total) }));
   if (/course/.test(s)) return E.shopping(S).filter(r => r.missing > 0).map(r => ({ ingredient: ingName(r.ingId), manque: E.r2(r.missing), paquets: r.packs, reference: r.ref && r.ref.name, depense: r.spend }));
   if (/prix/.test(s)) return S.refs.map(r => ({ ref: r.name, ingredient: ingName(r.ingId), magasin: r.store, historique: r.prices.map(p => [p.date, p.price, p.kind]) }));
   if (/planning|tache/.test(s)) return E.activeProjects(S).flatMap(p => p.tasks.map(t => ({ projet: p.name, jour: t.day, tache: t.t, fait: t.done })));
@@ -2017,7 +2017,7 @@ function recipeReview(v) {
 
 function findAnyRecipe(name) {
   const n = String(name || ''), lm = n.match(/(.+?) du livre (.+)/i), base = lm ? lm[1] : n.replace(/\b(perso|ia|idee ia)\b/gi, '');
-  let c = S.recipes.filter(r => !r.archived).map(r => ({ k: 'r:' + r.id, s: E.match(base, r.name), r }));
+  let c = S.recipes.filter(r => !r.archived && r.kind !== 'methode').map(r => ({ k: 'r:' + r.id, s: E.match(base, r.name), r }));
   if (lm) c = c.filter(x => srcOf(x.r).type === 'livre' && E.match(lm[2], (bookOf(srcOf(x.r).bookId) || {}).title || ''));
   else if (/\b(ia|idee)\b/i.test(n)) c = [];
   else if (/perso|ma recette|mes recettes/i.test(n)) c = c.filter(x => srcOf(x.r).type === 'perso');
@@ -2122,8 +2122,9 @@ function projectChooser(rid) {
 IMG_PROFILES.livre = [900, .76]; IMG_PROFILES.essai = [1280, .76];
 let DEST = { type: 'perso' };
 const bookOf = id => S.books.find(b => b.id === id);
+const isMet = r => r && r.kind === 'methode';
 const srcOf = r => r.source || { type: r.fromAI ? 'ia' : 'perso' };
-function srcLabel(r) { const s = srcOf(r); if (s.type === 'livre') { const b = bookOf(s.bookId); return (b ? b.title : 'Livre') + (s.page ? ' · p. ' + s.page : ''); } return s.type === 'ia' ? 'Idée IA' : 'Mes recettes'; }
+function srcLabel(r) { const s = srcOf(r); if (s.type === 'livre') { const b = bookOf(s.bookId); return (b ? b.title : 'Livre') + (s.page ? ' · p. ' + s.page : ''); } return s.type === 'ia' ? 'Idée IA' : isMet(r) ? 'Mes méthodes' : 'Mes recettes'; }
 const srcChip = r => `<span class="chip ${srcOf(r).type === 'ia' ? 'ai' : srcOf(r).type === 'livre' ? 'a' : 'g'}">${srcOf(r).type === 'livre' ? ico('book') + ' ' : ''}${esc(srcLabel(r))}</span>`;
 function destOptions(cur) { const v = cur && cur.type === 'livre' ? 'livre:' + cur.bookId : (cur && cur.type) || 'perso'; return `<option value="perso" ${v === 'perso' ? 'selected' : ''}>Mes recettes</option>${S.books.map(b => `<option value="livre:${b.id}" ${v === 'livre:' + b.id ? 'selected' : ''}>Livre · ${esc(b.title)}</option>`).join('')}${cur && cur.type === 'ia' ? '<option value="ia" selected>Idées IA</option>' : ''}<option value="newbook">+ Nouveau livre…</option>`; }
 const parseDest = v => v && v.startsWith('livre:') ? { type: 'livre', bookId: v.slice(6) } : v === 'ia' ? { type: 'ia' } : { type: 'perso' };
@@ -2131,35 +2132,41 @@ const bookCover = (b, big) => b.cover ? imgHTML(b.cover, { thumb: !big }) : `<di
 
 /* ---- onglet Recettes ---- */
 VIEWS.recipes = () => {
-  const tab = ['mes', 'livres', 'ia'].includes(R.sub) ? R.sub : 'mes', qy = R.q || '';
-  const mine = S.recipes.filter(r => !r.archived && srcOf(r).type === 'perso');
+  const tab = ['mes', 'livres', 'ia', 'methodes'].includes(R.sub) ? R.sub : 'mes', qy = R.q || '';
+  const mine = S.recipes.filter(r => !r.archived && !isMet(r) && srcOf(r).type === 'perso'), nRec = S.recipes.filter(r => !r.archived && !isMet(r)).length, nMet = S.recipes.filter(r => !r.archived && isMet(r)).length;
   afterRender.push(() => { const i = $('#rq'); if (i && R.q) { i.focus(); i.setSelectionRange(99, 99); } });
-  return `<style>.rg{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:16px}.rcard{cursor:pointer}.rcard .im{aspect-ratio:4/3;border-radius:20px;overflow:hidden;box-shadow:var(--sh);transition:transform .2s;position:relative;border:1px solid var(--gl)}.rcard:active .im{transform:scale(.97)}.rcard b{display:block;margin-top:9px;font:600 20px/1.1 var(--ti)}.rcard span{font-size:13px;color:var(--mu)}.rcard .tag{position:absolute;left:10px;top:10px}
+  return `<style>.rg{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:16px}.rcard{cursor:pointer}@media(max-width:440px){.tabs4{display:grid!important;grid-template-columns:1fr 1fr;overflow:visible}.tabs4 button{justify-content:center}}.rcard .im{aspect-ratio:4/3;border-radius:20px;overflow:hidden;box-shadow:var(--sh);transition:transform .2s;position:relative;border:1px solid var(--gl)}.rcard:active .im{transform:scale(.97)}.rcard b{display:block;margin-top:9px;font:600 20px/1.1 var(--ti)}.rcard span{font-size:13px;color:var(--mu)}.rcard .tag{position:absolute;left:10px;top:10px}
    .opt{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:16px}.opt button{display:flex;flex-direction:column;gap:10px;align-items:flex-start;text-align:left;padding:16px;border-radius:20px;border:1px solid var(--gl);background:var(--sf);box-shadow:var(--sh);cursor:pointer;color:var(--ink);font-weight:600;min-height:112px}.opt button span{font-weight:400;font-size:13px;color:var(--mu)}.opt svg{width:24px;height:24px;color:var(--ca)}
    .bk{cursor:pointer}.bk .cv{aspect-ratio:3/4;border-radius:6px 16px 16px 6px;overflow:hidden;box-shadow:0 14px 24px -12px rgb(60 30 10/.55),0 0 0 1px var(--gl)}.bk b{display:block;margin-top:8px;font:600 19px/1.1 var(--ti)}.bk span{font-size:13px;color:var(--mu)}</style>
-  <div class="hd"><div><h1>Recettes</h1><p>${S.recipes.filter(r => !r.archived).length} fiche${S.recipes.filter(r => !r.archived).length > 1 ? 's' : ''} · ${S.books.length} livre${S.books.length > 1 ? 's' : ''}</p>${orn()}</div><button class="btn p" data-act="addRecipe">${ico('plus')} Ajouter</button></div>
+  <div class="hd"><div><h1>Recettes</h1><p>${nRec} recette${nRec > 1 ? 's' : ''}${nMet ? ' · ' + nMet + ' méthode' + (nMet > 1 ? 's' : '') : ''} · ${S.books.length} livre${S.books.length > 1 ? 's' : ''}</p>${orn()}</div><button class="btn p" data-act="addRecipe">${ico('plus')} Ajouter</button></div>
   <input class="i" id="rq" placeholder="Chercher dans toutes les recettes (ex. galette)…" value="${esc(qy)}" data-act-in="rq" style="margin-bottom:10px">
-  ${qy ? groupedResults(qy) : `<div class="seg" style="margin-bottom:16px"><button aria-pressed="${tab === 'mes'}" data-go="recipes" data-sub="mes">Mes recettes</button><button aria-pressed="${tab === 'livres'}" data-go="recipes" data-sub="livres">${ico('book')}Livres</button><button aria-pressed="${tab === 'ia'}" data-go="recipes" data-sub="ia">${ico('star')}Idées IA</button></div>
-  ${tab === 'mes' ? mineView(mine) : tab === 'livres' ? booksView() : aiView() + adoptedAI()}`}`;
+  ${qy ? groupedResults(qy) : `<div class="seg tabs4" style="margin-bottom:16px"><button aria-pressed="${tab === 'mes'}" data-go="recipes" data-sub="mes">Mes recettes</button><button aria-pressed="${tab === 'livres'}" data-go="recipes" data-sub="livres">${ico('book')}Livres</button><button aria-pressed="${tab === 'ia'}" data-go="recipes" data-sub="ia">${ico('star')}Idées IA</button><button aria-pressed="${tab === 'methodes'}" data-go="recipes" data-sub="methodes">Méthodes</button></div>
+  ${tab === 'mes' ? mineView(mine) : tab === 'livres' ? booksView() : tab === 'methodes' ? methodsView() : aiView() + adoptedAI()}`}`;
 };
+function methodsView() {
+  const l = S.recipes.filter(r => !r.archived && isMet(r));
+  return `<p class="muted sm" style="margin:0 0 12px">Les façons de faire : beurrage, tourages, façonnages… Elles ne comptent pas comme des recettes et n’entrent ni dans les coûts ni dans les projets.</p>
+  ${l.length ? `<div class="rg">${l.map(recCard).join('')}</div>` : '<div class="note">Aucune méthode pour l’instant. Photographie une page de technique : l’app la reconnaît et la range ici.</div>'}`;
+}
 function mineView(list) {
   if (!list.length) return `<div class="panel" style="padding:26px 20px;text-align:center">${BOOK_SVG}<h2 style="font-size:30px;margin:10px 0 6px">Aucune recette perso</h2><p class="muted" style="max-width:420px;margin:0 auto">Tes créations à toi. Les recettes de tes livres se rangent dans l’onglet Livres.</p></div><div class="opt">${addOptions()}</div>`;
   const cat = R.cat || 'Toutes', cats = ['Toutes', 'Favoris', ...new Set(list.map(r => r.cat))], vis = list.filter(r => cat === 'Toutes' || (cat === 'Favoris' ? r.fav : r.cat === cat));
   return `<div class="seg" style="margin-bottom:16px">${cats.map(c => `<button aria-pressed="${c === cat}" data-act="rcat" data-k="${esc(c)}">${esc(c)}</button>`).join('')}</div><div class="rg">${vis.map(recCard).join('')}</div>
   <div class="sec"><h2>Outils</h2></div><div class="list"><button class="row" data-go="calc"><span class="av">${ico('calc')}</span><span class="t"><b>Calculateurs</b><span>Quantités, prix, énergie, boulangerie, viennoiserie, chocolat</span></span></button><button class="row" data-act="defect"><span class="av">${ico('alert')}</span><span class="t"><b>Analyser un défaut</b><span>Causes possibles et pistes d’essai</span></span></button><button class="row" data-go="patterns"><span class="av">${ico('edit')}</span><span class="t"><b>Patrons</b><span>Chiffres, lettres et formes à taille réelle</span></span></button></div>`;
 }
-const recCard = r => { const c = E.recipeCost(S, r.id); return `<div class="rcard" data-go="recipe" data-id="${r.id}"><div class="im">${recArt(r)}</div><b>${r.fav ? '★ ' : ''}${esc(r.name)}</b><span>${r.kind === 'methode' ? 'Méthode · ' : r.portions ? r.portions + ' ' + PU(r) + ' · ' : q(r.yield, 'g') + ' · '}${c.missing.length ? 'prix à compléter' : eur(c.total)}</span></div>`; };
+const recCard = r => { const c = E.recipeCost(S, r.id); return `<div class="rcard" data-go="recipe" data-id="${r.id}"><div class="im">${recArt(r)}</div><b>${r.fav ? '★ ' : ''}${esc(r.name)}</b><span>${isMet(r) ? 'Méthode · ' + (r.steps || []).length + ' étape' + ((r.steps || []).length > 1 ? 's' : '') : (r.portions ? r.portions + ' ' + PU(r) + ' · ' : q(r.yield, 'g') + ' · ') + (c.missing.length ? 'prix à compléter' : eur(c.total))}</span></div>`; };
 function booksView() {
-  return `${S.books.length ? `<div class="rg" style="grid-template-columns:repeat(auto-fill,minmax(130px,1fr))">${S.books.map(b => { const n = S.recipes.filter(r => !r.archived && srcOf(r).bookId === b.id).length; return `<div class="bk" data-go="book" data-id="${b.id}"><div class="cv">${bookCover(b)}</div><b>${esc(b.title)}</b><span>${n} recette${n > 1 ? 's' : ''}</span></div>`; }).join('')}</div>`
+  return `${S.books.length ? `<div class="rg" style="grid-template-columns:repeat(auto-fill,minmax(130px,1fr))">${S.books.map(b => { const n = S.recipes.filter(r => !r.archived && !isMet(r) && srcOf(r).bookId === b.id).length; return `<div class="bk" data-go="book" data-id="${b.id}"><div class="cv">${bookCover(b)}</div><b>${esc(b.title)}</b><span>${n} recette${n > 1 ? 's' : ''}</span></div>`; }).join('')}</div>`
     : `<div class="panel" style="padding:26px 20px;text-align:center">${BOOK_SVG}<h2 style="font-size:30px;margin:10px 0 6px">Ta bibliothèque</h2><p class="muted" style="max-width:420px;margin:0 auto">Crée un livre pour chacun de tes ouvrages, puis ranges-y les recettes que tu en tires, avec leurs photos d’étapes.</p></div>`}
   <button class="btn p w" style="margin-top:16px" data-act="newBook">${ico('plus')} Nouveau livre</button>`;
 }
-function adoptedAI() { const l = S.recipes.filter(r => !r.archived && srcOf(r).type === 'ia'); return l.length ? `<div class="sec"><h2>Idées IA utilisées</h2></div><div class="rg">${l.map(recCard).join('')}</div>` : ''; }
+function adoptedAI() { const l = S.recipes.filter(r => !r.archived && !isMet(r) && srcOf(r).type === 'ia'); return l.length ? `<div class="sec"><h2>Idées IA utilisées</h2></div><div class="rg">${l.map(recCard).join('')}</div>` : ''; }
 function groupedResults(qy) {
   const hit = r => E.match(qy, r.name + ' ' + r.cat);
-  const mine = S.recipes.filter(r => !r.archived && srcOf(r).type === 'perso' && hit(r)), ia = aiAll().filter(hit), iaOwn = S.recipes.filter(r => !r.archived && srcOf(r).type === 'ia' && hit(r));
-  const groups = [['Mes recettes', mine.map(r => ({ k: 'r:' + r.id, r }))], ...S.books.map(b => [b.title, S.recipes.filter(r => !r.archived && srcOf(r).bookId === b.id && hit(r)).map(r => ({ k: 'r:' + r.id, r }))]), ['Idées IA', ia.map(a => { const own = iaOwn.find(r => r.fromAI === a.id); return own ? { k: 'r:' + own.id, r: own } : { k: 'a:' + a.id, a }; })]].filter(g => g[1].length);
+  const mine = S.recipes.filter(r => !r.archived && !isMet(r) && srcOf(r).type === 'perso' && hit(r)), mets = S.recipes.filter(r => !r.archived && isMet(r) && hit(r)), ia = aiAll().filter(hit), iaOwn = S.recipes.filter(r => !r.archived && srcOf(r).type === 'ia' && hit(r));
+  const groups = [['Mes recettes', mine.map(r => ({ k: 'r:' + r.id, r }))], ...S.books.map(b => [b.title, S.recipes.filter(r => !r.archived && !isMet(r) && srcOf(r).bookId === b.id && hit(r)).map(r => ({ k: 'r:' + r.id, r }))]), ['Idées IA', ia.map(a => { const own = iaOwn.find(r => r.fromAI === a.id); return own ? { k: 'r:' + own.id, r: own } : { k: 'a:' + a.id, a }; })]].filter(g => g[1].length);
   const all = groups.flatMap(g => g[1]);
+  if (mets.length) groups.push(['Méthodes de travail', mets.map(r => ({ k: 'm:' + r.id, r }))]);
   return `${all.length > 1 ? `<button class="btn p w" style="margin-bottom:12px" data-act="cmpGo" data-keys="${esc(all.slice(0, 4).map(x => x.k).join(','))}">${ico('scale')} Comparer ces ${Math.min(4, all.length)} versions</button>` : ''}
   ${groups.map(([t, items]) => `<div class="sec" style="margin-top:16px"><h2 style="font-size:21px">${esc(t)}</h2><span class="muted sm">${items.length}</span></div><div class="list">${items.map(x => x.r ? `<button class="row" data-go="recipe" data-id="${x.r.id}"><span class="av" style="overflow:hidden;padding:0">${recArt(x.r)}</span><span class="t"><b>${esc(x.r.name)}</b><span>${esc(srcLabel(x.r))}${x.r.portions ? ' · ' + x.r.portions + ' ' + PU(x.r) : ''}</span></span></button>` : `<button class="row" data-act="aiOpen" data-id="${x.a.id}"><span class="av" style="overflow:hidden;padding:0">${art(kindOf(x.a), hueOf(x.a.id))}</span><span class="t"><b>${esc(x.a.name)}</b><span>Idée IA, non testée</span></span></button>`).join('')}</div>`).join('') || '<div class="empty">Aucune recette trouvée.</div>'}`;
 }
@@ -2167,14 +2174,15 @@ function groupedResults(qy) {
 /* ---- livres ---- */
 VIEWS.book = () => {
   const b = bookOf(R.id); if (!b) return '<div class="empty">Livre introuvable.</div>';
-  const list = S.recipes.filter(r => !r.archived && srcOf(r).bookId === b.id);
+  const all = S.recipes.filter(r => !r.archived && srcOf(r).bookId === b.id), list = all.filter(r => !isMet(r)), mets = all.filter(isMet);
   return `<div style="display:flex;align-items:center;gap:6px;margin-top:8px"><button class="ib" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button></div>
   <div style="display:grid;grid-template-columns:120px minmax(0,1fr);gap:18px;align-items:end;margin:8px 0 6px"><div style="aspect-ratio:3/4;border-radius:6px 16px 16px 6px;overflow:hidden;box-shadow:0 16px 28px -12px rgb(60 30 10/.6)">${bookCover(b, true)}</div>
    <div><span class="ey">Livre</span><h1 style="font-size:clamp(30px,7vw,44px);margin:4px 0">${esc(b.title)}</h1><p class="muted" style="margin:0">${[b.author, b.publisher, b.year].filter(Boolean).map(esc).join(' · ') || 'Aucune information'}</p></div></div>
   ${b.notes ? `<div class="note" style="margin-top:10px">${esc(b.notes)}</div>` : ''}
   <div class="btns" style="margin-top:14px"><button class="btn p" data-act="addToBook" data-id="${b.id}">${ico('plus')} Ajouter une recette</button><button class="btn" data-act="editBook" data-id="${b.id}">${ico('edit')} Modifier</button></div>
   <div class="sec"><h2>Recettes du livre</h2><span class="muted sm">${list.length}</span></div>
-  ${list.length ? `<div class="rg">${list.sort((x, y) => (+srcOf(x).page || 0) - (+srcOf(y).page || 0)).map(r => recCard(r).replace('</b><span>', `</b><span>${srcOf(r).page ? 'p. ' + esc(srcOf(r).page) + ' · ' : ''}`)).join('')}</div>` : '<div class="note">Aucune recette pour l’instant. Photographie une page : chaque étape garde son image.</div>'}`;
+  ${list.length ? `<div class="rg">${list.sort((x, y) => (+srcOf(x).page || 0) - (+srcOf(y).page || 0)).map(r => recCard(r).replace('</b><span>', `</b><span>${srcOf(r).page ? 'p. ' + esc(srcOf(r).page) + ' · ' : ''}`)).join('')}</div>` : '<div class="note">Aucune recette pour l’instant. Photographie une page : chaque étape garde son image.</div>'}
+  ${mets.length ? `<div class="sec"><h2>Méthodes du livre</h2><span class="muted sm">${mets.length}</span></div><div class="rg">${mets.sort((x, y) => (+srcOf(x).page || 0) - (+srcOf(y).page || 0)).map(r => recCard(r).replace('</b><span>', `</b><span>${srcOf(r).page ? 'p. ' + esc(srcOf(r).page) + ' · ' : ''}`)).join('')}</div>` : ''}`;
 };
 function bookEditor(b0, after) {
   const b = b0 || { title: '', author: '', publisher: '', year: '', notes: '', cover: '' }; let cover = b.cover;
@@ -2216,7 +2224,7 @@ ACT.addRecipe = () => { if (R.v === 'book') DEST = { type: 'livre', bookId: R.id
 /* ---- choix d’une recette pour un projet : toutes les sources ---- */
 function recipePicker(onPick) {
   let qy = '';
-  const body = () => { const hit = r => !qy || E.match(qy, r.name + ' ' + r.cat); const own = S.recipes.filter(r => !r.archived && hit(r));
+  const body = () => { const hit = r => !qy || E.match(qy, r.name + ' ' + r.cat); const own = S.recipes.filter(r => !r.archived && !isMet(r) && hit(r));
     const grp = [['Mes recettes', own.filter(r => srcOf(r).type === 'perso')], ...S.books.map(b => [b.title, own.filter(r => srcOf(r).bookId === b.id)]), ['Idées IA utilisées', own.filter(r => srcOf(r).type === 'ia')]].filter(g => g[1].length);
     const ia = aiAll().filter(a => hit(a) && !S.recipes.some(r => r.fromAI === a.id && !r.archived));
     return `<input class="i" id="rpQ" placeholder="Chercher (ex. galette)…" value="${esc(qy)}">${grp.map(([t, l]) => `<div class="sec" style="margin-top:14px"><h2 style="font-size:19px">${esc(t)}</h2></div><div class="list">${l.map(r => `<button class="row" data-pick="${r.id}"><span class="av" style="overflow:hidden;padding:0">${recArt(r)}</span><span class="t"><b>${esc(r.name)}</b><span>${r.kind === 'methode' ? 'Méthode de travail' : r.portions ? r.portions + ' ' + PU(r) : q(r.yield, 'g')}</span></span></button>`).join('')}</div>`).join('')}
@@ -2384,7 +2392,7 @@ const MK = () => S.markets.find(x => x.id === R.id);
 ACT.mkSell = el => commit('Vente ajoutée', () => { const i = MK().items[+el.dataset.k]; if (i.made != null && (i.sold || 0) + (i.lost || 0) >= i.made) throw Error('Quantité fabriquée atteinte : corrige « Fabriqué » si besoin.'); i.sold = (i.sold || 0) + 1; }, true);
 ACT.mkStatus = el => commit('Journée ' + el.dataset.k, () => { MK().status = el.dataset.k; });
 ACT.mkDel = () => ask('Supprimer cette journée ?', 'Ses ventes seront effacées.', 'Supprimer', () => { commit('Journée supprimée', () => { S.markets = S.markets.filter(x => x.id !== R.id); }); go('market'); }, true);
-ACT.mkAdd = () => sheet('Produit vendu', () => `<label class="f"><span>Depuis une recette (coût calculé)</span><select class="i" id="maR"><option value="">— Produit libre —</option>${S.recipes.filter(r => !r.archived).map(r => `<option value="${r.id}">${esc(r.name)}${r.portions ? ' (' + r.portions + ' parts)' : ''}</option>`).join('')}</select></label><label class="f"><span>Nom affiché</span><input class="i" id="maN"></label><div class="grid3"><label class="f"><span>Prix de vente €</span><input class="i" inputmode="decimal" id="maP"></label><label class="f"><span>Quantité prévue</span><input class="i" inputmode="numeric" id="maQ" value="10"></label><label class="f"><span>Coût unitaire €</span><input class="i" inputmode="decimal" id="maC" placeholder="auto"></label></div><button class="btn p w" style="margin-top:12px" id="maGo">Ajouter</button>`,
+ACT.mkAdd = () => sheet('Produit vendu', () => `<label class="f"><span>Depuis une recette (coût calculé)</span><select class="i" id="maR"><option value="">— Produit libre —</option>${S.recipes.filter(r => !r.archived && r.kind !== 'methode').map(r => `<option value="${r.id}">${esc(r.name)}${r.portions ? ' (' + r.portions + ' parts)' : ''}</option>`).join('')}</select></label><label class="f"><span>Nom affiché</span><input class="i" id="maN"></label><div class="grid3"><label class="f"><span>Prix de vente €</span><input class="i" inputmode="decimal" id="maP"></label><label class="f"><span>Quantité prévue</span><input class="i" inputmode="numeric" id="maQ" value="10"></label><label class="f"><span>Coût unitaire €</span><input class="i" inputmode="decimal" id="maC" placeholder="auto"></label></div><button class="btn p w" style="margin-top:12px" id="maGo">Ajouter</button>`,
   { mount: b => { const s = $('#maR', b); s.onchange = () => { const r = E.rec(S, s.value); if (r) { $('#maN', b).value = r.name.replace(/ ×\d+$/, ''); const u = unitCostOf(r.id); $('#maC', b).value = u == null ? '' : E.r2(u); } };
     $('#maGo', b).onclick = () => { const n = val('maN').trim(), p = numv('maP'); if (!n || p == null) return toast('Nom et prix requis.'); commit('Produit ajouté', () => MK().items.push({ id: E.uid('mi'), label: n, recipeId: val('maR'), unitCost: numv('maC'), price: p, planned: numv('maQ') || 0, sold: 0, lost: 0 })); closeSheet(); }; } });
 

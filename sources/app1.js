@@ -103,7 +103,7 @@ function art(kind, hue = 28, big = false) {
   };
   return `<svg viewBox="0 0 200 140" preserveAspectRatio="xMidYMid slice" ${big ? 'style="width:100%;height:100%;display:block"' : 'style="width:100%;height:100%;display:block"'} aria-hidden="true">${base}${shapes[kind] || shapes.cake}</svg>`;
 }
-const recArt = (r, thumb = true) => r.photo ? imgHTML(r.photo, { thumb }) : art(kindOf(r), r.hue ?? hueOf(r.fromAI || r.id));
+const recArt = (r, thumb = true) => { const ls = r.kind === 'methode' && (r.steps || []).filter(s => s.img && !s.img.crop).pop(); return r.photo ? imgHTML(r.photo, { thumb }) : ls ? imgHTML(ls.img.ref, { thumb }) : art(kindOf(r), r.hue ?? hueOf(r.fromAI || r.id)); };
 const projArt = (p, thumb = true) => { if (p.photos && p.photos[0]) return imgHTML(p.photos[0], { thumb }); const r = E.rec(S, (p.items[0] || {}).recipeId); return art(r ? kindOf(r) : 'cake', p.hue ?? 28); };
 
 const ACT = {};
