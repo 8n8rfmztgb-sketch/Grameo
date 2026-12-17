@@ -12,10 +12,10 @@ function linesHTML(r, f) {
     const link = l.link && E.rec(S, l.link) ? `<br><button class="lnk xs" data-go="recipe" data-id="${l.link}">Voir la fiche « ${esc(E.rec(S, l.link).name)} »</button>` : '';
     if (l.type === 'r') {
       const sr = E.rec(S, l.id); if (!sr) { out += `<div class="ln"><span>${esc(l.label || 'Fiche introuvable')}</span><span class="qq">${q(qq, 'g')}</span><span class="cc">—</span></div>`; continue; }
-      const sc = sr.yield ? E.recipeCost(S, l.id, qq / sr.yield) : { total: null };
+      const sc = sr.yield ? E.recipeCost(S, l.id, qq / E.effYield(sr)) : { total: null };
       const alt = (l.alt || []).filter(id => E.rec(S, id));
       const pick = alt.length > 1 ? `<br><label class="xs muted" style="display:inline-flex;gap:6px;align-items:center;margin-top:4px">Au choix <select class="i" style="min-height:34px;padding:4px 8px;width:auto" data-alt="${r.id}:${k}">${alt.map(id => `<option value="${id}" ${id === l.id ? 'selected' : ''}>${esc(E.rec(S, id).name)}</option>`).join('')}</select></label>` : '';
-      out += `<div class="ln"><span><button class="lnk" style="font-weight:700;text-align:left" data-go="recipe" data-id="${l.id}">${esc(l.label || sr.name)}</button>${l.label && l.label !== sr.name ? `<br><span class="xs muted">${esc(sr.name)}${l.part === 'pate' ? ' · partie pâte' : ''}</span>` : ''}<br><span class="xs muted">${l.part === 'pate' ? 'Pâte seule' : 'Sous-recette'} · ${sr.yield ? nf(qq / sr.yield * 100) + ' % du lot' : 'rendement inconnu'}</span>${note}${pick}</span><span class="qq">${q(qq, 'g')}</span><span class="cc">${sc.missing && sc.missing.length ? 'prix ?' : eur(sc.total)}</span></div>`;
+      out += `<div class="ln"><span><button class="lnk" style="font-weight:700;text-align:left" data-go="recipe" data-id="${l.id}">${esc(l.label || sr.name)}</button>${l.label && l.label !== sr.name ? `<br><span class="xs muted">${esc(sr.name)}${l.part === 'pate' ? ' · partie pâte' : ''}</span>` : ''}<br><span class="xs muted">${l.part === 'pate' ? 'Pâte seule' : 'Sous-recette'} · ${sr.yield ? nf(qq / sr.yield * 100) + ' % du lot' : 'rendement inconnu'}</span>${note}${pick}</span><span class="qq">${q(qq, 'g')}</span><span class="cc">${sc.errors?.length || sc.missing?.length ? 'prix ?' : eur(sc.total)}</span></div>`;
       continue;
     }
     const ing = E.ing(S, l.id); if (!ing) continue;

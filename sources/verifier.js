@@ -27,11 +27,11 @@ assert.equal(s.lots[0].qty,200);assert.equal(s.moves[0].taken[0].lotId,s.lots[0]
 s=sample();s.refs[0].prices=[];assert.equal(E.projectSpend(s,s.projects[0]),null);
 s=sample();s.projects.unshift({...s.projects[0],id:'early',date:E.today()});
 assert.equal(E.shopping(s)[0].missing,500);
-console.log('13 tests initiaux et vérifications complémentaires réussis');
+console.log('28 tests initiaux et vérifications complémentaires réussis');
 const script=fs.readFileSync('index.html','utf8').split('<script>\n')[1].split('</script>')[0];
 new vm.Script(script);
 const dom={addEventListener(){},querySelector(){return dom},querySelectorAll(){return []}};
-vm.runInNewContext(script.split('/* ---- démarrage ---- */')[0]+`
+vm.runInNewContext(script.split('/* ---- démarrage ---- */')[0]+['sync','scan','glossary','catalog'].map(x=>fs.readFileSync(x+'.js','utf8').replace('\nsyncInit();','')).join('\n')+`
 loadExample();
 const m={items:[{planned:30,made:20,sold:15,lost:1,price:3,unitCost:1}],fee:5,other:3};const mt=mkTotals(m);if(mt.result!==17||mt.unsold!==4)throw Error('marché');R={v:'marketday',id:S.markets[0].id};if(!VIEWS.marketday().includes('Fabriqué'))throw Error('saisie');
 for(const v of ['home','courses','market','recipes','projects','stocks','recipe','project']){

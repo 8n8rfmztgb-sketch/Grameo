@@ -40,10 +40,17 @@ ACT.scanDo = el => {
 /* ACT.barcode : voir scan.js */
 
 /* ticket */
-ACT.tkConfirm = () => {
+ACT.tkConfirm = async () => {
   const t = PH.res; t.store = val('tkS').trim(); t.date = val('tkD'); t.total = numv('tkT');
   if (!t.store || !t.date || t.total == null) return toast('Magasin, date et total sont nécessaires.');
-  commit('Ticket importé : stocks et prix payés mis à jour', () => {
+  const source=PH.imgs[0]?.blob;
+  const photoHash=source?await hashBlob(source).catch(()=>null):null;
+  if(PH?.res!==t||t.importing)return;
+  const dup=E.ticketDuplicate(S,{...t,photoHash});
+  if(dup==='identique')return toast('Cette photo a déjà été importée.');
+  if(dup && !t.distinctOk)return ask('Achat similaire déjà enregistré','Un achat du même magasin, à la même date et pour le même total existe déjà. Importer quand même ce ticket comme un deuxième achat distinct ?','Importer quand même',()=>{t.distinctOk=true;ACT.tkConfirm();});
+  t.importing=true;
+  const ok=commit('Ticket importé : stocks et prix payés mis à jour', () => {
     const lines = [];
     for (const l of t.lines) {
       if (l.sel === 'skip') continue; let refId = l.sel;
@@ -55,10 +62,10 @@ ACT.tkConfirm = () => {
       }
       lines.push({ refId, packs: +l.qty || 1, received: +(l.received || l.qty) || 1, total: +l.total });
     }
-    const pu = E.importPurchase(S, { store: t.store, date: t.date, total: t.total, fromTicket: true, lines });
+    const pu = E.importPurchase(S, { store: t.store, date: t.date, total: t.total, fromTicket: true, photoHash, confirmDistinct:!!dup, lines });
     if (PH.imgs[0] && S.settings.keepTickets !== false) { const b = PH.imgs[0].blob; storeImage(b, 'ticket').then(h => { pu.photo = h; save(); }).catch(() => { }); }
-  }, false);
-  closeSheet();
+  });
+  if(ok)closeSheet();else t.importing=false;
 };
 
 /* recette depuis texte ou photo */
@@ -106,7 +113,7 @@ ACT.newProject = () => {
    <div class="grid2"><label class="f"><span>Date de livraison</span><input class="i" type="date" id="npD" value="${D.date}"></label><label class="f"><span>Date de fabrication</span><input class="i" type="date" id="npPd" value="${E.addDays(D.date, -1)}"></label><label class="f" style="grid-column:1/-1"><span>Événement</span><select class="i" id="npE">${['Anniversaire', 'Mariage', 'Baptême', 'Repas', 'Marché', 'Commande', 'Essai'].map(x => `<option>${x}</option>`).join('')}</select></label>
    <label class="f"><span>Personnes</span><input class="i" inputmode="numeric" id="npP" value="${D.portions}"></label><label class="f"><span>Budget (€, facultatif)</span><input class="i" inputmode="decimal" id="npB" value="${D.budget}"></label></div>
    <label class="f"><span>Recettes (le facteur s’adapte au nombre de personnes)</span></label>
-   ${S.recipes.some(r => !r.archived) ? '' : '<div class="note">Aucune recette pour l’instant : tu les ajouteras depuis le projet (Mes recettes, Livres, nouvelle recette ou Idées IA).</div>'}<div class="list" ${S.recipes.some(r => !r.archived) ? '' : 'hidden'}>${S.recipes.filter(r => !r.archived && r.kind !== 'methode').map(r => `<label class="row" style="cursor:pointer"><input type="checkbox" id="np_${r.id}" data-np="${r.id}" style="width:22px;height:22px;accent-color:var(--ch)"><span class="t"><b>${esc(r.name)}</b><span>${r.portions ? r.portions + ' ' + PU(r) : q(r.yield, 'g')} · ${eur(E.recipeCost(S, r.id).total)}</span></span></label>`).join('')}</div>
+   ${S.recipes.some(r => !r.archived) ? '' : '<div class="note">Aucune recette pour l’instant : tu les ajouteras depuis le projet (Mes recettes, Livres, nouvelle recette ou Idées IA).</div>'}<div class="list" ${S.recipes.some(r => !r.archived) ? '' : 'hidden'}>${S.recipes.filter(r => !r.archived && r.kind !== 'methode').map(r => `<label class="row" style="cursor:pointer"><input type="checkbox" id="np_${r.id}" data-np="${r.id}" style="width:22px;height:22px;accent-color:var(--ch)"><span class="t"><b>${esc(r.name)}</b><span>${r.portions ? r.portions + ' ' + PU(r) : q(r.yield, 'g')} · ${eur(E.knownRecipeCost(S, r.id))}</span></span></label>`).join('')}</div>
    <label class="f"><span>Sans allergène (contrôle automatique)</span><select class="i" id="npF"><option value="">Aucune restriction</option>${E.ALG.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>
    ${S.settings.mode === 'pro' ? `<label class="f"><span>Client (facultatif)</span><select class="i" id="npC"><option value="">—</option>${S.clients.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>` : ''}
    <button class="btn p w" style="margin-top:16px" id="npGo">Créer et calculer</button>`;
@@ -150,7 +157,7 @@ function scaleSheet(rid, f0, done) {
     let m = 'portions', f = f0;
     const F = { portions: [['a', PU(r).replace(/^./, c => c.toUpperCase()) + ' de la recette', r.portions || 8], ['b', PU(r).replace(/^./, c => c.toUpperCase()) + ' voulu' + (PU(r) === 'pièces' || PU(r) === 'personnes' ? 'es' : 's'), Math.round((r.portions || 8) * f0)]], round: [['a', 'Ø d’origine (cm)', 18], ['b', 'Ø voulu (cm)', 24], ['h1', 'Hauteur d’origine (cm)', 4.5], ['h2', 'Hauteur voulue (cm)', 4.5]], rect: [['l1', 'Longueur d’origine', 40], ['w1', 'Largeur d’origine', 30], ['l2', 'Longueur voulue', 60], ['w2', 'Largeur voulue', 40]], factor: [['f', 'Facteur', f0]] };
     const calc = () => { const g = k => numv('sc_' + k); f = m === 'portions' ? (g('a') > 0 ? g('b') / g('a') : null) : m === 'round' ? (g('a') > 0 && g('h1') > 0 ? E.scale.round(g('a'), g('b'), g('h1'), g('h2')) : null) : m === 'rect' ? (g('l1') > 0 && g('w1') > 0 ? E.scale.rect(g('l1'), g('w1'), g('l2'), g('w2')) : null) : g('f');
-      $('#scO', b).innerHTML = f > 0 ? `<b style="font:650 34px var(--ti)" class="num">× ${nf(f, 4)}</b> <span class="muted">${q(r.yield * f, 'g')} · ${eur(E.recipeCost(S, rid, f).total)}</span>` : '<div class="note a">Valeurs incomplètes.</div>'; $('#scGo', b).disabled = !(f > 0); };
+      $('#scO', b).innerHTML = f > 0 ? `<b style="font:650 34px var(--ti)" class="num">× ${nf(f, 4)}</b> <span class="muted">${q(r.yield * f, 'g')} · ${eur(E.knownRecipeCost(S, rid, f))}</span>` : '<div class="note a">Valeurs incomplètes.</div>'; $('#scGo', b).disabled = !(f > 0); };
     const draw = () => { $('#scF', b).innerHTML = F[m].map(([k, l, v]) => `<label class="f"><span>${l}</span><input class="i" inputmode="decimal" id="sc_${k}" value="${v}"></label>`).join(''); $$('input', $('#scF', b)).forEach(i => i.oninput = calc); calc(); };
     $$('#scM button', b).forEach(x => x.onclick = () => { m = x.dataset.m; $$('#scM button', b).forEach(y => y.setAttribute('aria-pressed', y === x)); draw(); });
     $('#scGo', b).onclick = () => { closeSheet(); done(E.r2(f * 10000) / 10000); }; draw();
@@ -165,12 +172,16 @@ ACT.copyAlg = el => { const p = P(el.dataset.id), al = E.projectAllergens(S, p);
 /* devis */
 function makeQuote(p) {
   const st = S.settings, n = S.quotes.length + 1, f = projFull(p), tot = Math.max(1, f.complete);
-  const lines = p.items.map(it => { const r = E.rec(S, it.recipeId), c = E.recipeCost(S, it.recipeId, it.factor).total; const share = c / Math.max(1e-9, f.food); const sp = E.salePrice({ cost: c + (f.supplies + f.energy) * share, hours: (p.hours || 0) * share, rate: st.rate, markRate: st.markRate, prop: st.prop }); return { label: r.name + (r.portions ? ` — ${nf(r.portions * it.factor, 0)} ${PU(r)}` : ''), qty: 1, unit: sp.impossible ? 0 : Math.ceil(sp.price) }; });
+  if(!f.known || !p.items.length || st.markRate+st.prop>=1)return null;
+  const weights=p.items.map(it=>E.knownRecipeCost(S,it.recipeId,it.factor));
+  if(weights.some(w=>w==null))return null;
+  const sum=weights.reduce((a,b)=>a+b,0);
+  const lines = p.items.map((it,index) => { const r = E.rec(S, it.recipeId); const share = sum ? weights[index]/sum : 1/p.items.length; const sp = E.salePrice({ cost: (f.food + f.supplies + f.energy) * share, hours: (p.hours || 0) * share, rate: st.rate, markRate: st.markRate, prop: st.prop }); return { label: r.name + (r.portions ? ` — ${nf(r.portions * it.factor, 0)} ${PU(r)}` : ''), qty: 1, unit: sp.impossible ? 0 : Math.ceil(sp.price) }; });
   void tot;
   const x = { id: E.uid('q'), num: E.today().slice(0, 4) + '-' + String(n).padStart(3, '0'), version: 1, projectId: p.id, clientId: p.client || '', date: E.today(), validity: 30, status: 'brouillon', lines, delivery: 0, discount: 0, vat: st.vat || 0, depositRate: .3, paid: 0, payments: [], conditions: 'Acompte de 30 % à la commande, solde à la livraison. Personnalisations validées à la signature. Allergènes : fiche disponible sur demande.', locked: false };
   S.quotes.push(x); save(); return x;
 }
-ACT.newQuote = el => { const x = makeQuote(P(el.dataset.id)); go('quote', x.id); toast('Devis créé en brouillon'); };
+ACT.newQuote = el => { const x = makeQuote(P(el.dataset.id)); if(!x)return toast('Vérifie les recettes, les prix et les taux du devis.'); go('quote', x.id); toast('Devis créé en brouillon'); };
 ACT.quotes = () => sheet('Devis', () => `<div class="list">${S.quotes.map(x => `<button class="row" data-go="quote" data-id="${x.id}"><span class="t"><b>${esc(x.num)} · v${x.version}</b><span>${esc((P(x.projectId) || {}).name || '')} · ${esc(x.status)}</span></span><span class="v">${eur(E.quoteTotals(x).ttc)}</span></button>`).join('') || '<div class="empty">Aucun devis. Crée-le depuis un projet, onglet Devis.</div>'}</div>`);
 const QX = () => S.quotes.find(x => x.id === R.id);
 ACT.qAddLine = () => commit('Ligne ajoutée', () => QX().lines.push({ label: 'Prestation', qty: 1, unit: 0 }), false);
@@ -295,7 +306,7 @@ function startFab(o) {
   const n = E.expand(S, r.id, factor, null, o.kind === 'base' ? {} : { prepAvail: E.prepAvail(S) });
   const steps = []; const addSteps = (rid, f, depth) => { const x = E.rec(S, rid); for (const l of x.lines) if (l.type === 'r' && !(n.preps[l.id] >= l.qty * f - 1e-6) && depth < 4) addSteps(l.id, l.qty * f / E.rec(S, l.id).yield, depth + 1); (x.steps || []).forEach(s => steps.push({ h: x.name, t: s.t, min: s.min, img: s.img })); };
   addSteps(r.id, factor, 0);
-  FAB = Object.assign(o, { r, factor, n, steps, step: 0, ck: {}, actual: {}, timers: [], est: E.costOf(S, n.ing).total });
+  FAB = Object.assign(o, { r, factor, n, steps, step: 0, ck: {}, actual: {}, timers: [], est: E.knownRecipeCost(S,r.id,factor) });
   let el = $('#fabv'); if (!el) { el = document.createElement('div'); el.id = 'fabv'; document.body.appendChild(el); }
   try { navigator.wakeLock && navigator.wakeLock.request('screen').then(w => wake = w).catch(() => { }); } catch (e) { }
   clearInterval(tick); tick = setInterval(tickTimers, 1000); renderFab();
@@ -357,14 +368,14 @@ async function download(name, data, msg, opt = {}) {
 }
 const blobToDataURL = b => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error || Error('lecture impossible')); fr.readAsDataURL(b); });
 /* sauvegarde complète : chaque photo est relue et vérifiée par son empreinte ; aucun échec n’est passé sous silence */
-async function buildBackup() {
-  const hashes = Object.keys(S.imgs || {}), images = {}, missing = [], altered = [];
+async function buildBackup(state=JSON.parse(JSON.stringify(S)),readImage=imgBlob) {
+  const hashes = Object.keys(state.imgs || {}), images = {}, missing = [], altered = [];
   for (const h of hashes) {
-    try { const b = await imgBlob(h); if (!b) { missing.push(h); continue; } if (await hashBlob(b) !== h) altered.push(h); images[h] = await blobToDataURL(b); }
+    try { const b = await readImage(h); if (!b) { missing.push(h); continue; } if (await hashBlob(b) !== h){altered.push(h);missing.push(h);continue;} images[h] = await blobToDataURL(b); }
     catch (e) { missing.push(h); }
   }
   const manifest = { count: Object.keys(images).length, expected: hashes.length, missing, altered, date: E.today(), version: 3 };
-  return { obj: { grameo: 3, date: E.today(), manifest, state: S, images }, manifest };
+  return { obj: { grameo: 3, date: E.today(), manifest, state, images }, manifest };
 }
 ACT.exportJson = async () => {
   toast('Préparation de la sauvegarde…');
@@ -403,7 +414,7 @@ async function restoreImages(raw, have) {
 ACT.importJson = async () => {
   const fs = await pickFiles('.json,application/json'); if (!fs[0]) return;
   let raw; try { raw = JSON.parse(await fs[0].text()); } catch (e) { return toast('Fichier illisible : rien n’a été modifié.'); }
-  const chk = E.checkBackup(raw); if (!chk.have) return toast('Import impossible : ' + chk.errs.join(', ') + '. Rien n’a été modifié.');
+  const chk = E.checkBackup(raw); if (chk.errs.includes('Fichier non reconnu') || !Array.isArray(raw?.state?.lots??raw?.lots) || !(raw?.state??raw)?.settings) return toast('Import impossible : ' + chk.errs.join(', ') + '. Rien n’a été modifié.');
   const st = raw.state || raw;
   sheet('Restaurer cette sauvegarde ?', () => `<p class="muted">Tes données actuelles seront remplacées par celles du fichier${raw.date ? ' du ' + esc(fd(raw.date)) : ''}.</p>
    <table class="t"><tbody><tr><td>Recettes</td><td class="n">${st.recipes.length}</td></tr><tr><td>Produits</td><td class="n">${st.ings.length}</td></tr><tr><td>Projets</td><td class="n">${(st.projects || []).length}</td></tr><tr><td>Photos dans le fichier</td><td class="n">${chk.have.length} / ${chk.need.length}</td></tr></tbody></table>
@@ -412,7 +423,9 @@ ACT.importJson = async () => {
   { mount: b => $('#rsGo', b).onclick = async () => {
     $('#rsGo', b).disabled = true; $('#rsGo', b).textContent = 'Restauration des photos…';
     const { done, failed } = await restoreImages(raw, chk.have), prev = JSON.stringify(S);
+    try{localStorage.setItem(KEY+'.avant-restauration',prev);}catch{closeSheet();return toast('Espace insuffisant pour la copie de sécurité.');}
     S = st; S.imgs = S.imgs || {}; S.books = S.books || []; S.trials = S.trials || []; S.markets = S.markets || []; S.lablog = S.lablog || []; S.aiGen = S.aiGen || [];
+    if(!flushLocal()){S=JSON.parse(prev);closeSheet();return toast('Restauration annulée. Espace insuffisant.');}
     save(); render(); closeSheet();
     const lost = chk.need.length - done.length;
     sheet(lost ? 'Restauration incomplète' : 'Restauration réussie', () => `<div class="note ${lost ? 'a' : 'g'}">${st.recipes.length} recette(s) et ${st.ings.length} produit(s) restaurés · ${done.length} photo(s) sur ${chk.need.length} écrite(s) et vérifiée(s).</div>${failed.length ? `<div class="note r" style="margin-top:10px">${failed.length} photo(s) n’ont pas pu être écrites ou vérifiées.</div>` : ''}${lost ? '<p class="sm muted">Les fiches concernées s’afficheront sans photo.</p>' : ''}<div class="btns" style="margin-top:12px"><button class="btn" id="rsUndo">Annuler la restauration</button><button class="btn p" data-act="sclose">Fermer</button></div>`,

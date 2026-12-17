@@ -56,27 +56,43 @@ function cors(req: Request) {
 const out = (req: Request, status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors(req), "Content-Type": "application/json" } });
 
+// Limite par utilisateur et par instance (repart à zéro au redémarrage) : protège le quota gratuit
+// contre une boucle ou un abus. Un message de l'Assistant peut demander plusieurs appels (outils).
+const limits = new Map<string, { minute: number; count: number; day: number; total: number }>();
+function allowRequest(uid: string) {
+  const minute = Math.floor(Date.now() / 60000), day = Math.floor(minute / 1440), old = limits.get(uid);
+  const count = old?.minute === minute ? old.count + 1 : 1, total = old?.day === day ? old.total + 1 : 1;
+  if (count > 30 || total > 400) return false;
+  limits.set(uid, { minute, count, day, total });
+  return true;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
   if (req.method !== "POST") return out(req, 405, { ok: false, error: "method" });
-  // la clé publique de l'app est aussi un jeton valide : on exige un utilisateur connecté
+  // la passerelle Supabase vérifie la signature du jeton (verify_jwt) ; on exige ici un vrai compte connecté
+  let uid = "";
   try {
     const tok = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
     const b64 = tok.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"), p = JSON.parse(atob(b64 + "=".repeat((4 - b64.length % 4) % 4)));
-    if (p.role !== "authenticated" || !p.sub) return out(req, 401, { ok: false, error: "login", message: "Connexion requise." });
+    if (p.role !== "authenticated" || !p.sub || p.is_anonymous) return out(req, 401, { ok: false, error: "login", message: "Connexion requise." });
+    uid = p.sub;
   } catch { return out(req, 401, { ok: false, error: "login", message: "Connexion requise." }); }
+  if (!allowRequest(uid)) return out(req, 429, { ok: false, error: "quota", message: "Trop de demandes en peu de temps. Réessaie dans une minute." });
+  if (Number(req.headers.get("content-length")) > 14_500_000) return out(req, 413, { ok: false, error: "size", message: "Photos trop lourdes." });
   const key = Deno.env.get("GEMINI_API_KEY");
   if (!key) return out(req, 503, { ok: false, error: "no_key", message: "Clé Gemini non configurée." });
   // deno-lint-ignore no-explicit-any
   let body: { task?: string; images?: { mime: string; data: string }[]; contents?: any[]; tools?: any[] };
   try { body = await req.json(); } catch { return out(req, 400, { ok: false, error: "json" }); }
+  if (!body || typeof body.task !== "string" || !(body.task === "chat" || Object.hasOwn(PROMPTS, body.task))) return out(req, 400, { ok: false, error: "task" });
   // Assistant : conversation avec outils exécutés dans l'app (aucune donnée gardée ici)
   // deno-lint-ignore no-explicit-any
   let chat: any = null;
   if (body.task === "chat") {
     const contents = Array.isArray(body.contents) ? body.contents : [], tools = Array.isArray(body.tools) ? body.tools : [];
     if (!contents.length || contents.length > 40 || JSON.stringify(contents).length > 400_000) return out(req, 400, { ok: false, error: "chat", message: "Conversation trop longue." });
-    if (tools.some((t) => !CHAT_TOOLS.includes(t && t.name))) return out(req, 400, { ok: false, error: "tools" });
+    if (tools.length > 4 || JSON.stringify(tools).length > 60_000 || tools.some((t) => !CHAT_TOOLS.includes(t && t.name))) return out(req, 400, { ok: false, error: "tools" });
     chat = { ...CHAT_BASE, contents, ...(tools.length ? { tools: [{ functionDeclarations: tools }] } : {}) };
   }
   const prompt = chat ? "chat" : PROMPTS[body.task || ""];
@@ -85,7 +101,7 @@ Deno.serve(async (req) => {
   if (!chat && (!imgs.length || imgs.length > 8)) return out(req, 400, { ok: false, error: "images", message: "Entre 1 et 8 photos." });
   let total = 0;
   for (const im of imgs) {
-    if (!/^image\/(jpeg|png|webp)$/.test(im.mime || "") || typeof im.data !== "string") return out(req, 400, { ok: false, error: "format" });
+    if (!im || !/^image\/(jpeg|png|webp)$/.test(im.mime || "") || typeof im.data !== "string") return out(req, 400, { ok: false, error: "format" });
     total += im.data.length;
   }
   if (total > 14_000_000) return out(req, 413, { ok: false, error: "size", message: "Photos trop lourdes." });

@@ -114,3 +114,22 @@ ASSISTANT
 - Sur le site, l'Assistant passe par Gemini (fonction grameo-lire, tâche « chat ») quand le compte est connecté.
   Les outils (lire les données, calculer, comparer, proposer une action) s'exécutent dans l'app ; l'IA ne
   modifie rien sans validation. Si Google est surchargé, réponse du moteur local. Test : smoke11.py.
+
+CORRECTIFS DU 17/12 (audit ChatGPT, vérifiés et triés)
+Repris : saisie faite pendant un envoi gardée puis renvoyée ; pas d'écrasement par le serveur d'une saisie
+faite pendant une lecture ; « vide » = aucune liste remplie ; annulation complète d'une action qui échoue ;
+quantité inconnue (pas QS) = coût incomplet et fabrication bloquée tant qu'elle n'est pas renseignée ;
+coût des sous-recettes avec pertes ; réservations calculées comme les courses ; allergènes des projets
+cumulant recettes et lots ; étiquette d'une fabrication d'après ses lots ; tickets en double par empreinte
+de photo, deuxième achat identique possible après confirmation ; résultat cumulé des marchés vide si un coût
+manque ; contrôle du calculateur de pain ; devis refusé si coûts inconnus ; sauvegarde avec copie de sécurité
+avant restauration ; fonction IA : comptes anonymes refusés, tâche validée, limite 30/min et 400/jour par
+instance, taille contrôlée.
+Écartés : stockage local séparé par compte (migration risquée sur l'iPhone pour un seul utilisateur, les
+données en ligne sont déjà cloisonnées par la base) ; QS traité comme une erreur (17 fiches du livre
+auraient perdu leur coût) ; envoi bloqué si une photo manque ; restauration bloquée si une photo manque ;
+mention « NON VÉRIFIÉE » imprimée sur toutes les étiquettes de recette ; réponses de l'assistant local
+réduites à « coût incomplet ».
+Base : droits inutiles retirés au rôle public (anon) et TRUNCATE/TRIGGER/REFERENCES retirés partout ;
+grameo_history en lecture seule pour l'utilisateur. Tests : sources/regressions.cjs,
+tests-navigateur/donnees-reelles.py.

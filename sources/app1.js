@@ -1,6 +1,6 @@
 /* ===== Gramme — interface : noyau ===== */
 const KEY = 'grameo.v1';
-let S = null, STORE_OK = true;
+let S = null, STORE_OK = true, editVersion = 0; // editVersion : compteur de modifications (synchronisation)
 try { const raw = localStorage.getItem(KEY); if (raw) S = JSON.parse(raw); } catch (e) { STORE_OK = false; }
 if (!S || !S.ings) S = seedState();
 S.aiGen = S.aiGen || []; S.imgs = S.imgs || {}; S.books = S.books || []; S.trials = S.trials || []; S.markets = S.markets || []; S.lablog = S.lablog || [];
@@ -33,15 +33,15 @@ const fdl = s => { if (!s) return '—'; const d = pd(s); return DAYS[d.getDay()
 const fdd = s => { if (!s) return '—'; const d = pd(s); return DAYS[d.getDay()].slice(0, 3) + '. ' + d.getDate() + ' ' + MONTHS[d.getMonth()]; };
 const rel = s => { const n = E.daysBetween(E.today(), s); return n === 0 ? 'aujourd’hui' : n === 1 ? 'demain' : n === -1 ? 'hier' : n > 0 ? 'dans ' + n + ' j' : 'il y a ' + (-n) + ' j'; };
 const PU = r => (r && r.pu) || 'parts', PU1 = r => ({ parts: 'part', pièces: 'pièce', personnes: 'personne' })[PU(r)] || PU(r);
-const ingName = id => (E.ing(S, id) || {}).name || '?';
+const ingName = id => id === 'lot' ? 'lot utilisé ou prévu' : (E.ing(S, id) || {}).name || '?';
 const recName = id => (E.rec(S, id) || {}).name || '?';
 
 /* ---- sauvegarde & annulation ---- */
 let saveT;
-function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); STORE_OK = true; if (typeof syncDirty === 'function') syncDirty(); } catch (e) { STORE_OK = false; toast('Sauvegarde locale impossible : exporte tes données (Réglages).'); } }, 150); }
+function save() { editVersion++; clearTimeout(saveT); saveT = setTimeout(() => { saveT = null; try { localStorage.setItem(KEY, JSON.stringify(S)); STORE_OK = true; if (typeof syncDirty === 'function') syncDirty(); } catch (e) { STORE_OK = false; toast('Sauvegarde locale impossible : exporte tes données (Réglages).'); } }, 150); }
 function commit(label, fn, undoable = true) {
   const prev = undoable ? JSON.stringify(S) : null;
-  try { fn(); } catch (e) { toast(e.message || 'Action impossible'); return false; }
+  try { fn(); } catch (e) { if (prev) S = JSON.parse(prev); toast(e.message || 'Action impossible'); return false; }
   save(); render(); if (sheetOpen) refreshSheet(); if (typeof FAB !== 'undefined' && FAB) renderFab();
   toast(label, prev ? () => { S = JSON.parse(prev); save(); render(); if (sheetOpen) refreshSheet(); toast('Action annulée'); } : null);
   return true;

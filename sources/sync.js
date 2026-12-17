@@ -12,7 +12,8 @@ let SYM = { uid: null, rev: 0, dirty: false, last: null, up: {} };
 try { const m = JSON.parse(localStorage.getItem(SYNC_KEY) || 'null'); if (m) SYM = Object.assign(SYM, m); } catch (e) { }
 const symSave = () => { try { localStorage.setItem(SYNC_KEY, JSON.stringify(SYM)); } catch (e) { } };
 const deviceName = () => { const u = navigator.userAgent; return /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Mac/.test(u) ? 'Mac' : /Windows/.test(u) ? 'PC Windows' : 'navigateur'; };
-const localEmpty = st => !st || !((st.recipes || []).length || (st.ings || []).length || (st.projects || []).length || (st.productions || []).length || (st.lots || []).length);
+// vide = aucune liste remplie et aucune photo (un livre ou un achat seul compte comme une donnée)
+const localEmpty = st => !st || (!Object.values(st).some(v => Array.isArray(v) && v.length) && !Object.keys(st.imgs || {}).length);
 const SYNC_LABEL = { off: 'Non connecté', idle: 'À jour', pending: 'Modifications en attente d’envoi', syncing: 'Synchronisation…', offline: 'Hors connexion : envoi au retour du réseau', error: 'Erreur de synchronisation', conflict: 'Choix nécessaire : deux versions différentes', unavailable: 'Synchronisation indisponible ici' };
 function setSync(st, msg) { SY.status = st; SY.msg = msg || ''; if (st === 'idle' || st === 'error') setTimeout(importPacks, 50); const el = $('#syncLine'); if (el) el.innerHTML = syncLineHTML(); }
 function syncLineHTML() { const c = { idle: 'g', error: 'r', conflict: 'r', offline: 'a', pending: 'a' }[SY.status] || ''; return `<span class="pill ${c}">${esc(SYNC_LABEL[SY.status] || SY.status)}</span>${SY.msg ? ` <span class="xs muted">${esc(SY.msg)}</span>` : ''}${SYM.last && SY.user ? `<span class="xs muted" style="display:block;margin-top:4px">Dernier envoi ou réception : ${esc(new Date(SYM.last).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}</span>` : ''}`; }
@@ -53,7 +54,7 @@ function syncDirty() {
   setSync(navigator.onLine === false ? 'offline' : 'pending');
   clearTimeout(SY.timer); SY.timer = setTimeout(syncPush, 2500);
 }
-const flushLocal = () => { clearTimeout(saveT); try { localStorage.setItem(KEY, JSON.stringify(S)); STORE_OK = true; return true; } catch (e) { STORE_OK = false; return false; } };
+const flushLocal = () => { clearTimeout(saveT); saveT = null; try { localStorage.setItem(KEY, JSON.stringify(S)); STORE_OK = true; return true; } catch (e) { STORE_OK = false; return false; } };
 
 /* ---- photos ---- */
 const photoPath = h => SY.user.id + '/' + h;
@@ -95,13 +96,16 @@ async function syncPush(force) {
   SY.busy = true; setSync('syncing');
   try {
     if (!flushLocal()) throw Error('enregistrement local impossible');
+    // copie figée : une saisie faite pendant l’envoi reste en attente au lieu d’être perdue
+    const version = editVersion, snapshot = JSON.parse(JSON.stringify(S));
     const ph = await uploadPhotos();
-    const { data, error } = await SY.sb.rpc('grameo_save', { p_data: S, p_base: force != null ? force : (SYM.uid === SY.user.id ? SYM.rev : 0), p_device: deviceName() });
+    const { data, error } = await SY.sb.rpc('grameo_save', { p_data: snapshot, p_base: force != null ? force : (SYM.uid === SY.user.id ? SYM.rev : 0), p_device: deviceName() });
     if (error) throw error;
     const r = Array.isArray(data) ? data[0] : data;
     if (!r) throw Error('réponse vide du serveur');
     if (r.ok) {
-      SYM.uid = SY.user.id; SYM.rev = r.rev; SYM.dirty = false; SYM.last = Date.now(); symSave();
+      SYM.uid = SY.user.id; SYM.rev = r.rev; SYM.dirty = version !== editVersion; SYM.last = Date.now(); symSave();
+      if (SYM.dirty) { SY.again = true; setSync('pending'); return; }
       setSync(ph.failed ? 'error' : 'idle', ph.failed ? ph.failed + ' photo(s) non envoyée(s) : nouvel essai au prochain enregistrement.' : ph.missing ? ph.missing + ' photo(s) absente(s) de cet appareil.' : '');
     } else { SY.busy = false; return syncPull('conflit'); }
   } catch (e) {
@@ -118,16 +122,18 @@ async function syncPull(why) {
   if (SY.busy) { SY.again = true; return; }
   if (navigator.onLine === false) return setSync('offline');
   SY.busy = true; setSync('syncing');
-  let row;
+  const started = editVersion; let row;
   try {
     const { data, error } = await SY.sb.from('grameo_state').select('data,rev,device,updated_at').eq('user_id', SY.user.id).maybeSingle();
     if (error) throw error; row = data;
   } catch (e) { SY.busy = false; return setSync(/fetch|network|Failed/i.test(e.message || '') ? 'offline' : 'error', e.message); }
   SY.busy = false;
+  if (started !== editVersion || saveT) { SYM.dirty = true; symSave(); } // saisie pendant la lecture : ne pas l’écraser
   const sameAcc = SYM.uid === SY.user.id;
-  if (!row) { // compte vide : on envoie ce qu'il y a sur l'appareil
+  if (!row) {
+    if (sameAcc && SYM.rev > 0) return setSync('error', 'Version en ligne introuvable alors que cet appareil en avait reçu une. Rien n’a été envoyé : vérifie ton compte ou exporte tes données.'); // compte vide : on envoie ce qu'il y a sur l'appareil
     SYM.uid = SY.user.id; SYM.rev = 0; symSave();
-    if (localEmpty(S)) { SYM.dirty = false; symSave(); return setSync('idle', 'Compte vide : tes prochaines saisies seront enregistrées en ligne.'); }
+    if (localEmpty(S) && !SYM.dirty) { SYM.dirty = false; symSave(); return setSync('idle', 'Compte vide : tes prochaines saisies seront enregistrées en ligne.'); }
     return syncPush(0);
   }
   if (sameAcc && row.rev === SYM.rev) { return SYM.dirty ? syncPush() : (SYM.last = Date.now(), symSave(), setSync('idle')); }

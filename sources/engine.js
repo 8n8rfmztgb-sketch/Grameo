@@ -102,13 +102,14 @@ const E = (() => {
   E.ticketKey = t => [String(t.store || '').toLowerCase().trim(), t.date, (+t.total).toFixed(2)].join('|');
   E.ticketDuplicate = (S, t) => {
     const k = E.ticketKey(t);
-    if (S.purchases.some(p => p.key === k)) return 'identique';
+    if(t.photoHash && S.purchases.some(p=>p.photoHash===t.photoHash))return 'identique';
+    if (S.purchases.some(p => p.key === k)) return 'rapproche';
     if (S.purchases.some(p => p.date === t.date && Math.abs(p.total - t.total) < 0.011 && !p.key)) return 'rapproche';
     return null;
   };
   E.importPurchase = (S, t) => {
-    if (E.ticketDuplicate(S, t) === 'identique') throw new Error('Ticket déjà importé');
-    const p = { id: E.uid('p'), date: t.date, store: t.store, total: +t.total, key: t.fromTicket ? E.ticketKey(t) : '', lines: [] };
+    const dup=E.ticketDuplicate(S,t); if (dup==='identique'||(dup && !t.confirmDistinct)) throw new Error('Ticket déjà importé');
+    const p = { id: E.uid('p'), date: t.date, store: t.store, photoHash:t.photoHash||'', total: +t.total, key: t.fromTicket ? E.ticketKey(t) : '', lines: [] };
     for (const ln of t.lines) {
       if (!ln.refId) continue;
       E.buy(S, ln.refId, { packs: ln.packs, received: ln.received, total: ln.total, date: t.date, store: t.store, purchaseId: p.id, dlc: ln.dlc, lotNo: ln.lotNo });
@@ -124,6 +125,7 @@ const E = (() => {
     if (stack.includes(recipeId)) { out.errors.push('Cycle détecté : ' + stack.concat(recipeId).map(i => (E.rec(S, i) || {}).name).join(' → ')); return out; }
     const r = E.rec(S, recipeId); if (!r) { out.errors.push('Recette introuvable'); return out; }
     for (const ln of r.lines) {
+      if(ln.unk && !(ln.qty>0))out.errors.push('Quantité à préciser dans '+r.name+' · '+(ln.label||E.ing(S,ln.id)?.name||ln.id));
       const q = ln.qty * factor;
       if (ln.type === 'r') {
         const sub = E.rec(S, ln.id); if (!sub) { out.errors.push('Sous-recette introuvable'); continue; }
@@ -153,11 +155,15 @@ const E = (() => {
     return { total, missing, rows };
   };
   E.prepUnitCost = (S, recipeId) => { // coût estimé /g d'une préparation
-    const r = E.rec(S, recipeId); const c = E.costOf(S, E.expand(S, recipeId, 1).ing);
+    const r = E.rec(S, recipeId); const ex=E.expand(S,recipeId,1); if(ex.errors.length)return null; const c=E.costOf(S,ex.ing);
     return E.effYield(r) > 0 && !c.missing.length ? c.total / E.effYield(r) : null;
   };
   E.recipeCost = (S, recipeId, factor = 1) => {
     const ex = E.expand(S, recipeId, factor); const c = E.costOf(S, ex.ing); c.errors = ex.errors; return c;
+  };
+  E.knownRecipeCost=(S,id,factor=1)=>{
+    const c=E.recipeCost(S,id,factor);
+    return c.errors.length||c.missing.length?null:E.r2(c.total);
   };
   E.yieldStats = r => { const h = (r && r.yieldHist) || []; if (!h.length) return null; const pct = h.map(x => x.real / x.theo).filter(Number.isFinite); return { n: pct.length, avg: pct.reduce((a, b) => a + b, 0) / pct.length }; };
 
@@ -193,14 +199,14 @@ const E = (() => {
     for (const x of p.extras || []) if (!x.done) out.ing[x.ingId] = (out.ing[x.ingId] || 0) + x.qty;
     return out;
   };
-  E.reserved = (S, ingId, exceptId) => S.projects.filter(p => E.RESERVING.includes(p.status) && p.id !== exceptId)
-    .reduce((a, p) => a + (E.projectNeeds(S, p).ing[ingId] || 0), 0);
+  E.reservations=(S,exceptId)=>E.simulate(S,E.activeProjects(S).filter(p=>E.RESERVING.includes(p.status)&&p.id!==exceptId)).ing;
+  E.reserved=(S,ingId,exceptId)=>E.reservations(S,exceptId)[ingId]||0;
   E.activeProjects = S => S.projects.filter(p => E.ACTIVE.includes(p.status)).sort((a, b) => a.date.localeCompare(b.date));
   /* simulation commune aux besoins, aux courses et aux coûts : préparation par préparation, à sa date réelle */
   E.simulate = (S, projects) => {
     const T = E.today(), ing = {}, per = {}, shortage = {}, first = {}, list = [];
     for (const p of projects) {
-      per[p.id] = { ing: {}, preps: {}, prepCost: 0, prepUnknown: [], errors: [] };
+      per[p.id] = { ing: {}, preps: {}, prepCost: 0, prepUnknown: [], errors: [], taken: [] };
       for (const it of p.items) if (!it.done) list.push({ p, it, d: E.itemDate(p, it) > T ? E.itemDate(p, it) : T });
       for (const x of p.extras || []) if (!x.done) list.push({ p, x, d: E.prodDate(p) > T ? E.prodDate(p) : T });
     }
@@ -210,10 +216,10 @@ const E = (() => {
     for (const e of list) {
       last = e.d; const n = e.x ? { ing: { [e.x.ingId]: e.x.qty }, preps: {}, errors: [] } : E.expand(sim, e.it.recipeId, e.it.factor, null, { prepAvail: E.prepAvail(sim, e.d) });
       const P = per[e.p.id]; P.errors.push(...n.errors);
-      for (const [k, v] of Object.entries(n.preps)) { const c = E.consumePrep(sim, k, v, { today: e.d }); P.preps[k] = (P.preps[k] || 0) + v; P.prepCost += c.cost; if (c.unknown && !P.prepUnknown.includes(k)) P.prepUnknown.push(k); }
+      for (const [k, v] of Object.entries(n.preps)) { const c = E.consumePrep(sim, k, v, { today: e.d }); P.taken.push(...c.taken); P.preps[k] = (P.preps[k] || 0) + v; P.prepCost += c.cost; if (c.unknown && !P.prepUnknown.includes(k)) P.prepUnknown.push(k); }
       for (const [k, v] of Object.entries(n.ing)) {
         ing[k] = (ing[k] || 0) + v; P.ing[k] = (P.ing[k] || 0) + v; if (!first[k]) first[k] = e.d;
-        shortage[k] = (shortage[k] || 0) + E.consume(sim, k, v, { today: e.d }).short;
+        const use=E.consume(sim,k,v,{today:e.d}); P.taken.push(...use.taken); shortage[k]=(shortage[k]||0)+use.short;
       }
     }
     const remaining = Object.fromEntries(Object.keys(ing).map(k => [k, E.stock(sim, k, last)]));
@@ -386,18 +392,36 @@ const E = (() => {
   E.recipeAllergens = (S, recipeId) => E.allergensOf(S, Object.keys(E.expand(S, recipeId, 1).ing));
   E.projectAllergens = (S, p) => {
     const ids = new Set(); for (const it of p.items) Object.keys(E.expand(S, it.recipeId, 1).ing).forEach(x => ids.add(x));
-    (p.extras || []).forEach(x => ids.add(x.ingId)); return E.allergensOf(S, [...ids]);
+    (p.extras || []).forEach(x => ids.add(x.ingId));
+    // Par précaution, cumuler recette, lots prévus et fabrications déjà effectuées.
+    const a=E.allergensOf(S,[...ids]), active=E.activeProjects(S);
+    const plan=E.simulate(S,active.some(x=>x.id===p.id)?active:[p]).per[p.id];
+    const merge=prod=>{
+      const b=E.prodAllergens(S,prod);
+      for(const [k,v] of Object.entries(b.res))if(v==='P'||!a.res[k])a.res[k]=v;
+      if(b.unknown.length)a.unknown.push([...ids][0]||'lot');
+    };
+    if(plan.taken.length)merge({id:'project-preview',taken:plan.taken});
+    if(plan.errors.length)a.unknown.push([...ids][0]||'recette');
+    for(const it of p.items.filter(i=>i.done)){
+      const prod=S.productions.find(x=>x.id===it.prodId);
+      if(prod)merge(prod);else a.unknown.push([...ids][0]||'fabrication');
+    }
+    return a;
   };
   E.checkFree = (S, p, key) => { // ne garantit jamais l'absence
     const a = E.projectAllergens(S, p), present = [], traces = [];
     const ids = new Set(); for (const it of p.items) Object.keys(E.expand(S, it.recipeId, 1).ing).forEach(x => ids.add(x)); (p.extras || []).forEach(x => ids.add(x.ingId));
     for (const id of ids) { const v = E.ingAlg(S, id).alg[key]; if (v === 'P') present.push(id); else if (v === 'T') traces.push(id); }
+    if(a.res[key]==='P'&&!present.length)present.push('lot');
+    if(a.res[key]==='T'&&!traces.length)traces.push('lot');
     return { present, traces, unknown: a.unknown, ok: !present.length && !traces.length && !a.unknown.length };
   };
   /* allergènes réellement consommés : lots utilisés (instantané pris à la consommation), préparations résolues récursivement */
   E.prodAllergens = (S, prod, seen = new Set()) => {
     const res = {}, unknown = [], add = (a, lab, doc, why) => { for (const k in a || {}) if (a[k] === 'P' || !res[k]) res[k] = a[k]; if (!doc) unknown.push({ label: lab, reason: why || 'allergènes non vérifiés' }); };
     if (seen.has(prod.id)) return { res, unknown: [{ label: prod.label || '', reason: 'boucle de préparations' }] }; seen.add(prod.id);
+    if(!prod.taken?.length || prod.pending?.length || prod.status==='à régulariser')unknown.push({label:prod.label||'Lot',reason:'fabrication incomplète'});
     for (const t of prod.taken || []) {
       if (t.lotId || (t.ingId && !t.prepId)) {
         const lab = (E.ing(S, t.ingId) || {}).name || t.ingId;
@@ -406,7 +430,7 @@ const E = (() => {
       } else if (t.prepId) {
         const pp = S.preps.find(x => x.id === t.prepId), lab = (E.rec(S, t.recipeId || (pp || {}).recipeId) || {}).name || 'Préparation';
         const src = pp && pp.prodId ? S.productions.find(x => x.id === pp.prodId) : null;
-        if (src) { const sub = E.prodAllergens(S, src, seen); for (const k in sub.res) if (sub.res[k] === 'P' || !res[k]) res[k] = sub.res[k]; unknown.push(...sub.unknown.map(u => Object.assign({}, u, { label: lab + ' › ' + u.label }))); }
+        if (src) { const sub = E.prodAllergens(S, src, new Set(seen)); for (const k in sub.res) if (sub.res[k] === 'P' || !res[k]) res[k] = sub.res[k]; unknown.push(...sub.unknown.map(u => Object.assign({}, u, { label: lab + ' › ' + u.label }))); }
         else { const r = E.recipeAllergens(S, t.recipeId || (pp || {}).recipeId); for (const k in r.res) if (r.res[k] === 'P' || !res[k]) res[k] = r.res[k]; unknown.push({ label: lab, reason: 'fabrication d’origine inconnue : estimation par la recette' }); }
       }
     }
@@ -426,6 +450,7 @@ const E = (() => {
   };
 
   /* ---- marché ---- */
+  E.marketSum = totals => totals.some(t=>!t.costKnown)?null:totals.reduce((a,t)=>a+t.result,0);
   E.marketMade = i => Math.max(i.made ?? i.planned ?? 0, (i.sold || 0) + (i.lost || 0));
   E.marketTotals = (m, kmCost = 0) => {
     let ca = 0, cost = 0, costKnown = true;

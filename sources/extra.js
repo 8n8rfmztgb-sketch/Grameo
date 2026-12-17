@@ -1,7 +1,7 @@
 /* ===== Marché, patrons, étiquettes, carnet de laboratoire, statistiques, calculateurs, défauts ===== */
 IMG_PROFILES.labo = [1100, .7];
 const backBtn = () => `<div style="display:flex;align-items:center;gap:6px;margin-top:8px"><button class="ib" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button></div>`;
-const unitCostOf = rid => { const r = E.rec(S, rid); if (!r) return null; const c = E.recipeCost(S, rid); return c.missing.length ? null : c.total / (r.portions || 1); };
+const unitCostOf = rid => { const r = E.rec(S, rid); if (!r) return null; const c = E.recipeCost(S, rid); return c.errors.length || c.missing.length ? null : c.total / (r.portions || 1); };
 
 /* ---------- 1. Mode marché ---------- */
 function mkTotals(m) { return E.marketTotals(m, S.settings.km || 0); }
@@ -87,11 +87,11 @@ function labelSheet(o) {
   const st = Object.assign({ name: '', weight: '', lot: 'L' + E.today().replace(/-/g, '').slice(2), made: E.today(), dlc: '', alg: '', keep: 'À conserver entre 0 et 4 °C', fmt: 'small', n: 24 }, o);
   const prev = () => `<div style="background:#fffdf7;color:#2f2117;border:1px solid #d8c6a8;border-radius:10px;padding:12px;font-size:13px;line-height:1.35;max-width:340px"><b style="font:600 20px var(--ti)">${esc(st.name || 'Nom du produit')}</b><br>${st.weight ? esc(st.weight) + ' · ' : ''}Lot ${esc(st.lot)}<br>Fabriqué le ${esc(fd(st.made))}${st.dlc ? ' · À consommer avant le ' + esc(fd(st.dlc)) : ''}<br>${st.alg ? '<b>Allergènes :</b> ' + esc(st.alg) + '<br>' : ''}${esc(st.keep)}</div>`;
   sheet('Étiquette', () => `<div id="lbP">${prev()}</div><label class="f"><span>Nom</span><input class="i" id="lbN" value="${esc(st.name)}"></label><div class="grid2"><label class="f"><span>Poids / quantité</span><input class="i" id="lbW" value="${esc(st.weight)}"></label><label class="f"><span>Lot</span><input class="i" id="lbL" value="${esc(st.lot)}"></label><label class="f"><span>Fabrication</span><input class="i" type="date" id="lbM" value="${st.made}"></label><label class="f"><span>Date limite (renseignée par toi)</span><input class="i" type="date" id="lbD" value="${st.dlc}"></label></div>
-   <label class="f"><span>Allergènes</span><input class="i" id="lbA" value="${esc(st.alg)}"></label><label class="f"><span>Conservation</span><input class="i" id="lbK" value="${esc(st.keep)}"></label>
+   <label class="f"><span>Allergènes</span><input class="i" id="lbA" ${st.sourceId?"readonly":""} value="${esc(st.alg)}"></label><label class="f"><span>Conservation</span><input class="i" id="lbK" value="${esc(st.keep)}"></label>
    <div class="grid2"><label class="f"><span>Format</span><select class="i" id="lbF"><option value="small">Petites 63 × 34 mm (24 par page)</option><option value="big" ${st.fmt === 'big' ? 'selected' : ''}>Grandes 99 × 57 mm (10 par page)</option></select></label><label class="f"><span>Nombre</span><input class="i" inputmode="numeric" id="lbC" value="${st.n}"></label></div>
-   <button class="btn p w" style="margin-top:12px" id="lbGo">${ico('down')} Planche A4 à imprimer</button><p class="xs muted">Allergènes repris de tes fiches : vérifie-les. Graméo n’invente aucune date limite.</p>`,
+   <button class="btn p w" style="margin-top:12px" id="lbGo">${ico('down')} Planche A4 à imprimer</button><p class="xs muted">${st.sourceId?'Allergènes issus des lots réellement utilisés pour cette fabrication. Vérifie la composition, les contacts croisés et la conservation.':'Allergènes repris de tes fiches (ingrédients prévus), pas des lots utilisés : vérifie-les. Pour une étiquette d’après les lots, ouvre la fabrication.'} Graméo n’invente aucune date limite.</p>`,
   { mount: b => {
-    const rd = () => Object.assign(st, { name: val('lbN'), weight: val('lbW'), lot: val('lbL'), made: val('lbM'), dlc: val('lbD'), alg: val('lbA'), keep: val('lbK'), fmt: val('lbF'), n: numv('lbC') || 1 });
+    const rd = () => Object.assign(st, { name: val('lbN'), weight: val('lbW'), lot: val('lbL'), made: val('lbM'), dlc: val('lbD'), alg: st.sourceId ? st.alg : val('lbA'), keep: val('lbK'), fmt: val('lbF'), n: numv('lbC') || 1 });
     $$('input,select', b).forEach(i => i.oninput = () => { rd(); $('#lbP', b).innerHTML = prev(); });
     $('#lbGo', b).onclick = () => { rd(); const big = st.fmt === 'big', w = big ? 99 : 63.5, h = big ? 57 : 33.9, cols = big ? 2 : 3;
       const one = `<div class="l"><b>${esc(st.name)}</b><br>${st.weight ? esc(st.weight) + ' · ' : ''}Lot ${esc(st.lot)}<br>Fab. ${esc(fd(st.made))}${st.dlc ? ' · DLC ' + esc(fd(st.dlc)) : ''}<br>${st.alg ? 'Allergènes : <b>' + esc(st.alg) + '</b><br>' : ''}${esc(st.keep)}</div>`;
@@ -99,7 +99,17 @@ function labelSheet(o) {
   } });
 }
 ACT.labelR = el => { const r = E.rec(S, el.dataset.id), al = E.recipeAllergens(S, r.id); labelSheet({ name: r.name, weight: r.portions ? '' : q(r.yield, 'g'), alg: Object.keys(al.res).map(k => E.ALG.find(a => a[0] === k)[1] + (al.res[k] === 'T' ? ' (traces)' : '')).join(', ') }); };
-ACT.labelP = el => { const p = S.preps.find(x => x.id === el.dataset.id), al = E.recipeAllergens(S, p.recipeId); labelSheet({ name: recName(p.recipeId), weight: q(p.qty, 'g'), made: p.date, dlc: p.dlc, keep: p.loc === 'Congélateur' ? 'Congelé à −18 °C. Ne pas recongeler après décongélation.' : 'À conserver entre 0 et 4 °C', alg: Object.keys(al.res).map(k => E.ALG.find(a => a[0] === k)[1]).join(', '), n: 1, fmt: 'small' }); };
+function batchLabel(id,prep){
+  const prod=S.productions.find(x=>x.id===id);
+  if(!prod)return toast('Fabrication source introuvable. Vérifie le lot.');
+  const al=E.prodAllergens(S,prod);
+  if(al.unknown.length)return toast('Étiquette impossible : allergènes incertains ('+al.unknown.map(u=>u.label+' : '+u.reason).slice(0,3).join(' ; ')+').');
+  const alg=Object.entries(al.res).filter(([,v])=>v==='P'||v==='T').map(([k,v])=>(E.ALG.find(a=>a[0]===k)?.[1]||k)+(v==='T'?' (traces)':'')).join(', ');
+  labelSheet({sourceId:id,name:prod.label||recName(prod.recipeId),lot:'L'+String(prod.date||E.today()).replace(/-/g,'').slice(2),weight:prep?q(prep.qty,'g'):'',made:prod.date,dlc:prep?.dlc||'',keep:prep&&prep.loc==='Congélateur'?'Congelé à −18 °C. Ne pas recongeler après décongélation.':'À conserver entre 0 et 4 °C',alg,n:1});
+}
+ACT.labelBatch=el=>batchLabel(el.dataset.id);
+ACT.labelP=el=>{const p=S.preps.find(x=>x.id===el.dataset.id);if(!p)return;if(p.prodId&&S.productions.some(x=>x.id===p.prodId))return batchLabel(p.prodId,p);const al=E.recipeAllergens(S,p.recipeId);labelSheet({name:recName(p.recipeId),weight:q(p.qty,'g'),made:p.date,dlc:p.dlc,keep:p.loc==='Congélateur'?'Congelé à −18 °C. Ne pas recongeler après décongélation.':'À conserver entre 0 et 4 °C',alg:Object.keys(al.res).map(k=>E.ALG.find(a=>a[0]===k)[1]+(al.res[k]==='T'?' (traces)':'')).join(', '),n:1,fmt:'small'});};
+
 
 /* ---------- 6. Carnet de laboratoire ---------- */
 const LAB_T = { frigo: ['Température réfrigérateur', '°C'], congel: ['Température congélateur', '°C'], nettoyage: ['Nettoyage', ''], reception: ['Contrôle à réception', ''], anomalie: ['Anomalie et action corrective', ''] };
@@ -136,7 +146,7 @@ VIEWS.stats = () => {
   <div class="sec"><h2>Par catégorie</h2></div>${bars(cats)}
   <div class="sec"><h2>Ingrédients les plus consommés</h2></div>${bars(Object.fromEntries(Object.entries(use).map(([k, v]) => [ingName(k), v])))}
   <div class="sec"><h2>Recettes les plus fabriquées</h2></div>${bars(Object.fromEntries(Object.entries(recs).map(([k, v]) => [recName(k), v])), v => v + ' fois')}
-  ${mk.length ? `<div class="sec"><h2>Marchés</h2></div><div class="kpis"><div class="kpi"><b>${eur(mk.reduce((a, t) => a + t.ca, 0))}</b><span>CA sur ${mk.length} journée(s)</span></div><div class="kpi"><b>${eur(mk.reduce((a, t) => a + t.result, 0))}</b><span>Résultat cumulé</span></div></div>` : ''}`;
+  ${mk.length ? `<div class="sec"><h2>Marchés</h2></div><div class="kpis"><div class="kpi"><b>${eur(mk.reduce((a, t) => a + t.ca, 0))}</b><span>CA sur ${mk.length} journée(s)</span></div><div class="kpi"><b>${eur(E.marketSum(mk))}</b><span>Résultat cumulé${mk.some(t=>!t.costKnown)?' · coûts incomplets':''}</span></div></div>` : ''}`;
 };
 
 /* ---------- 8. Calculateurs viennoiserie et chocolat ---------- */

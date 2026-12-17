@@ -250,13 +250,14 @@ const E = (() => {
   E.ticketKey = t => [String(t.store || '').toLowerCase().trim(), t.date, (+t.total).toFixed(2)].join('|');
   E.ticketDuplicate = (S, t) => {
     const k = E.ticketKey(t);
-    if (S.purchases.some(p => p.key === k)) return 'identique';
+    if(t.photoHash && S.purchases.some(p=>p.photoHash===t.photoHash))return 'identique';
+    if (S.purchases.some(p => p.key === k)) return 'rapproche';
     if (S.purchases.some(p => p.date === t.date && Math.abs(p.total - t.total) < 0.011 && !p.key)) return 'rapproche';
     return null;
   };
   E.importPurchase = (S, t) => {
-    if (E.ticketDuplicate(S, t) === 'identique') throw new Error('Ticket déjà importé');
-    const p = { id: E.uid('p'), date: t.date, store: t.store, total: +t.total, key: t.fromTicket ? E.ticketKey(t) : '', lines: [] };
+    const dup=E.ticketDuplicate(S,t); if (dup==='identique'||(dup && !t.confirmDistinct)) throw new Error('Ticket déjà importé');
+    const p = { id: E.uid('p'), date: t.date, store: t.store, photoHash:t.photoHash||'', total: +t.total, key: t.fromTicket ? E.ticketKey(t) : '', lines: [] };
     for (const ln of t.lines) {
       if (!ln.refId) continue;
       E.buy(S, ln.refId, { packs: ln.packs, received: ln.received, total: ln.total, date: t.date, store: t.store, purchaseId: p.id, dlc: ln.dlc, lotNo: ln.lotNo });
@@ -272,6 +273,7 @@ const E = (() => {
     if (stack.includes(recipeId)) { out.errors.push('Cycle détecté : ' + stack.concat(recipeId).map(i => (E.rec(S, i) || {}).name).join(' → ')); return out; }
     const r = E.rec(S, recipeId); if (!r) { out.errors.push('Recette introuvable'); return out; }
     for (const ln of r.lines) {
+      if(ln.unk && !(ln.qty>0))out.errors.push('Quantité à préciser dans '+r.name+' · '+(ln.label||E.ing(S,ln.id)?.name||ln.id));
       const q = ln.qty * factor;
       if (ln.type === 'r') {
         const sub = E.rec(S, ln.id); if (!sub) { out.errors.push('Sous-recette introuvable'); continue; }
@@ -301,11 +303,15 @@ const E = (() => {
     return { total, missing, rows };
   };
   E.prepUnitCost = (S, recipeId) => { // coût estimé /g d'une préparation
-    const r = E.rec(S, recipeId); const c = E.costOf(S, E.expand(S, recipeId, 1).ing);
+    const r = E.rec(S, recipeId); const ex=E.expand(S,recipeId,1); if(ex.errors.length)return null; const c=E.costOf(S,ex.ing);
     return E.effYield(r) > 0 && !c.missing.length ? c.total / E.effYield(r) : null;
   };
   E.recipeCost = (S, recipeId, factor = 1) => {
     const ex = E.expand(S, recipeId, factor); const c = E.costOf(S, ex.ing); c.errors = ex.errors; return c;
+  };
+  E.knownRecipeCost=(S,id,factor=1)=>{
+    const c=E.recipeCost(S,id,factor);
+    return c.errors.length||c.missing.length?null:E.r2(c.total);
   };
   E.yieldStats = r => { const h = (r && r.yieldHist) || []; if (!h.length) return null; const pct = h.map(x => x.real / x.theo).filter(Number.isFinite); return { n: pct.length, avg: pct.reduce((a, b) => a + b, 0) / pct.length }; };
 
@@ -341,14 +347,14 @@ const E = (() => {
     for (const x of p.extras || []) if (!x.done) out.ing[x.ingId] = (out.ing[x.ingId] || 0) + x.qty;
     return out;
   };
-  E.reserved = (S, ingId, exceptId) => S.projects.filter(p => E.RESERVING.includes(p.status) && p.id !== exceptId)
-    .reduce((a, p) => a + (E.projectNeeds(S, p).ing[ingId] || 0), 0);
+  E.reservations=(S,exceptId)=>E.simulate(S,E.activeProjects(S).filter(p=>E.RESERVING.includes(p.status)&&p.id!==exceptId)).ing;
+  E.reserved=(S,ingId,exceptId)=>E.reservations(S,exceptId)[ingId]||0;
   E.activeProjects = S => S.projects.filter(p => E.ACTIVE.includes(p.status)).sort((a, b) => a.date.localeCompare(b.date));
   /* simulation commune aux besoins, aux courses et aux coûts : préparation par préparation, à sa date réelle */
   E.simulate = (S, projects) => {
     const T = E.today(), ing = {}, per = {}, shortage = {}, first = {}, list = [];
     for (const p of projects) {
-      per[p.id] = { ing: {}, preps: {}, prepCost: 0, prepUnknown: [], errors: [] };
+      per[p.id] = { ing: {}, preps: {}, prepCost: 0, prepUnknown: [], errors: [], taken: [] };
       for (const it of p.items) if (!it.done) list.push({ p, it, d: E.itemDate(p, it) > T ? E.itemDate(p, it) : T });
       for (const x of p.extras || []) if (!x.done) list.push({ p, x, d: E.prodDate(p) > T ? E.prodDate(p) : T });
     }
@@ -358,10 +364,10 @@ const E = (() => {
     for (const e of list) {
       last = e.d; const n = e.x ? { ing: { [e.x.ingId]: e.x.qty }, preps: {}, errors: [] } : E.expand(sim, e.it.recipeId, e.it.factor, null, { prepAvail: E.prepAvail(sim, e.d) });
       const P = per[e.p.id]; P.errors.push(...n.errors);
-      for (const [k, v] of Object.entries(n.preps)) { const c = E.consumePrep(sim, k, v, { today: e.d }); P.preps[k] = (P.preps[k] || 0) + v; P.prepCost += c.cost; if (c.unknown && !P.prepUnknown.includes(k)) P.prepUnknown.push(k); }
+      for (const [k, v] of Object.entries(n.preps)) { const c = E.consumePrep(sim, k, v, { today: e.d }); P.taken.push(...c.taken); P.preps[k] = (P.preps[k] || 0) + v; P.prepCost += c.cost; if (c.unknown && !P.prepUnknown.includes(k)) P.prepUnknown.push(k); }
       for (const [k, v] of Object.entries(n.ing)) {
         ing[k] = (ing[k] || 0) + v; P.ing[k] = (P.ing[k] || 0) + v; if (!first[k]) first[k] = e.d;
-        shortage[k] = (shortage[k] || 0) + E.consume(sim, k, v, { today: e.d }).short;
+        const use=E.consume(sim,k,v,{today:e.d}); P.taken.push(...use.taken); shortage[k]=(shortage[k]||0)+use.short;
       }
     }
     const remaining = Object.fromEntries(Object.keys(ing).map(k => [k, E.stock(sim, k, last)]));
@@ -534,18 +540,36 @@ const E = (() => {
   E.recipeAllergens = (S, recipeId) => E.allergensOf(S, Object.keys(E.expand(S, recipeId, 1).ing));
   E.projectAllergens = (S, p) => {
     const ids = new Set(); for (const it of p.items) Object.keys(E.expand(S, it.recipeId, 1).ing).forEach(x => ids.add(x));
-    (p.extras || []).forEach(x => ids.add(x.ingId)); return E.allergensOf(S, [...ids]);
+    (p.extras || []).forEach(x => ids.add(x.ingId));
+    // Par précaution, cumuler recette, lots prévus et fabrications déjà effectuées.
+    const a=E.allergensOf(S,[...ids]), active=E.activeProjects(S);
+    const plan=E.simulate(S,active.some(x=>x.id===p.id)?active:[p]).per[p.id];
+    const merge=prod=>{
+      const b=E.prodAllergens(S,prod);
+      for(const [k,v] of Object.entries(b.res))if(v==='P'||!a.res[k])a.res[k]=v;
+      if(b.unknown.length)a.unknown.push([...ids][0]||'lot');
+    };
+    if(plan.taken.length)merge({id:'project-preview',taken:plan.taken});
+    if(plan.errors.length)a.unknown.push([...ids][0]||'recette');
+    for(const it of p.items.filter(i=>i.done)){
+      const prod=S.productions.find(x=>x.id===it.prodId);
+      if(prod)merge(prod);else a.unknown.push([...ids][0]||'fabrication');
+    }
+    return a;
   };
   E.checkFree = (S, p, key) => { // ne garantit jamais l'absence
     const a = E.projectAllergens(S, p), present = [], traces = [];
     const ids = new Set(); for (const it of p.items) Object.keys(E.expand(S, it.recipeId, 1).ing).forEach(x => ids.add(x)); (p.extras || []).forEach(x => ids.add(x.ingId));
     for (const id of ids) { const v = E.ingAlg(S, id).alg[key]; if (v === 'P') present.push(id); else if (v === 'T') traces.push(id); }
+    if(a.res[key]==='P'&&!present.length)present.push('lot');
+    if(a.res[key]==='T'&&!traces.length)traces.push('lot');
     return { present, traces, unknown: a.unknown, ok: !present.length && !traces.length && !a.unknown.length };
   };
   /* allergènes réellement consommés : lots utilisés (instantané pris à la consommation), préparations résolues récursivement */
   E.prodAllergens = (S, prod, seen = new Set()) => {
     const res = {}, unknown = [], add = (a, lab, doc, why) => { for (const k in a || {}) if (a[k] === 'P' || !res[k]) res[k] = a[k]; if (!doc) unknown.push({ label: lab, reason: why || 'allergènes non vérifiés' }); };
     if (seen.has(prod.id)) return { res, unknown: [{ label: prod.label || '', reason: 'boucle de préparations' }] }; seen.add(prod.id);
+    if(!prod.taken?.length || prod.pending?.length || prod.status==='à régulariser')unknown.push({label:prod.label||'Lot',reason:'fabrication incomplète'});
     for (const t of prod.taken || []) {
       if (t.lotId || (t.ingId && !t.prepId)) {
         const lab = (E.ing(S, t.ingId) || {}).name || t.ingId;
@@ -554,7 +578,7 @@ const E = (() => {
       } else if (t.prepId) {
         const pp = S.preps.find(x => x.id === t.prepId), lab = (E.rec(S, t.recipeId || (pp || {}).recipeId) || {}).name || 'Préparation';
         const src = pp && pp.prodId ? S.productions.find(x => x.id === pp.prodId) : null;
-        if (src) { const sub = E.prodAllergens(S, src, seen); for (const k in sub.res) if (sub.res[k] === 'P' || !res[k]) res[k] = sub.res[k]; unknown.push(...sub.unknown.map(u => Object.assign({}, u, { label: lab + ' › ' + u.label }))); }
+        if (src) { const sub = E.prodAllergens(S, src, new Set(seen)); for (const k in sub.res) if (sub.res[k] === 'P' || !res[k]) res[k] = sub.res[k]; unknown.push(...sub.unknown.map(u => Object.assign({}, u, { label: lab + ' › ' + u.label }))); }
         else { const r = E.recipeAllergens(S, t.recipeId || (pp || {}).recipeId); for (const k in r.res) if (r.res[k] === 'P' || !res[k]) res[k] = r.res[k]; unknown.push({ label: lab, reason: 'fabrication d’origine inconnue : estimation par la recette' }); }
       }
     }
@@ -574,6 +598,7 @@ const E = (() => {
   };
 
   /* ---- marché ---- */
+  E.marketSum = totals => totals.some(t=>!t.costKnown)?null:totals.reduce((a,t)=>a+t.result,0);
   E.marketMade = i => Math.max(i.made ?? i.planned ?? 0, (i.sold || 0) + (i.lost || 0));
   E.marketTotals = (m, kmCost = 0) => {
     let ca = 0, cost = 0, costKnown = true;
@@ -968,7 +993,7 @@ async function migrateDataUrls() {
 const fmtB = b => b < 1024 ? b + ' o' : b < 1048576 ? nf(b / 1024, 0) + ' Ko' : nf(b / 1048576, 1) + ' Mo';
 /* ===== Gramme — interface : noyau ===== */
 const KEY = 'grameo.v1';
-let S = null, STORE_OK = true;
+let S = null, STORE_OK = true, editVersion = 0; // editVersion : compteur de modifications (synchronisation)
 try { const raw = localStorage.getItem(KEY); if (raw) S = JSON.parse(raw); } catch (e) { STORE_OK = false; }
 if (!S || !S.ings) S = seedState();
 S.aiGen = S.aiGen || []; S.imgs = S.imgs || {}; S.books = S.books || []; S.trials = S.trials || []; S.markets = S.markets || []; S.lablog = S.lablog || [];
@@ -1001,15 +1026,15 @@ const fdl = s => { if (!s) return '—'; const d = pd(s); return DAYS[d.getDay()
 const fdd = s => { if (!s) return '—'; const d = pd(s); return DAYS[d.getDay()].slice(0, 3) + '. ' + d.getDate() + ' ' + MONTHS[d.getMonth()]; };
 const rel = s => { const n = E.daysBetween(E.today(), s); return n === 0 ? 'aujourd’hui' : n === 1 ? 'demain' : n === -1 ? 'hier' : n > 0 ? 'dans ' + n + ' j' : 'il y a ' + (-n) + ' j'; };
 const PU = r => (r && r.pu) || 'parts', PU1 = r => ({ parts: 'part', pièces: 'pièce', personnes: 'personne' })[PU(r)] || PU(r);
-const ingName = id => (E.ing(S, id) || {}).name || '?';
+const ingName = id => id === 'lot' ? 'lot utilisé ou prévu' : (E.ing(S, id) || {}).name || '?';
 const recName = id => (E.rec(S, id) || {}).name || '?';
 
 /* ---- sauvegarde & annulation ---- */
 let saveT;
-function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); STORE_OK = true; if (typeof syncDirty === 'function') syncDirty(); } catch (e) { STORE_OK = false; toast('Sauvegarde locale impossible : exporte tes données (Réglages).'); } }, 150); }
+function save() { editVersion++; clearTimeout(saveT); saveT = setTimeout(() => { saveT = null; try { localStorage.setItem(KEY, JSON.stringify(S)); STORE_OK = true; if (typeof syncDirty === 'function') syncDirty(); } catch (e) { STORE_OK = false; toast('Sauvegarde locale impossible : exporte tes données (Réglages).'); } }, 150); }
 function commit(label, fn, undoable = true) {
   const prev = undoable ? JSON.stringify(S) : null;
-  try { fn(); } catch (e) { toast(e.message || 'Action impossible'); return false; }
+  try { fn(); } catch (e) { if (prev) S = JSON.parse(prev); toast(e.message || 'Action impossible'); return false; }
   save(); render(); if (sheetOpen) refreshSheet(); if (typeof FAB !== 'undefined' && FAB) renderFab();
   toast(label, prev ? () => { S = JSON.parse(prev); save(); render(); if (sheetOpen) refreshSheet(); toast('Action annulée'); } : null);
   return true;
@@ -1293,7 +1318,7 @@ function projSynth(p, f, b) {
   const al = E.projectAllergens(S, p), checks = (p.free || []).map(k => [k, E.checkFree(S, p, k)]);
   const priceStale = staleRefs(p).length;
   return `<div class="kpis"><div class="kpi"><b>${eur(f.known ? f.food : null)}</b><span>Matières estimées</span></div><div class="kpi"><b>${eur(b.map.immédiat)}</b><span>À dépenser en magasin</span></div><div class="kpi"><b>${eur(f.known ? f.complete : null)}</b><span>Coût complet</span></div><div class="kpi"><b>${eur(f.known ? f.perPortion : null)}</b><span>Par part (${p.portions || '—'})</span></div></div>
-  ${!f.known ? `<div class="note a" style="margin-top:10px;display:flex;gap:10px;align-items:center;justify-content:space-between"><span>Coût incomplet : prix inconnu pour ${[...f.missing.map(ingName), ...f.missingPreps.map(recName)].map(esc).join(', ')}. Jamais compté comme zéro.</span>${f.missing.length ? `<button class="btn" style="min-height:40px" data-act="pfProj" data-id="${p.id}">Compléter</button>` : ''}</div>` : ''}
+  ${!f.known ? `<div class="note a" style="margin-top:10px;display:flex;gap:10px;align-items:center;justify-content:space-between"><span>Coût incomplet : ${[...f.errors,...f.missing.map(ingName), ...f.missingPreps.map(recName)].map(esc).join(', ') || 'fabrication à régulariser'}.</span>${f.missing.length ? `<button class="btn" style="min-height:40px" data-act="pfProj" data-id="${p.id}">Compléter</button>` : ''}</div>` : ''}
   ${f.real || S.productions.some(x => x.projectId === p.id) ? `<div class="note ${f.realFinal ? 'g' : 'a'}" style="margin-top:10px">Coût réellement consommé à ce jour (lots) : <b>${eur(f.real)}</b>${f.realFinal ? '' : ' · <b>provisoire</b>, une fabrication est à régulariser'}${p.frozen ? ' · figé le ' + fd(p.frozen.date) : ''}</div>` : ''}
   <div class="sec"><h2>Budget</h2><button class="lnk" data-act="editProject" data-id="${p.id}">Modifier</button></div>
   <div class="panel" style="padding:16px">${p.budget ? `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px"><b style="font:650 26px var(--ti)" class="num">${eur(b.val)}</b><span class="muted">sur ${eur(p.budget)}</span></div><div class="bar ${b.val > p.budget ? 'over' : ''}" style="margin:10px 0"><i style="width:${Math.min(100, b.val / p.budget * 100)}%"></i></div>
@@ -1318,7 +1343,7 @@ function algChips(al) {
   return `<div style="display:flex;flex-wrap:wrap;gap:6px">${ks.length ? ks.map(k => `<span class="chip ${al.res[k] === 'P' ? 'r' : 'a'}">${esc(E.ALG.find(a => a[0] === k)[1])}${al.res[k] === 'T' ? ' (traces)' : ''}</span>`).join('') : '<span class="muted sm">Aucun allergène déclaré dans les fiches.</span>'}</div>${al.unknown.length ? `<details style="margin-top:8px"><summary class="chip" style="cursor:pointer">${al.unknown.length} produit${al.unknown.length > 1 ? 's' : ''} non vérifié${al.unknown.length > 1 ? 's' : ''} sur emballage</summary><p class="sm muted" style="margin:8px 0 0">${al.unknown.map(ingName).map(esc).join(', ')}. Ouvre chaque fiche produit pour cocher « vérifié ».</p></details>` : ''}`;
 }
 function projRecipes(p) {
-  return `<div class="list">${p.items.map(it => { const r = E.rec(S, it.recipeId); const c = E.recipeCost(S, it.recipeId, it.factor); return `<div class="row" style="cursor:default"><span class="av" style="overflow:hidden;padding:0">${recArt(r)}</span><span class="t"><b>${esc(r.name)}</b><span>× ${nf(it.factor, 3)}${r.portions ? ' · ' + nf(r.portions * it.factor, 1) + ' ' + PU(r) : ''} · ${q(E.effYield(r) * it.factor, 'g')} · ${c.missing.length ? 'prix ?' : eur(c.total)}</span><span>Préparation le ${fdd(E.itemDate(p, it))}</span></span>${it.done ? (() => { const pr = S.productions.find(x => x.id === it.prodId); return `<button class="chip ${pr && pr.status === 'à régulariser' ? 'a' : 'g'}" style="border:0;cursor:pointer" data-act="prod" data-id="${it.prodId}">${pr ? esc(pr.status) : 'Validée'}</button>`; })() : `<button class="btn" style="min-height:40px;padding:0 12px" data-act="fab" data-p="${p.id}" data-i="${it.id}">${ico('play')} Fabriquer</button>`}</div>
+  return `<div class="list">${p.items.map(it => { const r = E.rec(S, it.recipeId); const c = E.recipeCost(S, it.recipeId, it.factor); return `<div class="row" style="cursor:default"><span class="av" style="overflow:hidden;padding:0">${recArt(r)}</span><span class="t"><b>${esc(r.name)}</b><span>× ${nf(it.factor, 3)}${r.portions ? ' · ' + nf(r.portions * it.factor, 1) + ' ' + PU(r) : ''} · ${q(E.effYield(r) * it.factor, 'g')} · ${c.errors.length || c.missing.length ? 'coût incomplet' : eur(c.total)}</span><span>Préparation le ${fdd(E.itemDate(p, it))}</span></span>${it.done ? (() => { const pr = S.productions.find(x => x.id === it.prodId); return `<button class="chip ${pr && pr.status === 'à régulariser' ? 'a' : 'g'}" style="border:0;cursor:pointer" data-act="prod" data-id="${it.prodId}">${pr ? esc(pr.status) : 'Validée'}</button>`; })() : `<button class="btn" style="min-height:40px;padding:0 12px" data-act="fab" data-p="${p.id}" data-i="${it.id}">${ico('play')} Fabriquer</button>`}</div>
    <div class="row" style="cursor:default;padding-top:0;min-height:0"><span class="t"></span>${it.done ? '' : `<button class="lnk" data-act="itemDate" data-p="${p.id}" data-i="${it.id}">Date</button> <button class="lnk" style="margin-left:12px" data-act="scaleItem" data-p="${p.id}" data-i="${it.id}">Adapter</button> <button class="lnk" style="color:var(--rd);margin-left:12px" data-act="rmItem" data-p="${p.id}" data-i="${it.id}">Retirer</button>`}</div>`; }).join('') || '<div class="empty">Aucune recette.</div>'}</div>
   <div class="btns" style="margin-top:10px"><button class="btn" data-act="addItem" data-id="${p.id}">${ico('plus')} Ajouter une recette</button></div>
   ${(() => { const n = E.projectNeeds(S, p, { prepAvail: E.prepAvail(S) }); return Object.keys(n.preps).length ? `<div class="note g" style="margin-top:12px">Préparations déjà en stock utilisées : ${Object.keys(n.preps).map(id => recName(id) + ' ' + q(n.preps[id], 'g')).join(', ')}. Leurs ingrédients ne sont pas recomptés.</div>` : ''; })()}
@@ -1415,7 +1440,7 @@ VIEWS.recipe = () => {
   <div class="rh"><div class="im">${recArt(r)}<button class="ib bk" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button></div>
    <div>${srcChip(r)} <span class="chip">${esc(r.cat)}</span> ${r.base ? '<span class="chip g">Préparation de base</span>' : ''} <span class="chip">v${r.version}</span><h1 style="font-size:clamp(28px,6vw,40px);margin:10px 0 6px">${esc(r.name)}</h1>
    <p class="muted" style="margin:0">${r.kind === 'methode' ? 'Méthode de travail · ' + (r.steps || []).length + ' étape(s)' : q(E.effYield(r) * f, 'g') + (r.loss ? ' utiles (pertes ' + nf(r.loss, 1) + ' %)' : '')}${r.portions ? ' · ' + nf(r.portions * f, 1) + ' ' + PU(r) : ''}${r.dims ? ' · ' + esc(r.dims) : ''}${r.temp ? ' · ' + r.temp + ' °C' : ''}${r.times && r.times.active ? ' · ' + r.times.active + ' min actives' : ''}</p>
-  ${r.kind === 'methode' ? `<div class="sec"><h2>À retenir</h2><button class="lnk" data-act="editRecipe" data-id="${r.id}">Modifier</button></div>${r.notes ? `<div class="panel" style="padding:14px 16px;white-space:pre-line">${gloss(r.notes)}</div>` : ''}` : `   <div class="kpis" style="margin-top:12px"><div class="kpi"><b>${eur(c.missing.length ? null : c.total)}</b><span>Coût matières${f !== 1 ? ' (×' + nf(f, 3) + ')' : ''}</span></div><div class="kpi"><b>${c.missing.length ? eur(null) : per == null ? eur(c.total / (r.yield * f) * 100) : eur(per)}</b><span>${per == null ? 'Pour 100 g' : 'Par ' + PU1(r)}</span></div></div></div></div>
+  ${r.kind === 'methode' ? `<div class="sec"><h2>À retenir</h2><button class="lnk" data-act="editRecipe" data-id="${r.id}">Modifier</button></div>${r.notes ? `<div class="panel" style="padding:14px 16px;white-space:pre-line">${gloss(r.notes)}</div>` : ''}` : `   <div class="kpis" style="margin-top:12px"><div class="kpi"><b>${eur(c.errors.length || c.missing.length ? null : c.total)}</b><span>Coût matières${f !== 1 ? ' (×' + nf(f, 3) + ')' : ''}</span></div><div class="kpi"><b>${c.errors.length || c.missing.length ? eur(null) : per == null ? eur(c.total / (r.yield * f) * 100) : eur(per)}</b><span>${per == null ? 'Pour 100 g' : 'Par ' + PU1(r)}</span></div></div></div></div>
   ${(() => { const ys = E.yieldStats(r); return ys ? `<div class="note" style="margin-top:12px;display:flex;gap:10px;align-items:center;justify-content:space-between"><span>Rendement constaté : ${nf(ys.avg * 100)} % du théorique sur ${ys.n} fabrication${ys.n > 1 ? 's' : ''}.</span>${Math.abs((1 - ys.avg) * 100 - (r.loss || 0)) > 1 && ys.avg < 1 ? `<button class="btn" style="min-height:40px" data-act="useLoss" data-id="${r.id}" data-v="${E.r2((1 - ys.avg) * 100)}">Utiliser ${nf((1 - ys.avg) * 100)} % de pertes</button>` : ''}</div>` : ''; })()}
   ${c.missing.length ? `<div class="note a" style="margin-top:12px;display:flex;gap:10px;align-items:center;justify-content:space-between"><span>Prix manquant : ${c.missing.map(ingName).join(', ')}.</span><button class="btn" style="min-height:40px" data-act="priceFill" data-id="${r.id}">Compléter</button></div>` : ''}${c.errors.length ? `<div class="note r" style="margin-top:12px">${c.errors.map(esc).join('<br>')}</div>` : ''}
   <div class="sec"><h2>Adapter</h2>${f !== 1 ? `<button class="lnk" data-act="rf" data-id="${r.id}" data-f="1">Revenir à ×1</button>` : ''}</div>
@@ -1450,7 +1475,7 @@ function stProducts() {
   const qy = R.q || ''; const cats = [...new Set(S.ings.map(i => i.cat))];
   const list = qy ? E.findIng(S, qy) : S.ings.slice().sort((a, b) => a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name));
   afterRender.push(() => { const i = $('#sq'); if (i && R.q) { i.focus(); i.setSelectionRange(99, 99); } });
-  const row = i => { const st = E.stock(S, i.id), res = E.reserved(S, i.id), av = st - res, ref = E.favRef(S, i.id), pk = ref ? perKgOf(ref) : null; const low = res > 0 && av < 0;
+  const reserved=E.reservations(S); const row = i => { const st = E.stock(S, i.id), res = reserved[i.id]||0, av = st - res, ref = E.favRef(S, i.id), pk = ref ? perKgOf(ref) : null; const low = res > 0 && av < 0;
     return `<button class="row" data-go="ing" data-id="${i.id}"><span class="av">${esc(i.name.slice(0, 2))}</span><span class="t"><b>${esc(i.name)}</b><span>${ref ? esc(ref.store) + ' · ' + eur(pk) + perUnitLabel(i.unit) : 'Aucune référence'}${res > 0 ? ' · réservé ' + q(res, i.unit) : ''}</span></span><span class="v">${i.untracked ? 'non suivi' : q(st, i.unit)}<small style="${low ? 'color:var(--rd)' : ''}">${i.untracked ? '' : res > 0 ? 'dispo ' + q(av, i.unit) : st <= 0 ? 'épuisé' : ''}</small></span></button>`; };
   return `<input class="i" id="sq" placeholder="Rechercher (ex. sucre, choco…)" value="${esc(qy)}" data-act-in="sq" style="margin-bottom:12px">
   <div class="btns" style="margin-bottom:14px"><button class="btn" data-act="newIng">${ico('plus')} Produit</button><button class="btn" data-act="buy">${ico('cart')} Achat</button><button class="btn" data-act="inventory">${ico('check')} Inventaire</button><button class="btn" data-act="consumeQuick">${ico('scale')} Consommation</button></div>
@@ -1621,6 +1646,10 @@ function updBread() {
   const lev = g('lev') / 100, lh = g('levh') / 100, sum = 1 + g('hy') / 100 + g('salt') / 100 + g('yeast') / 100;
   const flourTot = dough / sum, levW = flourTot * lev, levF = levW / (1 + lh), levE = levW - levF;
   const flour = flourTot - levF, water = flourTot * g('hy') / 100 - levE;
+  if(!['n','w','loss','hy','salt','yeast','lev','levh'].every(k=>{const s=val('cb_'+k).trim().replace(',','.');return s!==''&&Number.isFinite(Number(s))&&Number(s)>=0;}) ||
+     !Number.isInteger(n)||n<1||g('loss')>=100||g('w')<=0||![dough,flour,water].every(Number.isFinite)||flour<0||water<0){
+    $('#cbOut').textContent='Vérifie les poids, les pourcentages et le levain. La perte doit rester inférieure à 100 % et les quantités positives.';return;
+  }
   $('#cbOut').innerHTML = `<b style="font:650 32px var(--ti)" class="num">${q(dough, 'g')}</b> <span class="muted">de pâte · pâtons de ${q(raw, 'g')}</span><table class="t" style="margin-top:8px"><tbody><tr><td>Farine</td><td class="n">${q(flour, 'g')}</td></tr><tr><td>Eau</td><td class="n">${q(water, 'g')}</td></tr><tr><td>Sel</td><td class="n">${q(flourTot * g('salt') / 100, 'g')}</td></tr><tr><td>Levure fraîche</td><td class="n">${q(flourTot * g('yeast') / 100, 'g')}</td></tr>${lev ? `<tr><td>Levain</td><td class="n">${q(levW, 'g')}</td></tr>` : ''}</tbody></table>`;
 }
 function calcConv() {
@@ -1752,8 +1781,8 @@ function localAssistant(t) {
   if (/coute|cout|prix de revient/.test(n)) {
     const p = S.projects.map(x => ({ x, s: E.match(n.replace(/combien|me|coute|cout|le|la|ce|mon|gateau/g, ' '), x.name) })).filter(x => x.s).sort((a, b) => b.s - a.s)[0];
     const r = S.recipes.map(x => ({ x, s: E.match(n.replace(/combien|me|coute|cout|le|la|ce|mon/g, ' '), x.name) })).filter(x => x.s).sort((a, b) => b.s - a.s)[0];
-    if (r && (!p || r.s >= p.s)) { const c = E.recipeCost(S, r.x.id); return `${r.x.name} : ${eur(c.total)} de matières${r.x.portions ? ', soit ' + eur(c.total / r.x.portions) + ' la part' : ''}${c.missing.length ? ' (prix manquant : ' + c.missing.map(ingName).join(', ') + ')' : ''}.`; }
-    if (p) { const f = projFull(p.x); return `${p.x.name} : matières ${eur(f.food)}, fournitures ${eur(f.supplies)}, coût complet ${eur(f.complete)}, ${eur(f.perPortion)} par part. Dépense en magasin à prévoir : ${eur(E.projectSpend(S, p.x))}.`; }
+    if (r && (!p || r.s >= p.s)) { const c = E.recipeCost(S, r.x.id); if (c.errors.length) return `${r.x.name} : coût incomplet. ${c.errors.join(' ; ')}.`; return `${r.x.name} : ${eur(c.missing.length ? null : c.total)} de matières${r.x.portions ? ', soit ' + eur(c.total / r.x.portions) + ' la part' : ''}${c.missing.length ? ' (prix manquant : ' + c.missing.map(ingName).join(', ') + ')' : ''}.`; }
+    if (p) { const f = projFull(p.x); if (!f.known) return `${p.x.name} : coût incomplet (${[...f.errors, ...f.missing.map(ingName), ...f.missingPreps.map(recName)].join(', ') || 'fabrication à régulariser'}).`; return `${p.x.name} : matières ${eur(f.food)}, fournitures ${eur(f.supplies)}, coût complet ${eur(f.complete)}, ${eur(f.perPortion)} par part. Dépense en magasin à prévoir : ${eur(E.projectSpend(S, p.x))}.`; }
   }
   if (/moins cher|ou acheter/.test(n)) {
     const ing = findI(n.replace(/ou|acheter|moins|cher|le|la|les/g, ' ')); if (!ing) return 'Pour quel ingrédient ?';
@@ -1783,7 +1812,7 @@ async function sendChat(text, extra) {
   S.chat.push({ role: 'user', text }); if (S.chat.length > 60) S.chat = S.chat.slice(-60); save(); render();
   const tools = [
     { name: 'lire_donnees', description: 'Lit les données de Graméo. sujet: stocks | projets | recettes | courses | prix | planning', inputSchema: { type: 'object', properties: { sujet: { type: 'string' } }, required: ['sujet'] }, execute: ({ sujet }) => dataFor(sujet) },
-    { name: 'calculer_recette', description: 'Calcule les quantités et le coût exact d’une recette multipliée par un facteur', inputSchema: { type: 'object', properties: { recette: { type: 'string' }, facteur: { type: 'number' } }, required: ['recette', 'facteur'] }, execute: ({ recette, facteur }) => { const r = S.recipes.map(x => ({ x, s: E.match(recette, x.name) })).filter(x => x.s).sort((a, b) => b.s - a.s)[0]; if (!r) throw new Error('recette inconnue'); const c = E.recipeCost(S, r.x.id, facteur); return { recette: r.x.name, facteur, lignes: r.x.lines.map(l => ({ groupe: l.group || undefined, nom: l.label || (l.type === 'r' ? recName(l.id) : ingName(l.id)), quantite: l.qs ? 'QS' : l.unk ? 'inconnue' : l.disp ? E.r2(l.disp.qty * facteur) : E.r2(l.qty * facteur), unite: l.disp ? l.disp.unit : l.type === 'r' ? 'g' : E.ing(S, l.id).unit })), cout_matieres_eur: E.r2(c.total) }; } },
+    { name: 'calculer_recette', description: 'Calcule les quantités et le coût exact d’une recette multipliée par un facteur', inputSchema: { type: 'object', properties: { recette: { type: 'string' }, facteur: { type: 'number' } }, required: ['recette', 'facteur'] }, execute: ({ recette, facteur }) => { const r = S.recipes.map(x => ({ x, s: E.match(recette, x.name) })).filter(x => x.s).sort((a, b) => b.s - a.s)[0]; if (!r) throw new Error('recette inconnue'); const c = E.recipeCost(S, r.x.id, facteur); return { recette: r.x.name, facteur, lignes: r.x.lines.map(l => ({ groupe: l.group || undefined, nom: l.label || (l.type === 'r' ? recName(l.id) : ingName(l.id)), quantite: l.qs ? 'QS' : l.unk ? 'inconnue' : l.disp ? E.r2(l.disp.qty * facteur) : E.r2(l.qty * facteur), unite: l.disp ? l.disp.unit : l.type === 'r' ? 'g' : E.ing(S, l.id).unit })), cout_matieres_eur: c.missing.length || c.errors.length ? null : E.r2(c.total), prix_manquants: c.missing.map(ingName), avertissements: c.errors }; } },
     { name: 'comparer_recettes', description: 'Compare deux ou trois recettes (tes recettes, livres ou idées IA) par leurs noms ; renvoie les quantités ramenées à 1 kg et les écarts calculés', inputSchema: { type: 'object', properties: { recettes: { type: 'array', items: { type: 'string' } } }, required: ['recettes'] }, execute: ({ recettes }) => { const items = recettes.map(findAnyRecipe).filter(Boolean).map(compItem); if (items.length < 2) throw new Error('recettes introuvables'); return compSummary(items); } },
     { name: 'proposer_action', description: 'Propose une modification que l’utilisateur devra confirmer. type: achat (ingredient, quantite en g/ml/pièces, prix_total_eur) | utilisation (ingredient, quantite) | termine (ingredient) | corriger_stock (ingredient, quantite) | devis (projet)', inputSchema: { type: 'object', properties: { type: { type: 'string' }, ingredient: { type: 'string' }, quantite: { type: 'number' }, prix_total_eur: { type: 'number' }, projet: { type: 'string' } }, required: ['type'] }, execute: a => proposeFromClaude(a) }
   ];
@@ -1811,7 +1840,7 @@ function dataFor(s) {
   s = E.norm(s);
   if (/stock/.test(s)) return S.ings.filter(i => i.id !== 'eau').map(i => ({ ingredient: i.name, unite: i.unit, stock: E.r2(E.stock(S, i.id)), reserve: E.r2(E.reserved(S, i.id)), prix_reference: (() => { const r = E.favRef(S, i.id); return r ? { ref: r.name, magasin: r.store, prix: (E.lastPrice(r) || {}).price, par: q(r.size, r.unit), date: (E.lastPrice(r) || {}).date } : null; })() }));
   if (/projet/.test(s)) return S.projects.map(p => { const f = projFull(p); return { nom: p.name, date: p.date, statut: p.status, parts: p.portions, budget: p.budget, cout_matieres: E.r2(f.food), cout_complet: E.r2(f.complete), depense_magasin: E.r2(E.projectSpend(S, p)), recettes: p.items.map(i => recName(i.recipeId) + ' ×' + i.factor) }; });
-  if (/recette/.test(s)) return S.recipes.filter(r => !r.archived && r.kind !== 'methode').map(r => ({ nom: r.name, categorie: r.cat, base: r.base, rendement_g: r.yield, parts: r.portions, cout: E.r2(E.recipeCost(S, r.id).total) }));
+  if (/recette/.test(s)) return S.recipes.filter(r => !r.archived && r.kind !== 'methode').map(r => ({ nom: r.name, categorie: r.cat, base: r.base, rendement_g: r.yield, parts: r.portions, cout: E.knownRecipeCost(S, r.id) }));
   if (/course/.test(s)) return E.shopping(S).filter(r => r.missing > 0).map(r => ({ ingredient: ingName(r.ingId), manque: E.r2(r.missing), paquets: r.packs, reference: r.ref && r.ref.name, depense: r.spend }));
   if (/prix/.test(s)) return S.refs.map(r => ({ ref: r.name, ingredient: ingName(r.ingId), magasin: r.store, historique: r.prices.map(p => [p.date, p.price, p.kind]) }));
   if (/planning|tache/.test(s)) return E.activeProjects(S).flatMap(p => p.tasks.map(t => ({ projet: p.name, jour: t.day, tache: t.t, fait: t.done })));
@@ -2194,7 +2223,7 @@ function mineView(list) {
   return `<div class="seg" style="margin-bottom:16px">${cats.map(c => `<button aria-pressed="${c === cat}" data-act="rcat" data-k="${esc(c)}">${esc(c)}</button>`).join('')}</div><div class="rg">${vis.map(recCard).join('')}</div>
   <div class="sec"><h2>Outils</h2></div><div class="list"><button class="row" data-go="calc"><span class="av">${ico('calc')}</span><span class="t"><b>Calculateurs</b><span>Quantités, prix, énergie, boulangerie, viennoiserie, chocolat</span></span></button><button class="row" data-act="defect"><span class="av">${ico('alert')}</span><span class="t"><b>Analyser un défaut</b><span>Causes possibles et pistes d’essai</span></span></button><button class="row" data-go="glossary"><span class="av">${ico('book')}</span><span class="t"><b>Glossaire</b><span>${((S.glossary && S.glossary.entrees) || []).length} termes du métier, touchables dans les fiches</span></span></button><button class="row" data-go="patterns"><span class="av">${ico('edit')}</span><span class="t"><b>Patrons</b><span>Chiffres, lettres et formes à taille réelle</span></span></button></div>`;
 }
-const recCard = r => { const c = E.recipeCost(S, r.id); return `<div class="rcard" data-go="recipe" data-id="${r.id}"><div class="im">${recArt(r)}</div><b>${r.fav ? '★ ' : ''}${esc(r.name)}</b><span>${isMet(r) ? 'Méthode · ' + (r.steps || []).length + ' étape' + ((r.steps || []).length > 1 ? 's' : '') : (r.portions ? r.portions + ' ' + PU(r) + ' · ' : q(r.yield, 'g') + ' · ') + (c.missing.length ? 'prix à compléter' : eur(c.total))}</span></div>`; };
+const recCard = r => { const c = E.recipeCost(S, r.id); return `<div class="rcard" data-go="recipe" data-id="${r.id}"><div class="im">${recArt(r)}</div><b>${r.fav ? '★ ' : ''}${esc(r.name)}</b><span>${isMet(r) ? 'Méthode · ' + (r.steps || []).length + ' étape' + ((r.steps || []).length > 1 ? 's' : '') : (r.portions ? r.portions + ' ' + PU(r) + ' · ' : q(r.yield, 'g') + ' · ') + (c.errors.length || c.missing.length ? 'coût incomplet' : eur(c.total))}</span></div>`; };
 function booksView() {
   return `${S.books.length ? `<div class="rg" style="grid-template-columns:repeat(auto-fill,minmax(130px,1fr))">${S.books.map(b => { const n = S.recipes.filter(r => !r.archived && !isMet(r) && srcOf(r).bookId === b.id).length; return `<div class="bk" data-go="book" data-id="${b.id}"><div class="cv">${bookCover(b)}</div><b>${esc(b.title)}</b><span>${n} recette${n > 1 ? 's' : ''}</span></div>`; }).join('')}</div>`
     : `<div class="panel" style="padding:26px 20px;text-align:center">${BOOK_SVG}<h2 style="font-size:30px;margin:10px 0 6px">Ta bibliothèque</h2><p class="muted" style="max-width:420px;margin:0 auto">Crée un livre pour chacun de tes ouvrages, puis ranges-y les recettes que tu en tires, avec leurs photos d’étapes.</p></div>`}
@@ -2343,7 +2372,7 @@ function compItem(key) {
   if (key.startsWith('r:')) {
     const r = E.rec(S, key.slice(2)); if (!r) return null; const ex = E.expand(S, r.id, 1);
     for (const id in ex.ing) { const i = E.ing(S, id); add(i.name, gramsOf(i, ex.ing[id]), ex.ing[id], i.unit); }
-    const c = E.recipeCost(S, r.id); Object.assign(out, { label: r.name, src: srcLabel(r), yield: r.yield, portions: r.portions, temp: r.temp, times: r.times || {}, cost: c.total, costKnown: !c.missing.length, alg: E.recipeAllergens(S, r.id).res });
+    const c = E.recipeCost(S, r.id); Object.assign(out, { label: r.name, src: srcLabel(r), yield: r.yield, portions: r.portions, temp: r.temp, times: r.times || {}, cost: c.total, costKnown: !c.errors.length && !c.missing.length, alg: E.recipeAllergens(S, r.id).res });
   } else {
     const a = aiGet(key.slice(2)); if (!a) return null;
     const fl = (x, f) => { for (const l of aiLines(x)) { if (l.sub) { const sx = aiGet(l.sub); fl(sx, l.qty * f / (sx.yield || l.qty)); continue; } const k = l.key || baseMatch(l.label), b = k ? BASE_ING[k] : null, unit = b ? b[2] : /ml|cl|^l$/i.test(l.unit) ? 'ml' : /pi/i.test(l.unit) ? 'pc' : 'g'; const qy = (+l.qty || 0) * f; const g = unit === 'pc' ? (b && b[4].pieceW ? qy * b[4].pieceW : null) : unit === 'ml' ? qy * ((b && b[4].density) || 1) : qy; add(b ? b[0] : l.label, g, qy, unit);
@@ -2400,7 +2429,7 @@ ACT.cmpAsk = el => { const items = el.dataset.keys.split(',').map(compItem).filt
 /* ===== Marché, patrons, étiquettes, carnet de laboratoire, statistiques, calculateurs, défauts ===== */
 IMG_PROFILES.labo = [1100, .7];
 const backBtn = () => `<div style="display:flex;align-items:center;gap:6px;margin-top:8px"><button class="ib" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button></div>`;
-const unitCostOf = rid => { const r = E.rec(S, rid); if (!r) return null; const c = E.recipeCost(S, rid); return c.missing.length ? null : c.total / (r.portions || 1); };
+const unitCostOf = rid => { const r = E.rec(S, rid); if (!r) return null; const c = E.recipeCost(S, rid); return c.errors.length || c.missing.length ? null : c.total / (r.portions || 1); };
 
 /* ---------- 1. Mode marché ---------- */
 function mkTotals(m) { return E.marketTotals(m, S.settings.km || 0); }
@@ -2486,11 +2515,11 @@ function labelSheet(o) {
   const st = Object.assign({ name: '', weight: '', lot: 'L' + E.today().replace(/-/g, '').slice(2), made: E.today(), dlc: '', alg: '', keep: 'À conserver entre 0 et 4 °C', fmt: 'small', n: 24 }, o);
   const prev = () => `<div style="background:#fffdf7;color:#2f2117;border:1px solid #d8c6a8;border-radius:10px;padding:12px;font-size:13px;line-height:1.35;max-width:340px"><b style="font:600 20px var(--ti)">${esc(st.name || 'Nom du produit')}</b><br>${st.weight ? esc(st.weight) + ' · ' : ''}Lot ${esc(st.lot)}<br>Fabriqué le ${esc(fd(st.made))}${st.dlc ? ' · À consommer avant le ' + esc(fd(st.dlc)) : ''}<br>${st.alg ? '<b>Allergènes :</b> ' + esc(st.alg) + '<br>' : ''}${esc(st.keep)}</div>`;
   sheet('Étiquette', () => `<div id="lbP">${prev()}</div><label class="f"><span>Nom</span><input class="i" id="lbN" value="${esc(st.name)}"></label><div class="grid2"><label class="f"><span>Poids / quantité</span><input class="i" id="lbW" value="${esc(st.weight)}"></label><label class="f"><span>Lot</span><input class="i" id="lbL" value="${esc(st.lot)}"></label><label class="f"><span>Fabrication</span><input class="i" type="date" id="lbM" value="${st.made}"></label><label class="f"><span>Date limite (renseignée par toi)</span><input class="i" type="date" id="lbD" value="${st.dlc}"></label></div>
-   <label class="f"><span>Allergènes</span><input class="i" id="lbA" value="${esc(st.alg)}"></label><label class="f"><span>Conservation</span><input class="i" id="lbK" value="${esc(st.keep)}"></label>
+   <label class="f"><span>Allergènes</span><input class="i" id="lbA" ${st.sourceId?"readonly":""} value="${esc(st.alg)}"></label><label class="f"><span>Conservation</span><input class="i" id="lbK" value="${esc(st.keep)}"></label>
    <div class="grid2"><label class="f"><span>Format</span><select class="i" id="lbF"><option value="small">Petites 63 × 34 mm (24 par page)</option><option value="big" ${st.fmt === 'big' ? 'selected' : ''}>Grandes 99 × 57 mm (10 par page)</option></select></label><label class="f"><span>Nombre</span><input class="i" inputmode="numeric" id="lbC" value="${st.n}"></label></div>
-   <button class="btn p w" style="margin-top:12px" id="lbGo">${ico('down')} Planche A4 à imprimer</button><p class="xs muted">Allergènes repris de tes fiches : vérifie-les. Graméo n’invente aucune date limite.</p>`,
+   <button class="btn p w" style="margin-top:12px" id="lbGo">${ico('down')} Planche A4 à imprimer</button><p class="xs muted">${st.sourceId?'Allergènes issus des lots réellement utilisés pour cette fabrication. Vérifie la composition, les contacts croisés et la conservation.':'Allergènes repris de tes fiches (ingrédients prévus), pas des lots utilisés : vérifie-les. Pour une étiquette d’après les lots, ouvre la fabrication.'} Graméo n’invente aucune date limite.</p>`,
   { mount: b => {
-    const rd = () => Object.assign(st, { name: val('lbN'), weight: val('lbW'), lot: val('lbL'), made: val('lbM'), dlc: val('lbD'), alg: val('lbA'), keep: val('lbK'), fmt: val('lbF'), n: numv('lbC') || 1 });
+    const rd = () => Object.assign(st, { name: val('lbN'), weight: val('lbW'), lot: val('lbL'), made: val('lbM'), dlc: val('lbD'), alg: st.sourceId ? st.alg : val('lbA'), keep: val('lbK'), fmt: val('lbF'), n: numv('lbC') || 1 });
     $$('input,select', b).forEach(i => i.oninput = () => { rd(); $('#lbP', b).innerHTML = prev(); });
     $('#lbGo', b).onclick = () => { rd(); const big = st.fmt === 'big', w = big ? 99 : 63.5, h = big ? 57 : 33.9, cols = big ? 2 : 3;
       const one = `<div class="l"><b>${esc(st.name)}</b><br>${st.weight ? esc(st.weight) + ' · ' : ''}Lot ${esc(st.lot)}<br>Fab. ${esc(fd(st.made))}${st.dlc ? ' · DLC ' + esc(fd(st.dlc)) : ''}<br>${st.alg ? 'Allergènes : <b>' + esc(st.alg) + '</b><br>' : ''}${esc(st.keep)}</div>`;
@@ -2498,7 +2527,17 @@ function labelSheet(o) {
   } });
 }
 ACT.labelR = el => { const r = E.rec(S, el.dataset.id), al = E.recipeAllergens(S, r.id); labelSheet({ name: r.name, weight: r.portions ? '' : q(r.yield, 'g'), alg: Object.keys(al.res).map(k => E.ALG.find(a => a[0] === k)[1] + (al.res[k] === 'T' ? ' (traces)' : '')).join(', ') }); };
-ACT.labelP = el => { const p = S.preps.find(x => x.id === el.dataset.id), al = E.recipeAllergens(S, p.recipeId); labelSheet({ name: recName(p.recipeId), weight: q(p.qty, 'g'), made: p.date, dlc: p.dlc, keep: p.loc === 'Congélateur' ? 'Congelé à −18 °C. Ne pas recongeler après décongélation.' : 'À conserver entre 0 et 4 °C', alg: Object.keys(al.res).map(k => E.ALG.find(a => a[0] === k)[1]).join(', '), n: 1, fmt: 'small' }); };
+function batchLabel(id,prep){
+  const prod=S.productions.find(x=>x.id===id);
+  if(!prod)return toast('Fabrication source introuvable. Vérifie le lot.');
+  const al=E.prodAllergens(S,prod);
+  if(al.unknown.length)return toast('Étiquette impossible : allergènes incertains ('+al.unknown.map(u=>u.label+' : '+u.reason).slice(0,3).join(' ; ')+').');
+  const alg=Object.entries(al.res).filter(([,v])=>v==='P'||v==='T').map(([k,v])=>(E.ALG.find(a=>a[0]===k)?.[1]||k)+(v==='T'?' (traces)':'')).join(', ');
+  labelSheet({sourceId:id,name:prod.label||recName(prod.recipeId),lot:'L'+String(prod.date||E.today()).replace(/-/g,'').slice(2),weight:prep?q(prep.qty,'g'):'',made:prod.date,dlc:prep?.dlc||'',keep:prep&&prep.loc==='Congélateur'?'Congelé à −18 °C. Ne pas recongeler après décongélation.':'À conserver entre 0 et 4 °C',alg,n:1});
+}
+ACT.labelBatch=el=>batchLabel(el.dataset.id);
+ACT.labelP=el=>{const p=S.preps.find(x=>x.id===el.dataset.id);if(!p)return;if(p.prodId&&S.productions.some(x=>x.id===p.prodId))return batchLabel(p.prodId,p);const al=E.recipeAllergens(S,p.recipeId);labelSheet({name:recName(p.recipeId),weight:q(p.qty,'g'),made:p.date,dlc:p.dlc,keep:p.loc==='Congélateur'?'Congelé à −18 °C. Ne pas recongeler après décongélation.':'À conserver entre 0 et 4 °C',alg:Object.keys(al.res).map(k=>E.ALG.find(a=>a[0]===k)[1]+(al.res[k]==='T'?' (traces)':'')).join(', '),n:1,fmt:'small'});};
+
 
 /* ---------- 6. Carnet de laboratoire ---------- */
 const LAB_T = { frigo: ['Température réfrigérateur', '°C'], congel: ['Température congélateur', '°C'], nettoyage: ['Nettoyage', ''], reception: ['Contrôle à réception', ''], anomalie: ['Anomalie et action corrective', ''] };
@@ -2535,7 +2574,7 @@ VIEWS.stats = () => {
   <div class="sec"><h2>Par catégorie</h2></div>${bars(cats)}
   <div class="sec"><h2>Ingrédients les plus consommés</h2></div>${bars(Object.fromEntries(Object.entries(use).map(([k, v]) => [ingName(k), v])))}
   <div class="sec"><h2>Recettes les plus fabriquées</h2></div>${bars(Object.fromEntries(Object.entries(recs).map(([k, v]) => [recName(k), v])), v => v + ' fois')}
-  ${mk.length ? `<div class="sec"><h2>Marchés</h2></div><div class="kpis"><div class="kpi"><b>${eur(mk.reduce((a, t) => a + t.ca, 0))}</b><span>CA sur ${mk.length} journée(s)</span></div><div class="kpi"><b>${eur(mk.reduce((a, t) => a + t.result, 0))}</b><span>Résultat cumulé</span></div></div>` : ''}`;
+  ${mk.length ? `<div class="sec"><h2>Marchés</h2></div><div class="kpis"><div class="kpi"><b>${eur(mk.reduce((a, t) => a + t.ca, 0))}</b><span>CA sur ${mk.length} journée(s)</span></div><div class="kpi"><b>${eur(E.marketSum(mk))}</b><span>Résultat cumulé${mk.some(t=>!t.costKnown)?' · coûts incomplets':''}</span></div></div>` : ''}`;
 };
 
 /* ---------- 8. Calculateurs viennoiserie et chocolat ---------- */
@@ -2694,6 +2733,7 @@ ACT.prod = el => { const id = el.dataset.id;
     <div class="sec"><h2 style="font-size:20px">Lots utilisés</h2></div>
     <div class="panel scroll"><table class="t"><thead><tr><th>Produit</th><th class="n">Quantité</th><th>Lot</th></tr></thead><tbody>${p.taken.map(t => { if (t.prepId) { const pp = S.preps.find(x => x.id === t.prepId) || {}; return `<tr><td>${esc(recName(t.recipeId || pp.recipeId))}</td><td class="n">${q(t.qty, 'g')}</td><td class="xs">préparation du ${fd(pp.date)}</td></tr>`; } const l = S.lots.find(x => x.id === t.lotId) || {}, r = E.ref(S, t.refId || l.refId); return `<tr><td>${esc(ingName(t.ingId))}<br><span class="xs muted">${esc(r ? r.name : '')}</span></td><td class="n">${q(t.qty, (E.ing(S, t.ingId) || {}).unit)}</td><td class="xs">${t.lotNo || l.lotNo ? 'n° ' + esc(t.lotNo || l.lotNo) : 'reçu le ' + fd(l.date)}</td></tr>`; }).join('') || '<tr><td colspan="3" class="muted">Aucun lot.</td></tr>'}</tbody></table></div>
     <div class="sec"><h2 style="font-size:20px">Allergènes des lots utilisés</h2></div><div class="panel" style="padding:12px 14px">${Object.keys(alg).length ? Object.entries(alg).map(([k, v]) => `<span class="chip ${v === 'P' ? 'r' : 'a'}" style="margin:2px">${esc((E.ALG.find(a => a[0] === k) || [0, k])[1])}${v === 'T' ? ' (traces)' : ''}</span>`).join('') : '<span class="muted sm">Aucun déclaré dans les fiches.</span>'}${AL.unknown.length ? `<details style="margin-top:8px"><summary class="chip a" style="cursor:pointer">${AL.unknown.length} donnée${AL.unknown.length > 1 ? 's' : ''} incertaine${AL.unknown.length > 1 ? 's' : ''}</summary><ul class="sm muted" style="margin:8px 0 0;padding-left:18px">${AL.unknown.map(x => `<li>${esc(x.label)} : ${esc(x.reason)}</li>`).join('')}</ul></details>` : ''}<p class="xs muted" style="margin:8px 0 0">Établis à partir des lots réellement utilisés, préparations comprises, tels qu’ils étaient au moment de la fabrication.</p></div>
+    <button class="btn w" data-act="labelBatch" data-id="${esc(p.id)}">Étiquette de cette fabrication</button>
     ${p.regs.length ? `<div class="sec"><h2 style="font-size:20px">Historique des corrections</h2></div><div class="list">${p.regs.map(g => `<div class="row" style="cursor:default"><span class="t"><b>${esc(g.mode === 'déduit' ? 'Déduit ' : 'Non utilisé : ')}${esc(g.kind === 'prep' ? recName(g.id) : ingName(g.id))} ${q(g.qty, g.kind === 'prep' ? 'g' : (E.ing(S, g.id) || {}).unit)}</b><span>${fd(g.date)}${g.note ? ' · ' + esc(g.note) : ''}</span></span></div>`).join('')}</div>` : ''}`; });
 };
 ACT.fxBuyR = el => { const ref = E.favRef(S, el.dataset.id); buySheet(ref.id, 1, null, () => setTimeout(() => { sheetBack(); }, 50)); };
@@ -2745,10 +2785,17 @@ ACT.scanDo = el => {
 /* ACT.barcode : voir scan.js */
 
 /* ticket */
-ACT.tkConfirm = () => {
+ACT.tkConfirm = async () => {
   const t = PH.res; t.store = val('tkS').trim(); t.date = val('tkD'); t.total = numv('tkT');
   if (!t.store || !t.date || t.total == null) return toast('Magasin, date et total sont nécessaires.');
-  commit('Ticket importé : stocks et prix payés mis à jour', () => {
+  const source=PH.imgs[0]?.blob;
+  const photoHash=source?await hashBlob(source).catch(()=>null):null;
+  if(PH?.res!==t||t.importing)return;
+  const dup=E.ticketDuplicate(S,{...t,photoHash});
+  if(dup==='identique')return toast('Cette photo a déjà été importée.');
+  if(dup && !t.distinctOk)return ask('Achat similaire déjà enregistré','Un achat du même magasin, à la même date et pour le même total existe déjà. Importer quand même ce ticket comme un deuxième achat distinct ?','Importer quand même',()=>{t.distinctOk=true;ACT.tkConfirm();});
+  t.importing=true;
+  const ok=commit('Ticket importé : stocks et prix payés mis à jour', () => {
     const lines = [];
     for (const l of t.lines) {
       if (l.sel === 'skip') continue; let refId = l.sel;
@@ -2760,10 +2807,10 @@ ACT.tkConfirm = () => {
       }
       lines.push({ refId, packs: +l.qty || 1, received: +(l.received || l.qty) || 1, total: +l.total });
     }
-    const pu = E.importPurchase(S, { store: t.store, date: t.date, total: t.total, fromTicket: true, lines });
+    const pu = E.importPurchase(S, { store: t.store, date: t.date, total: t.total, fromTicket: true, photoHash, confirmDistinct:!!dup, lines });
     if (PH.imgs[0] && S.settings.keepTickets !== false) { const b = PH.imgs[0].blob; storeImage(b, 'ticket').then(h => { pu.photo = h; save(); }).catch(() => { }); }
-  }, false);
-  closeSheet();
+  });
+  if(ok)closeSheet();else t.importing=false;
 };
 
 /* recette depuis texte ou photo */
@@ -2811,7 +2858,7 @@ ACT.newProject = () => {
    <div class="grid2"><label class="f"><span>Date de livraison</span><input class="i" type="date" id="npD" value="${D.date}"></label><label class="f"><span>Date de fabrication</span><input class="i" type="date" id="npPd" value="${E.addDays(D.date, -1)}"></label><label class="f" style="grid-column:1/-1"><span>Événement</span><select class="i" id="npE">${['Anniversaire', 'Mariage', 'Baptême', 'Repas', 'Marché', 'Commande', 'Essai'].map(x => `<option>${x}</option>`).join('')}</select></label>
    <label class="f"><span>Personnes</span><input class="i" inputmode="numeric" id="npP" value="${D.portions}"></label><label class="f"><span>Budget (€, facultatif)</span><input class="i" inputmode="decimal" id="npB" value="${D.budget}"></label></div>
    <label class="f"><span>Recettes (le facteur s’adapte au nombre de personnes)</span></label>
-   ${S.recipes.some(r => !r.archived) ? '' : '<div class="note">Aucune recette pour l’instant : tu les ajouteras depuis le projet (Mes recettes, Livres, nouvelle recette ou Idées IA).</div>'}<div class="list" ${S.recipes.some(r => !r.archived) ? '' : 'hidden'}>${S.recipes.filter(r => !r.archived && r.kind !== 'methode').map(r => `<label class="row" style="cursor:pointer"><input type="checkbox" id="np_${r.id}" data-np="${r.id}" style="width:22px;height:22px;accent-color:var(--ch)"><span class="t"><b>${esc(r.name)}</b><span>${r.portions ? r.portions + ' ' + PU(r) : q(r.yield, 'g')} · ${eur(E.recipeCost(S, r.id).total)}</span></span></label>`).join('')}</div>
+   ${S.recipes.some(r => !r.archived) ? '' : '<div class="note">Aucune recette pour l’instant : tu les ajouteras depuis le projet (Mes recettes, Livres, nouvelle recette ou Idées IA).</div>'}<div class="list" ${S.recipes.some(r => !r.archived) ? '' : 'hidden'}>${S.recipes.filter(r => !r.archived && r.kind !== 'methode').map(r => `<label class="row" style="cursor:pointer"><input type="checkbox" id="np_${r.id}" data-np="${r.id}" style="width:22px;height:22px;accent-color:var(--ch)"><span class="t"><b>${esc(r.name)}</b><span>${r.portions ? r.portions + ' ' + PU(r) : q(r.yield, 'g')} · ${eur(E.knownRecipeCost(S, r.id))}</span></span></label>`).join('')}</div>
    <label class="f"><span>Sans allergène (contrôle automatique)</span><select class="i" id="npF"><option value="">Aucune restriction</option>${E.ALG.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>
    ${S.settings.mode === 'pro' ? `<label class="f"><span>Client (facultatif)</span><select class="i" id="npC"><option value="">—</option>${S.clients.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>` : ''}
    <button class="btn p w" style="margin-top:16px" id="npGo">Créer et calculer</button>`;
@@ -2855,7 +2902,7 @@ function scaleSheet(rid, f0, done) {
     let m = 'portions', f = f0;
     const F = { portions: [['a', PU(r).replace(/^./, c => c.toUpperCase()) + ' de la recette', r.portions || 8], ['b', PU(r).replace(/^./, c => c.toUpperCase()) + ' voulu' + (PU(r) === 'pièces' || PU(r) === 'personnes' ? 'es' : 's'), Math.round((r.portions || 8) * f0)]], round: [['a', 'Ø d’origine (cm)', 18], ['b', 'Ø voulu (cm)', 24], ['h1', 'Hauteur d’origine (cm)', 4.5], ['h2', 'Hauteur voulue (cm)', 4.5]], rect: [['l1', 'Longueur d’origine', 40], ['w1', 'Largeur d’origine', 30], ['l2', 'Longueur voulue', 60], ['w2', 'Largeur voulue', 40]], factor: [['f', 'Facteur', f0]] };
     const calc = () => { const g = k => numv('sc_' + k); f = m === 'portions' ? (g('a') > 0 ? g('b') / g('a') : null) : m === 'round' ? (g('a') > 0 && g('h1') > 0 ? E.scale.round(g('a'), g('b'), g('h1'), g('h2')) : null) : m === 'rect' ? (g('l1') > 0 && g('w1') > 0 ? E.scale.rect(g('l1'), g('w1'), g('l2'), g('w2')) : null) : g('f');
-      $('#scO', b).innerHTML = f > 0 ? `<b style="font:650 34px var(--ti)" class="num">× ${nf(f, 4)}</b> <span class="muted">${q(r.yield * f, 'g')} · ${eur(E.recipeCost(S, rid, f).total)}</span>` : '<div class="note a">Valeurs incomplètes.</div>'; $('#scGo', b).disabled = !(f > 0); };
+      $('#scO', b).innerHTML = f > 0 ? `<b style="font:650 34px var(--ti)" class="num">× ${nf(f, 4)}</b> <span class="muted">${q(r.yield * f, 'g')} · ${eur(E.knownRecipeCost(S, rid, f))}</span>` : '<div class="note a">Valeurs incomplètes.</div>'; $('#scGo', b).disabled = !(f > 0); };
     const draw = () => { $('#scF', b).innerHTML = F[m].map(([k, l, v]) => `<label class="f"><span>${l}</span><input class="i" inputmode="decimal" id="sc_${k}" value="${v}"></label>`).join(''); $$('input', $('#scF', b)).forEach(i => i.oninput = calc); calc(); };
     $$('#scM button', b).forEach(x => x.onclick = () => { m = x.dataset.m; $$('#scM button', b).forEach(y => y.setAttribute('aria-pressed', y === x)); draw(); });
     $('#scGo', b).onclick = () => { closeSheet(); done(E.r2(f * 10000) / 10000); }; draw();
@@ -2870,12 +2917,16 @@ ACT.copyAlg = el => { const p = P(el.dataset.id), al = E.projectAllergens(S, p);
 /* devis */
 function makeQuote(p) {
   const st = S.settings, n = S.quotes.length + 1, f = projFull(p), tot = Math.max(1, f.complete);
-  const lines = p.items.map(it => { const r = E.rec(S, it.recipeId), c = E.recipeCost(S, it.recipeId, it.factor).total; const share = c / Math.max(1e-9, f.food); const sp = E.salePrice({ cost: c + (f.supplies + f.energy) * share, hours: (p.hours || 0) * share, rate: st.rate, markRate: st.markRate, prop: st.prop }); return { label: r.name + (r.portions ? ` — ${nf(r.portions * it.factor, 0)} ${PU(r)}` : ''), qty: 1, unit: sp.impossible ? 0 : Math.ceil(sp.price) }; });
+  if(!f.known || !p.items.length || st.markRate+st.prop>=1)return null;
+  const weights=p.items.map(it=>E.knownRecipeCost(S,it.recipeId,it.factor));
+  if(weights.some(w=>w==null))return null;
+  const sum=weights.reduce((a,b)=>a+b,0);
+  const lines = p.items.map((it,index) => { const r = E.rec(S, it.recipeId); const share = sum ? weights[index]/sum : 1/p.items.length; const sp = E.salePrice({ cost: (f.food + f.supplies + f.energy) * share, hours: (p.hours || 0) * share, rate: st.rate, markRate: st.markRate, prop: st.prop }); return { label: r.name + (r.portions ? ` — ${nf(r.portions * it.factor, 0)} ${PU(r)}` : ''), qty: 1, unit: sp.impossible ? 0 : Math.ceil(sp.price) }; });
   void tot;
   const x = { id: E.uid('q'), num: E.today().slice(0, 4) + '-' + String(n).padStart(3, '0'), version: 1, projectId: p.id, clientId: p.client || '', date: E.today(), validity: 30, status: 'brouillon', lines, delivery: 0, discount: 0, vat: st.vat || 0, depositRate: .3, paid: 0, payments: [], conditions: 'Acompte de 30 % à la commande, solde à la livraison. Personnalisations validées à la signature. Allergènes : fiche disponible sur demande.', locked: false };
   S.quotes.push(x); save(); return x;
 }
-ACT.newQuote = el => { const x = makeQuote(P(el.dataset.id)); go('quote', x.id); toast('Devis créé en brouillon'); };
+ACT.newQuote = el => { const x = makeQuote(P(el.dataset.id)); if(!x)return toast('Vérifie les recettes, les prix et les taux du devis.'); go('quote', x.id); toast('Devis créé en brouillon'); };
 ACT.quotes = () => sheet('Devis', () => `<div class="list">${S.quotes.map(x => `<button class="row" data-go="quote" data-id="${x.id}"><span class="t"><b>${esc(x.num)} · v${x.version}</b><span>${esc((P(x.projectId) || {}).name || '')} · ${esc(x.status)}</span></span><span class="v">${eur(E.quoteTotals(x).ttc)}</span></button>`).join('') || '<div class="empty">Aucun devis. Crée-le depuis un projet, onglet Devis.</div>'}</div>`);
 const QX = () => S.quotes.find(x => x.id === R.id);
 ACT.qAddLine = () => commit('Ligne ajoutée', () => QX().lines.push({ label: 'Prestation', qty: 1, unit: 0 }), false);
@@ -3000,7 +3051,7 @@ function startFab(o) {
   const n = E.expand(S, r.id, factor, null, o.kind === 'base' ? {} : { prepAvail: E.prepAvail(S) });
   const steps = []; const addSteps = (rid, f, depth) => { const x = E.rec(S, rid); for (const l of x.lines) if (l.type === 'r' && !(n.preps[l.id] >= l.qty * f - 1e-6) && depth < 4) addSteps(l.id, l.qty * f / E.rec(S, l.id).yield, depth + 1); (x.steps || []).forEach(s => steps.push({ h: x.name, t: s.t, min: s.min, img: s.img })); };
   addSteps(r.id, factor, 0);
-  FAB = Object.assign(o, { r, factor, n, steps, step: 0, ck: {}, actual: {}, timers: [], est: E.costOf(S, n.ing).total });
+  FAB = Object.assign(o, { r, factor, n, steps, step: 0, ck: {}, actual: {}, timers: [], est: E.knownRecipeCost(S,r.id,factor) });
   let el = $('#fabv'); if (!el) { el = document.createElement('div'); el.id = 'fabv'; document.body.appendChild(el); }
   try { navigator.wakeLock && navigator.wakeLock.request('screen').then(w => wake = w).catch(() => { }); } catch (e) { }
   clearInterval(tick); tick = setInterval(tickTimers, 1000); renderFab();
@@ -3062,14 +3113,14 @@ async function download(name, data, msg, opt = {}) {
 }
 const blobToDataURL = b => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error || Error('lecture impossible')); fr.readAsDataURL(b); });
 /* sauvegarde complète : chaque photo est relue et vérifiée par son empreinte ; aucun échec n’est passé sous silence */
-async function buildBackup() {
-  const hashes = Object.keys(S.imgs || {}), images = {}, missing = [], altered = [];
+async function buildBackup(state=JSON.parse(JSON.stringify(S)),readImage=imgBlob) {
+  const hashes = Object.keys(state.imgs || {}), images = {}, missing = [], altered = [];
   for (const h of hashes) {
-    try { const b = await imgBlob(h); if (!b) { missing.push(h); continue; } if (await hashBlob(b) !== h) altered.push(h); images[h] = await blobToDataURL(b); }
+    try { const b = await readImage(h); if (!b) { missing.push(h); continue; } if (await hashBlob(b) !== h){altered.push(h);missing.push(h);continue;} images[h] = await blobToDataURL(b); }
     catch (e) { missing.push(h); }
   }
   const manifest = { count: Object.keys(images).length, expected: hashes.length, missing, altered, date: E.today(), version: 3 };
-  return { obj: { grameo: 3, date: E.today(), manifest, state: S, images }, manifest };
+  return { obj: { grameo: 3, date: E.today(), manifest, state, images }, manifest };
 }
 ACT.exportJson = async () => {
   toast('Préparation de la sauvegarde…');
@@ -3108,7 +3159,7 @@ async function restoreImages(raw, have) {
 ACT.importJson = async () => {
   const fs = await pickFiles('.json,application/json'); if (!fs[0]) return;
   let raw; try { raw = JSON.parse(await fs[0].text()); } catch (e) { return toast('Fichier illisible : rien n’a été modifié.'); }
-  const chk = E.checkBackup(raw); if (!chk.have) return toast('Import impossible : ' + chk.errs.join(', ') + '. Rien n’a été modifié.');
+  const chk = E.checkBackup(raw); if (chk.errs.includes('Fichier non reconnu') || !Array.isArray(raw?.state?.lots??raw?.lots) || !(raw?.state??raw)?.settings) return toast('Import impossible : ' + chk.errs.join(', ') + '. Rien n’a été modifié.');
   const st = raw.state || raw;
   sheet('Restaurer cette sauvegarde ?', () => `<p class="muted">Tes données actuelles seront remplacées par celles du fichier${raw.date ? ' du ' + esc(fd(raw.date)) : ''}.</p>
    <table class="t"><tbody><tr><td>Recettes</td><td class="n">${st.recipes.length}</td></tr><tr><td>Produits</td><td class="n">${st.ings.length}</td></tr><tr><td>Projets</td><td class="n">${(st.projects || []).length}</td></tr><tr><td>Photos dans le fichier</td><td class="n">${chk.have.length} / ${chk.need.length}</td></tr></tbody></table>
@@ -3117,7 +3168,9 @@ ACT.importJson = async () => {
   { mount: b => $('#rsGo', b).onclick = async () => {
     $('#rsGo', b).disabled = true; $('#rsGo', b).textContent = 'Restauration des photos…';
     const { done, failed } = await restoreImages(raw, chk.have), prev = JSON.stringify(S);
+    try{localStorage.setItem(KEY+'.avant-restauration',prev);}catch{closeSheet();return toast('Espace insuffisant pour la copie de sécurité.');}
     S = st; S.imgs = S.imgs || {}; S.books = S.books || []; S.trials = S.trials || []; S.markets = S.markets || []; S.lablog = S.lablog || []; S.aiGen = S.aiGen || [];
+    if(!flushLocal()){S=JSON.parse(prev);closeSheet();return toast('Restauration annulée. Espace insuffisant.');}
     save(); render(); closeSheet();
     const lost = chk.need.length - done.length;
     sheet(lost ? 'Restauration incomplète' : 'Restauration réussie', () => `<div class="note ${lost ? 'a' : 'g'}">${st.recipes.length} recette(s) et ${st.ings.length} produit(s) restaurés · ${done.length} photo(s) sur ${chk.need.length} écrite(s) et vérifiée(s).</div>${failed.length ? `<div class="note r" style="margin-top:10px">${failed.length} photo(s) n’ont pas pu être écrites ou vérifiées.</div>` : ''}${lost ? '<p class="sm muted">Les fiches concernées s’afficheront sans photo.</p>' : ''}<div class="btns" style="margin-top:12px"><button class="btn" id="rsUndo">Annuler la restauration</button><button class="btn p" data-act="sclose">Fermer</button></div>`,
@@ -3207,7 +3260,8 @@ let SYM = { uid: null, rev: 0, dirty: false, last: null, up: {} };
 try { const m = JSON.parse(localStorage.getItem(SYNC_KEY) || 'null'); if (m) SYM = Object.assign(SYM, m); } catch (e) { }
 const symSave = () => { try { localStorage.setItem(SYNC_KEY, JSON.stringify(SYM)); } catch (e) { } };
 const deviceName = () => { const u = navigator.userAgent; return /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Mac/.test(u) ? 'Mac' : /Windows/.test(u) ? 'PC Windows' : 'navigateur'; };
-const localEmpty = st => !st || !((st.recipes || []).length || (st.ings || []).length || (st.projects || []).length || (st.productions || []).length || (st.lots || []).length);
+// vide = aucune liste remplie et aucune photo (un livre ou un achat seul compte comme une donnée)
+const localEmpty = st => !st || (!Object.values(st).some(v => Array.isArray(v) && v.length) && !Object.keys(st.imgs || {}).length);
 const SYNC_LABEL = { off: 'Non connecté', idle: 'À jour', pending: 'Modifications en attente d’envoi', syncing: 'Synchronisation…', offline: 'Hors connexion : envoi au retour du réseau', error: 'Erreur de synchronisation', conflict: 'Choix nécessaire : deux versions différentes', unavailable: 'Synchronisation indisponible ici' };
 function setSync(st, msg) { SY.status = st; SY.msg = msg || ''; if (st === 'idle' || st === 'error') setTimeout(importPacks, 50); const el = $('#syncLine'); if (el) el.innerHTML = syncLineHTML(); }
 function syncLineHTML() { const c = { idle: 'g', error: 'r', conflict: 'r', offline: 'a', pending: 'a' }[SY.status] || ''; return `<span class="pill ${c}">${esc(SYNC_LABEL[SY.status] || SY.status)}</span>${SY.msg ? ` <span class="xs muted">${esc(SY.msg)}</span>` : ''}${SYM.last && SY.user ? `<span class="xs muted" style="display:block;margin-top:4px">Dernier envoi ou réception : ${esc(new Date(SYM.last).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}</span>` : ''}`; }
@@ -3248,7 +3302,7 @@ function syncDirty() {
   setSync(navigator.onLine === false ? 'offline' : 'pending');
   clearTimeout(SY.timer); SY.timer = setTimeout(syncPush, 2500);
 }
-const flushLocal = () => { clearTimeout(saveT); try { localStorage.setItem(KEY, JSON.stringify(S)); STORE_OK = true; return true; } catch (e) { STORE_OK = false; return false; } };
+const flushLocal = () => { clearTimeout(saveT); saveT = null; try { localStorage.setItem(KEY, JSON.stringify(S)); STORE_OK = true; return true; } catch (e) { STORE_OK = false; return false; } };
 
 /* ---- photos ---- */
 const photoPath = h => SY.user.id + '/' + h;
@@ -3290,13 +3344,16 @@ async function syncPush(force) {
   SY.busy = true; setSync('syncing');
   try {
     if (!flushLocal()) throw Error('enregistrement local impossible');
+    // copie figée : une saisie faite pendant l’envoi reste en attente au lieu d’être perdue
+    const version = editVersion, snapshot = JSON.parse(JSON.stringify(S));
     const ph = await uploadPhotos();
-    const { data, error } = await SY.sb.rpc('grameo_save', { p_data: S, p_base: force != null ? force : (SYM.uid === SY.user.id ? SYM.rev : 0), p_device: deviceName() });
+    const { data, error } = await SY.sb.rpc('grameo_save', { p_data: snapshot, p_base: force != null ? force : (SYM.uid === SY.user.id ? SYM.rev : 0), p_device: deviceName() });
     if (error) throw error;
     const r = Array.isArray(data) ? data[0] : data;
     if (!r) throw Error('réponse vide du serveur');
     if (r.ok) {
-      SYM.uid = SY.user.id; SYM.rev = r.rev; SYM.dirty = false; SYM.last = Date.now(); symSave();
+      SYM.uid = SY.user.id; SYM.rev = r.rev; SYM.dirty = version !== editVersion; SYM.last = Date.now(); symSave();
+      if (SYM.dirty) { SY.again = true; setSync('pending'); return; }
       setSync(ph.failed ? 'error' : 'idle', ph.failed ? ph.failed + ' photo(s) non envoyée(s) : nouvel essai au prochain enregistrement.' : ph.missing ? ph.missing + ' photo(s) absente(s) de cet appareil.' : '');
     } else { SY.busy = false; return syncPull('conflit'); }
   } catch (e) {
@@ -3313,16 +3370,18 @@ async function syncPull(why) {
   if (SY.busy) { SY.again = true; return; }
   if (navigator.onLine === false) return setSync('offline');
   SY.busy = true; setSync('syncing');
-  let row;
+  const started = editVersion; let row;
   try {
     const { data, error } = await SY.sb.from('grameo_state').select('data,rev,device,updated_at').eq('user_id', SY.user.id).maybeSingle();
     if (error) throw error; row = data;
   } catch (e) { SY.busy = false; return setSync(/fetch|network|Failed/i.test(e.message || '') ? 'offline' : 'error', e.message); }
   SY.busy = false;
+  if (started !== editVersion || saveT) { SYM.dirty = true; symSave(); } // saisie pendant la lecture : ne pas l’écraser
   const sameAcc = SYM.uid === SY.user.id;
-  if (!row) { // compte vide : on envoie ce qu'il y a sur l'appareil
+  if (!row) {
+    if (sameAcc && SYM.rev > 0) return setSync('error', 'Version en ligne introuvable alors que cet appareil en avait reçu une. Rien n’a été envoyé : vérifie ton compte ou exporte tes données.'); // compte vide : on envoie ce qu'il y a sur l'appareil
     SYM.uid = SY.user.id; SYM.rev = 0; symSave();
-    if (localEmpty(S)) { SYM.dirty = false; symSave(); return setSync('idle', 'Compte vide : tes prochaines saisies seront enregistrées en ligne.'); }
+    if (localEmpty(S) && !SYM.dirty) { SYM.dirty = false; symSave(); return setSync('idle', 'Compte vide : tes prochaines saisies seront enregistrées en ligne.'); }
     return syncPush(0);
   }
   if (sameAcc && row.rev === SYM.rev) { return SYM.dirty ? syncPush() : (SYM.last = Date.now(), symSave(), setSync('idle')); }
@@ -3690,10 +3749,10 @@ function linesHTML(r, f) {
     const link = l.link && E.rec(S, l.link) ? `<br><button class="lnk xs" data-go="recipe" data-id="${l.link}">Voir la fiche « ${esc(E.rec(S, l.link).name)} »</button>` : '';
     if (l.type === 'r') {
       const sr = E.rec(S, l.id); if (!sr) { out += `<div class="ln"><span>${esc(l.label || 'Fiche introuvable')}</span><span class="qq">${q(qq, 'g')}</span><span class="cc">—</span></div>`; continue; }
-      const sc = sr.yield ? E.recipeCost(S, l.id, qq / sr.yield) : { total: null };
+      const sc = sr.yield ? E.recipeCost(S, l.id, qq / E.effYield(sr)) : { total: null };
       const alt = (l.alt || []).filter(id => E.rec(S, id));
       const pick = alt.length > 1 ? `<br><label class="xs muted" style="display:inline-flex;gap:6px;align-items:center;margin-top:4px">Au choix <select class="i" style="min-height:34px;padding:4px 8px;width:auto" data-alt="${r.id}:${k}">${alt.map(id => `<option value="${id}" ${id === l.id ? 'selected' : ''}>${esc(E.rec(S, id).name)}</option>`).join('')}</select></label>` : '';
-      out += `<div class="ln"><span><button class="lnk" style="font-weight:700;text-align:left" data-go="recipe" data-id="${l.id}">${esc(l.label || sr.name)}</button>${l.label && l.label !== sr.name ? `<br><span class="xs muted">${esc(sr.name)}${l.part === 'pate' ? ' · partie pâte' : ''}</span>` : ''}<br><span class="xs muted">${l.part === 'pate' ? 'Pâte seule' : 'Sous-recette'} · ${sr.yield ? nf(qq / sr.yield * 100) + ' % du lot' : 'rendement inconnu'}</span>${note}${pick}</span><span class="qq">${q(qq, 'g')}</span><span class="cc">${sc.missing && sc.missing.length ? 'prix ?' : eur(sc.total)}</span></div>`;
+      out += `<div class="ln"><span><button class="lnk" style="font-weight:700;text-align:left" data-go="recipe" data-id="${l.id}">${esc(l.label || sr.name)}</button>${l.label && l.label !== sr.name ? `<br><span class="xs muted">${esc(sr.name)}${l.part === 'pate' ? ' · partie pâte' : ''}</span>` : ''}<br><span class="xs muted">${l.part === 'pate' ? 'Pâte seule' : 'Sous-recette'} · ${sr.yield ? nf(qq / sr.yield * 100) + ' % du lot' : 'rendement inconnu'}</span>${note}${pick}</span><span class="qq">${q(qq, 'g')}</span><span class="cc">${sc.errors?.length || sc.missing?.length ? 'prix ?' : eur(sc.total)}</span></div>`;
       continue;
     }
     const ing = E.ing(S, l.id); if (!ing) continue;
