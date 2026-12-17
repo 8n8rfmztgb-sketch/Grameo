@@ -15,6 +15,9 @@ def srv(source, op, a):
             SRV['hist'].append({'id': len(SRV['hist']) + 1, 'uid': uid, 'rev': cur['rev'], 'data': cur['data'], 'device': cur['device'], 'saved_at': cur['updated_at']})
             st[uid] = {'data': a['data'], 'rev': cur['rev'] + 1, 'device': a['device'], 'updated_at': time.strftime('%Y-%m-%dT%H:%M:%SZ')}
         return json.dumps({'ok': True, 'rev': st[uid]['rev'], 'updated_at': st[uid]['updated_at']})
+    if op == 'fn':
+        SRV.setdefault('fncalls', []).append(a); h = SRV.get('fnhandler')
+        return json.dumps(h(a) if h else {'status': 503, 'body': {'ok': False, 'error': 'no_key'}})
     if op == 'get': return json.dumps(st.get(a['uid']))
     if op == 'hist': return json.dumps([{k: h[k] for k in ('id', 'rev', 'device', 'saved_at')} for h in reversed(SRV['hist']) if h['uid'] == a['uid']])
     if op == 'histGet': return json.dumps(next(({'data': h['data']} for h in SRV['hist'] if h['id'] == a['id'] and h['uid'] == a['uid']), None))
@@ -44,6 +47,7 @@ MOCK = r"""
      maybeSingle: async () => { try { if (t === 'grameo_state') return { data: await call('get', { uid: USER.id }), error: null }; return { data: await call('histGet', { uid: USER.id, id: q._id }), error: null }; } catch (e) { return { data: null, error: e }; } },
      then: (res, rej) => call('hist', { uid: USER.id }).then(d => res({ data: d, error: null }), e => res({ data: null, error: e })) };
    q.eq = (k, v) => { if (k === 'id') q._id = v; return q; }; return q; },
+  functions: { invoke: async (name, { body }) => { if (!navigator.onLine) return { data: null, error: new TypeError('Failed to fetch') }; const r = JSON.parse(await window.srv('fn', JSON.stringify({ name, task: body.task, n: body.images.length, mime: body.images[0] && body.images[0].mime }))); if (r.status !== 200) return { data: null, error: { message: 'Edge Function returned a non-2xx status code', context: { json: async () => r.body } } }; return { data: r.body, error: null }; } },
   storage: { from: () => ({
    upload: async (path, blob, o) => { try { const r = await call('up', { uid: USER.id, path, b64: await b64(blob), type: o.contentType }); return { error: r.error }; } catch (e) { return { error: e }; } },
    download: async path => { try { const r = await call('down', { uid: USER.id, path }); if (r.error) return { data: null, error: r.error }; const bin = atob(r.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return { data: new Blob([u], { type: r.type }), error: null }; } catch (e) { return { data: null, error: e }; } } }) } }) };
@@ -102,4 +106,4 @@ async def main():
         chk(log, await pa.evaluate("SY.user === null && S.recipes.length > 0"), 'déconnexion : données conservées sur l’appareil')
         log.append('ERRS ' + str(ea + eb + ec)); await br.close()
     print('\n'.join(log))
-asyncio.run(main())
+if __name__ == '__main__': asyncio.run(main())

@@ -1,0 +1,92 @@
+// Graméo — lecture de photos par Gemini (offre gratuite de Google).
+// Réservé aux comptes connectés (vérification du jeton). La clé GEMINI_API_KEY reste côté serveur.
+// Les consignes sont fixées ici : le client ne choisit que la tâche, pas le texte envoyé à l'IA.
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+
+const ORIGINS = ["https://grameo.netlify.app", "http://localhost:8765"];
+const MODELS = (Deno.env.get("GEMINI_MODELS") || "gemini-flash-latest,gemini-flash-lite-latest").split(",").map((s) => s.trim()).filter(Boolean);
+const RULES = "Règles absolues : recopie uniquement ce qui est écrit ou clairement visible sur les images ; n'invente, ne complète et ne devine jamais une valeur ; mets null quand c'est absent ou illisible ; liste dans \"unsure\" les champs douteux. Réponds en français, en JSON strict, sans texte autour.";
+const PROMPTS: Record<string, string> = {
+  recipe: `Tu lis une ou plusieurs photos de pages d'un livre ou d'une fiche de boulangerie-pâtisserie (dans l'ordre).
+Décide d'abord la nature du document :
+- "recette" : il y a une liste d'ingrédients avec des quantités ;
+- "methode" : c'est une méthode ou technique de travail sans liste d'ingrédients chiffrée (tourage, façonnage, pliage, pochage, tempérage, cuisson…) ;
+- "autre" : ni l'un ni l'autre.
+JSON : {"kind":"recette"|"methode"|"autre","name":string|null,
+"yield":{"qty":number|null,"unit":"pièces"|"parts"|"personnes"|"g"|null,"text":string|null},
+"ingredients":[{"name":string,"qty":number|null,"unit":"g"|"ml"|"pc"|null,"text":string,"group":string|null}],
+"steps":[{"t":string,"min":number,"page":number,"box":[number,number,number,number]|null}],
+"temp":string|null,"unsure":[string]}
+Détails :
+- name : le titre exact de la recette ou de la méthode tel qu'imprimé.
+- yield : le rendement écrit (« pour 25 pièces » → qty 25, unit "pièces" ; « 8 personnes » → "personnes" ; « 6 à 8 parts » → qty 8, unit "parts", text "6 à 8 parts" ; « 1,2 kg de pâte » → qty 1200, unit "g"). Croissants, pains au chocolat, chouquettes, macarons, cookies, baguettes… se comptent en "pièces", jamais en parts. Si aucun rendement n'est écrit : qty null, unit null.
+- ingredients : un par ligne de la liste, dans l'ordre. qty converti en unité de base : kg → g (1 kg = 1000 g), cl et l → ml, « 3 œufs » → qty 3, unit "pc". name garde les précisions utiles telles qu'écrites : type de farine (« Farine T55 », « Farine T45 »), pourcentage (« Crème liquide 35 % »), état (« Beurre doux », « Beurre de tourage »). text = la ligne exacte imprimée. group = le sous-titre de la liste s'il y en a un (« Détrempe », « Beurre de tourage », « Dorure »), sinon null. Une quantité en pourcentage du boulanger sans poids : qty null et recopie-la dans text.
+- steps : les étapes dans l'ordre, reformulées au plus près du texte. min = durée indiquée en minutes (0 si aucune). page = index de la photo (0 = première). box = zone [x, y, largeur, hauteur] en fractions (0 à 1) de la photo ou du schéma qui illustre l'étape, sinon null.
+- temp : température de cuisson écrite (« 180 °C »), sinon null.
+${RULES}`,
+  cover: `Tu lis la photo d'une couverture (ou d'une page de titre ou d'un dos) d'un livre de cuisine, de boulangerie ou de pâtisserie.
+JSON : {"title":string|null,"subtitle":string|null,"author":string|null,"publisher":string|null,"year":string|null,"unsure":[string]}
+title = titre principal tel qu'imprimé ; author = auteur(s) ou chef(s), séparés par « , » ; publisher = maison d'édition seulement si son nom ou son logo est lisible ; year = année seulement si elle est imprimée.
+${RULES}`,
+  product: `Analyse ces photos d'UN produit alimentaire en magasin (emballage, étiquette de prix, composition).
+JSON : {"name":string|null,"brand":string|null,"size":number|null,"unit":"g"|"ml"|"pc"|null,"price":number|null,"kgShown":number|null,"store":string|null,"barcode":string|null,"promo":string|null,"composition":string|null,"allergens":[string],"traces":[string],"unsure":[string]}
+size = poids ou volume net dans l'unité (1 kg => 1000, "g"). kgShown = prix au kg ou au litre affiché. allergens et traces : parmi gluten, crustaces, oeufs, poissons, arachides, soja, lait, fruits_coque, celeri, moutarde, sesame, sulfites, lupin, mollusques.
+${RULES}`,
+  ticket: `Lis ce ticket de caisse ou cette facture.
+JSON : {"store":string|null,"date":"AAAA-MM-JJ"|null,"total":number|null,"lines":[{"label":string,"qty":number,"total":number,"discount":number|null}],"unsure":[string]}
+total de ligne = montant payé après remise immédiate.
+${RULES}`,
+};
+
+function cors(req: Request) {
+  const o = req.headers.get("origin") || "";
+  return {
+    "Access-Control-Allow-Origin": ORIGINS.includes(o) ? o : ORIGINS[0],
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+  };
+}
+const out = (req: Request, status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { ...cors(req), "Content-Type": "application/json" } });
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
+  if (req.method !== "POST") return out(req, 405, { ok: false, error: "method" });
+  const key = Deno.env.get("GEMINI_API_KEY");
+  if (!key) return out(req, 503, { ok: false, error: "no_key", message: "Clé Gemini non configurée." });
+  let body: { task?: string; images?: { mime: string; data: string }[] };
+  try { body = await req.json(); } catch { return out(req, 400, { ok: false, error: "json" }); }
+  const prompt = PROMPTS[body.task || ""];
+  const imgs = Array.isArray(body.images) ? body.images : [];
+  if (!prompt) return out(req, 400, { ok: false, error: "task" });
+  if (!imgs.length || imgs.length > 8) return out(req, 400, { ok: false, error: "images", message: "Entre 1 et 8 photos." });
+  let total = 0;
+  for (const im of imgs) {
+    if (!/^image\/(jpeg|png|webp)$/.test(im.mime || "") || typeof im.data !== "string") return out(req, 400, { ok: false, error: "format" });
+    total += im.data.length;
+  }
+  if (total > 14_000_000) return out(req, 413, { ok: false, error: "size", message: "Photos trop lourdes." });
+  const payload = {
+    contents: [{ role: "user", parts: [{ text: prompt }, ...imgs.map((im) => ({ inline_data: { mime_type: im.mime, data: im.data } }))] }],
+    generationConfig: { temperature: 0.1, responseMimeType: "application/json" },
+  };
+  let last = "";
+  for (const model of MODELS) {
+    try {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, body: JSON.stringify(payload),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 429) { last = "quota"; continue; }
+      if (r.status === 404) { last = "model"; continue; }
+      if (!r.ok) { last = (j?.error?.message || "HTTP " + r.status).slice(0, 200); continue; }
+      const text = (j?.candidates?.[0]?.content?.parts || []).map((p: { text?: string }) => p.text || "").join("");
+      if (!text) { last = j?.candidates?.[0]?.finishReason || "vide"; continue; }
+      let data;
+      try { data = JSON.parse(text); } catch { const a = text.indexOf("{"), b = text.lastIndexOf("}"); try { data = JSON.parse(text.slice(a, b + 1)); } catch { last = "json"; continue; } }
+      return out(req, 200, { ok: true, model, data });
+    } catch (e) { last = String((e as Error).message || e).slice(0, 200); }
+  }
+  return out(req, last === "quota" ? 429 : 502, { ok: false, error: last === "quota" ? "quota" : "ai", message: last });
+});

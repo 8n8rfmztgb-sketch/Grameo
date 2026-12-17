@@ -186,34 +186,82 @@ function photoSheet(mode) {
   sheet(title, photoBody);
 }
 function photoBody() {
-  const m = PH.mode, canAI = SAMPLE && SAMPLE_IMG;
+  const m = PH.mode, canAI = !!aiMode();
   if (PH.res) return m === 'ticket' ? ticketReview() : m === 'recipe' ? recipeReview(PH.res) : productReview();
   return `<p class="muted sm">${m === 'ticket' ? 'Ticket papier, ticket numérique, facture ou bon de livraison.' : m === 'recipe' ? 'Recette imprimée, manuscrite ou capture d’écran.' : 'Plusieurs photos possibles : emballage, étiquette de prix, composition. Elles sont regroupées en une seule fiche.'}</p>
   <div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">${PH.imgs.map((im, i) => `<div style="position:relative"><img src="${im.url}" alt="" style="width:92px;height:92px;object-fit:cover;border-radius:14px"><button class="ib" style="position:absolute;top:-8px;right:-8px;width:30px;height:30px;background:var(--sf);box-shadow:var(--sh)" data-act="phRm" data-i="${i}" aria-label="Retirer">${ico('trash')}</button></div>`).join('')}
    <button class="btn" style="width:92px;height:92px;flex-direction:column;font-size:12.5px" data-act="phAdd">${ico('cam')}Ajouter</button></div>
   ${PH.err ? `<div class="note r">${esc(PH.err)}</div>` : ''}
-  <div class="note ${canAI ? 'g' : 'a'}">${canAI ? 'Analyse réelle par Claude : seuls les éléments visibles sont extraits, les champs incertains sont signalés. Utilise ta limite d’utilisation.' : 'Analyse d’image indisponible dans cet environnement. Le bouton ci-dessous charge un exemple simulé : ta photo n’est pas lue.'}</div>
-  <div class="btns" style="margin-top:12px">${canAI ? `<button class="btn p" data-act="phAnalyze" ${PH.imgs.length && !PH.busy ? '' : 'disabled'}>${PH.busy ? 'Analyse en cours…' : 'Analyser ' + PH.imgs.length + ' photo' + (PH.imgs.length > 1 ? 's' : '')}</button>` : ''}
-   ${m === 'ticket' ? `<button class="btn ${canAI ? '' : 'p'}" data-act="phSim">Exemple simulé de ticket</button>` : m === 'recipe' ? `<button class="btn ${canAI ? '' : 'p'}" data-act="phSim">Exemple simulé</button>` : Object.keys(DEMO).map(k => `<button class="btn ${canAI ? '' : 'p'}" data-act="phSim" data-k="${k}">Simulé : ${esc(DEMO[k].name.split(' ').slice(0, 3).join(' '))}</button>`).join('')}</div>`;
+  ${aiNote(canAI)}
+  <div class="btns" style="margin-top:12px">${canAI ? `<button class="btn p" data-act="phAnalyze" ${PH.imgs.length && !PH.busy ? '' : 'disabled'}>${PH.busy ? 'Lecture en cours…' : 'Lire ' + PH.imgs.length + ' photo' + (PH.imgs.length > 1 ? 's' : '')}</button>` : ''}
+   ${!canAI && typeof SY !== 'undefined' && SY.sb && !SY.user ? '<button class="btn p" data-act="syncLogin">Se connecter</button>' : ''}
+   ${m !== 'ticket' ? `<button class="btn" data-act="phManual" ${PH.busy ? 'disabled' : ''}>Remplir moi-même</button>` : ''}
+   ${window.claude ? (m === 'ticket' ? '<button class="btn" data-act="phSim">Exemple simulé de ticket</button>' : m === 'recipe' ? '<button class="btn" data-act="phSim">Exemple simulé (démo)</button>' : Object.keys(DEMO).map(k => `<button class="btn" data-act="phSim" data-k="${k}">Démo : ${esc(DEMO[k].name.split(' ').slice(0, 3).join(' '))}</button>`).join('')) : ''}</div>`;
 }
 const PROMPTS = {
   product: `Analyse ces photos d’UN produit alimentaire en magasin (emballage, étiquette de prix, composition). Réponds en JSON strict : {"name":string|null,"brand":string|null,"size":number|null,"unit":"g"|"ml"|"pc"|null,"price":number|null,"kgShown":number|null,"store":string|null,"barcode":string|null,"promo":string|null,"composition":string|null,"allergens":[string],"traces":[string],"unsure":[string]}. size = poids ou volume net dans l'unité (1 kg => 1000, "g"). kgShown = prix au kg ou au litre affiché. allergens/traces parmi: gluten, crustaces, oeufs, poissons, arachides, soja, lait, fruits_coque, celeri, moutarde, sesame, sulfites, lupin, mollusques. N’invente rien : null si non visible. Liste dans unsure les noms de champs incertains.`,
   ticket: `Lis ce ticket de caisse ou cette facture. JSON strict : {"store":string|null,"date":"AAAA-MM-JJ"|null,"total":number|null,"lines":[{"label":string,"qty":number,"total":number,"discount":number|null}],"unsure":[string]}. total de ligne = montant payé après remise immédiate. N’invente rien ; null si illisible.`,
-  recipe: `Lis cette recette (une ou plusieurs photos de pages, dans l’ordre). JSON strict : {"name":string|null,"portions":number|null,"yield_g":number|null,"ingredients":[{"name":string,"qty":number|null,"unit":string|null}],"steps":[{"t":string,"min":number,"page":number,"box":[number,number,number,number]|null}]}. page = index de la photo (0 pour la première). box = zone [x, y, largeur, hauteur] en fractions de l’image (0 à 1) de la photo ou du schéma qui illustre l’étape, null s’il n’y en a pas. N’invente rien.`
+  recipe: `Tu lis une ou plusieurs photos de pages d'un livre ou d'une fiche de boulangerie-pâtisserie (dans l'ordre).
+Décide d'abord la nature du document :
+- "recette" : il y a une liste d'ingrédients avec des quantités ;
+- "methode" : c'est une méthode ou technique de travail sans liste d'ingrédients chiffrée (tourage, façonnage, pliage, pochage, tempérage, cuisson…) ;
+- "autre" : ni l'un ni l'autre.
+JSON : {"kind":"recette"|"methode"|"autre","name":string|null,
+"yield":{"qty":number|null,"unit":"pièces"|"parts"|"personnes"|"g"|null,"text":string|null},
+"ingredients":[{"name":string,"qty":number|null,"unit":"g"|"ml"|"pc"|null,"text":string,"group":string|null}],
+"steps":[{"t":string,"min":number,"page":number,"box":[number,number,number,number]|null}],
+"temp":string|null,"unsure":[string]}
+Détails :
+- name : le titre exact de la recette ou de la méthode tel qu'imprimé.
+- yield : le rendement écrit (« pour 25 pièces » → qty 25, unit "pièces" ; « 8 personnes » → "personnes" ; « 6 à 8 parts » → qty 8, unit "parts", text "6 à 8 parts" ; « 1,2 kg de pâte » → qty 1200, unit "g"). Croissants, pains au chocolat, chouquettes, macarons, cookies, baguettes… se comptent en "pièces", jamais en parts. Si aucun rendement n'est écrit : qty null, unit null.
+- ingredients : un par ligne de la liste, dans l'ordre. qty converti en unité de base : kg → g (1 kg = 1000 g), cl et l → ml, « 3 œufs » → qty 3, unit "pc". name garde les précisions utiles telles qu'écrites : type de farine (« Farine T55 », « Farine T45 »), pourcentage (« Crème liquide 35 % »), état (« Beurre doux », « Beurre de tourage »). text = la ligne exacte imprimée. group = le sous-titre de la liste s'il y en a un (« Détrempe », « Beurre de tourage », « Dorure »), sinon null. Une quantité en pourcentage du boulanger sans poids : qty null et recopie-la dans text.
+- steps : les étapes dans l'ordre, reformulées au plus près du texte. min = durée indiquée en minutes (0 si aucune). page = index de la photo (0 = première). box = zone [x, y, largeur, hauteur] en fractions (0 à 1) de la photo ou du schéma qui illustre l'étape, sinon null.
+- temp : température de cuisson écrite (« 180 °C »), sinon null.
+Règles absolues : recopie uniquement ce qui est écrit ou clairement visible sur les images ; n'invente, ne complète et ne devine jamais une valeur ; mets null quand c'est absent ou illisible ; liste dans "unsure" les champs douteux. Réponds en français, en JSON strict, sans texte autour.`,
+  cover: `Tu lis la photo d'une couverture (ou d'une page de titre ou d'un dos) d'un livre de cuisine, de boulangerie ou de pâtisserie.
+JSON : {"title":string|null,"subtitle":string|null,"author":string|null,"publisher":string|null,"year":string|null,"unsure":[string]}
+title = titre principal tel qu'imprimé ; author = auteur(s) ou chef(s), séparés par « , » ; publisher = maison d'édition seulement si son nom ou son logo est lisible ; year = année seulement si elle est imprimée.
+Règles absolues : recopie uniquement ce qui est écrit ou clairement visible sur les images ; n'invente, ne complète et ne devine jamais une valeur ; mets null quand c'est absent ou illisible ; liste dans "unsure" les champs douteux. Réponds en français, en JSON strict, sans texte autour.`
 };
+/* lecture des photos : Claude dans l'artifact, sinon Gemini via le serveur Graméo (compte connecté) */
+const aiMode = () => (SAMPLE && SAMPLE_IMG) ? 'claude' : (typeof SY !== 'undefined' && SY.user && SY.sb ? 'cloud' : null);
+function aiNote(canAI) {
+  if (aiMode() === 'claude') return '<div class="note g">Lecture par Claude : seuls les éléments visibles sont repris, les champs incertains sont signalés.</div>';
+  if (aiMode() === 'cloud') return '<div class="note g">Lecture par l’IA Gemini (offre gratuite) : seuls les éléments visibles sont repris, à vérifier avant d’enregistrer. Les photos sont envoyées à Google pour la lecture.</div>';
+  if (typeof SY !== 'undefined' && SY.sb) return '<div class="note a">Connecte-toi (compte Graméo) pour que tes photos soient lues automatiquement. Sinon, remplis la fiche toi-même : tes photos restent jointes.</div>';
+  return window.claude ? '<div class="note a">Lecture d’image indisponible ici. Les boutons « démo » chargent un exemple prédéfini : ta photo n’est pas lue.</div>' : '<div class="note a">Lecture automatique indisponible : remplis la fiche toi-même, tes photos restent jointes.</div>';
+}
+async function readImages(task, blobs) {
+  if (SAMPLE && SAMPLE_IMG) {
+    const p = PROMPTS[task]; let v;
+    try { v = await SAMPLE.json(p, { images: blobs, modelTier: 'default' }); }
+    catch (e) { if (e && (e.code === 'not_granted' || e.code === 'rate_limited')) throw e; const t = await SAMPLE(p + ' Réponds uniquement avec le JSON.', { images: blobs }); v = JSON.parse(t.text.slice(t.text.indexOf('{'), t.text.lastIndexOf('}') + 1)); }
+    return v;
+  }
+  return cloudRead(task, blobs);
+}
 async function analyzePhotos() {
   PH.busy = true; PH.err = ''; refreshSheet();
   try {
-    const p = PROMPTS[PH.mode === 'shop' ? 'product' : PH.mode];
-    let v; try { v = await SAMPLE.json(p, { images: PH.imgs.map(i => i.blob), modelTier: 'default' }); } catch (e) { if (e && (e.code === 'not_granted' || e.code === 'rate_limited')) throw e; const t = await SAMPLE(p + ' Réponds uniquement avec le JSON.', { images: PH.imgs.map(i => i.blob) }); v = JSON.parse(t.text.slice(t.text.indexOf('{'), t.text.lastIndexOf('}') + 1)); }
-    PH.res = normalizeRes(v); PH.sim = false; PH.ai = true;
-  } catch (e) { PH.err = e && e.code === 'rate_limited' ? 'Limite d’utilisation atteinte : réessaie plus tard ou utilise l’exemple simulé.' : 'Analyse impossible (' + ((e && e.message) || 'erreur') + '). Tu peux utiliser l’exemple simulé.'; }
+    const task = PH.mode === 'shop' ? 'product' : PH.mode;
+    const v = await readImages(task, PH.imgs.map(i => i.blob));
+    PH.res = normalizeRes(v); PH.sim = false; PH.ai = true; PH.src = aiMode();
+  } catch (e) { PH.err = e && e.code === 'rate_limited' ? 'Limite d’utilisation atteinte : réessaie plus tard, ou remplis la fiche toi-même.' : (e && e.message ? e.message : 'Lecture impossible.') + ' Tu peux remplir la fiche toi-même.'; }
   PH.busy = false; refreshSheet();
+}
+function normRecipe(v) {
+  v = v || {}; v.kind = ['recette', 'methode', 'autre'].includes(v.kind) ? v.kind : 'recette';
+  v.ingredients = (v.ingredients || []).filter(x => x && x.name).map(x => Object.assign({}, x, { qty: x.qty == null || x.qty === '' || isNaN(+x.qty) ? null : +x.qty, unit: ['g', 'ml', 'pc'].includes(x.unit) ? x.unit : x.unit || null }));
+  v.steps = v.steps || []; v.unsure = v.unsure || [];
+  const y = v.yield && typeof v.yield === 'object' ? v.yield : null;
+  if (y) { if (y.unit === 'g' && y.qty) v.yield_g = +y.qty; else if (y.qty) { v.portions = +y.qty; v.pu = ['pièces', 'parts', 'personnes'].includes(y.unit) ? y.unit : 'parts'; } v.yieldText = y.text || ''; }
+  else if (typeof v.yield === 'number' && !v.yield_g) v.yield_g = v.yield;
+  return v;
 }
 function normalizeRes(v) {
   v = v || {}; v.unsure = v.unsure || []; v.allergens = v.allergens || []; v.traces = v.traces || [];
   if (PH.mode === 'ticket') { v.lines = (v.lines || []).map(l => Object.assign({ qty: 1 }, l)); return v; }
-  if (PH.mode === 'recipe') return v;
+  if (PH.mode === 'recipe') return normRecipe(v);
   for (const k of ['name', 'brand', 'size', 'price', 'store', 'barcode']) if (v[k] == null && !v.unsure.includes(k)) v.unsure.push(k);
   return v;
 }
@@ -221,7 +269,7 @@ function productReview() {
   const d = PH.res, uns = k => d.unsure.includes(k) || d[k] == null ? 'unc' : '';
   const calcKg = d.price && d.size ? d.price / d.size * (d.unit === 'pc' ? 1 : 1000) : null, incoherent = calcKg && d.kgShown && Math.abs(calcKg - d.kgShown) / d.kgShown > .03;
   const ref = matchRef(d), ing = ref ? E.ing(S, ref.ingId) : E.findIng(S, d.name || '')[0];
-  return `${PH.src === 'off' ? '<div class="note a"><b>Open Food Facts</b> : fiche collaborative trouvée par le code-barres, à vérifier sur l’emballage. Le prix et le magasin n’y figurent pas : complète-les.</div>' : PH.src === 'manual' ? '<div class="note">Saisie à la main : le code-barres lu est déjà rempli.</div>' : PH.sim ? '<div class="note a"><b>Simulation</b> : réponse prédéfinie, ta photo n’a pas été analysée.</div>' : '<div class="note g">Analysé par Claude. Vérifie les champs surlignés.</div>'}
+  return `${PH.src === 'off' ? '<div class="note a"><b>Open Food Facts</b> : fiche collaborative trouvée par le code-barres, à vérifier sur l’emballage. Le prix et le magasin n’y figurent pas : complète-les.</div>' : PH.src === 'manual' ? '<div class="note">Saisie à la main : le code-barres lu est déjà rempli.</div>' : PH.sim ? '<div class="note a"><b>Simulation</b> : réponse prédéfinie, ta photo n’a pas été analysée.</div>' : (PH.src === 'cloud' ? '<div class="note g">Lu par l’IA Gemini. Vérifie les champs surlignés avant d’enregistrer.</div>' : '<div class="note g">Analysé par Claude. Vérifie les champs surlignés.</div>')}
   ${PH.imgs.length ? `<div style="display:flex;gap:8px;margin-top:10px">${PH.imgs.map(im => `<img src="${im.url}" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:10px">`).join('')}</div>` : ''}
   <label class="f"><span>Nom</span><input class="i ${uns('name')}" id="pdN" value="${esc(d.name || '')}" placeholder="non visible"></label>
   <div class="grid2"><label class="f"><span>Marque</span><input class="i ${uns('brand')}" id="pdB" value="${esc(d.brand || '')}" placeholder="non visible"></label><label class="f"><span>Magasin</span><input class="i ${uns('store')}" id="pdS" value="${esc(d.store || '')}" placeholder="non identifié"></label>
@@ -267,7 +315,7 @@ function prepTicket(t) {
 function ticketReview() {
   const t = PH.res; prepTicket(t); const dup = t.store && t.date && t.total != null ? E.ticketDuplicate(S, t) : null;
   const sum = t.lines.reduce((a, l) => a + (+l.total || 0), 0);
-  return `${PH.sim ? '<div class="note a"><b>Simulation</b> : ticket d’exemple prédéfini, ta photo n’a pas été lue.</div>' : '<div class="note g">Lu par Claude. Vérifie les lignes.</div>'}
+  return `${PH.sim ? '<div class="note a"><b>Simulation</b> : ticket d’exemple prédéfini, ta photo n’a pas été lue.</div>' : (PH.src === 'cloud' ? '<div class="note g">Lu par l’IA Gemini. Vérifie les lignes.</div>' : '<div class="note g">Lu par Claude. Vérifie les lignes.</div>')}
   <div class="grid3"><label class="f"><span>Magasin</span><input class="i ${t.store ? '' : 'unc'}" id="tkS" value="${esc(t.store || '')}" data-tk="store"></label><label class="f"><span>Date</span><input class="i ${t.date ? '' : 'unc'}" type="date" id="tkD" value="${esc(t.date || '')}" data-tk="date"></label><label class="f"><span>Total (€)</span><input class="i ${t.total != null ? '' : 'unc'}" inputmode="decimal" id="tkT" value="${t.total ?? ''}" data-tk="total"></label></div>
   ${Math.abs(sum - (t.total || 0)) > .011 ? `<div class="note a" style="margin-top:10px">La somme des lignes (${eur(sum)}) diffère du total (${eur(t.total)}).</div>` : `<div class="note g" style="margin-top:10px">Somme des lignes conforme au total.</div>`}
   ${dup === 'identique' ? '<div class="note r" style="margin-top:10px"><b>Ticket déjà importé</b> : même magasin, même date, même total. L’import est bloqué pour éviter une double entrée en stock.</div>' : dup === 'rapproche' ? '<div class="note a" style="margin-top:10px">Un achat saisi à la main existe à cette date pour ce montant. Vérifie qu’il ne s’agit pas du même avant de confirmer.</div>' : ''}
@@ -290,13 +338,30 @@ function parseRecipeText(txt) {
   return out;
 }
 function recipeReview(v) {
-  v.ingredients = v.ingredients || [];
+  v = normRecipe(v);
   v.ingredients.forEach(x => { if (x.ingId === undefined) { const i = E.findIng(S, x.name)[0]; x.ingId = i ? i.id : ''; } });
-  return `${PH && PH.sim ? '<div class="note a"><b>Simulation</b> : exemple prédéfini.</div>' : ''}
-  <label class="f"><span>Nom</span><input class="i" id="riN" value="${esc(v.name || '')}"></label><div class="grid2"><label class="f"><span>Ranger dans</span><select class="i" id="riDest">${destOptions(DEST).replace('<option value="newbook">+ Nouveau livre…</option>', '')}</select></label><label class="f"><span>Page</span><input class="i" id="riPg" placeholder="facultatif"></label></div>${PH && PH.imgs && PH.imgs.length ? `<p class="sm muted">${PH.imgs.length} page(s) gardée(s) en image compressée${(v.steps || []).some(t => t.box) ? ', avec la zone d’image de chaque étape' : ''}.</p>` : ''}<div class="grid2"><label class="f"><span>Parts</span><input class="i" inputmode="numeric" id="riP" value="${v.portions || ''}"></label><label class="f"><span>Rendement (g)</span><input class="i" inputmode="decimal" id="riY" value="${v.yield_g || ''}" placeholder="estimé si vide"></label></div>
-  <div class="list" style="margin-top:12px">${v.ingredients.map((x, i) => { const ing = E.ing(S, x.ingId); return `<div class="row" style="cursor:default"><span class="t"><b>${esc(x.qty ?? '?')} ${esc(x.unit || '')} ${esc(x.name)}</b><span>${ing ? '→ ' + esc(ing.name) + (E.ingUnitPrice(S, ing.id) != null ? ' · prix connu' : '') : '<span style="color:var(--am)">inconnu : à créer ou associer</span>'}</span></span><select class="i" style="max-width:170px" id="ri${i}" data-ri="${i}"><option value="">Choisir…</option>${S.ings.map(o => `<option value="${o.id}" ${o.id === x.ingId ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select></div>`; }).join('')}</div>
-  ${v.steps && v.steps.length ? `<p class="sm muted">${v.steps.length} étape(s) détectée(s).</p>` : ''}
-  <button class="btn p w" style="margin-top:12px" data-act="riSave">Vérifié : créer la recette</button><p class="xs muted">Ingrédients non associés : ils seront créés dans tes produits.</p>`;
+  const met = v.kind === 'methode', srcNote = PH && PH.sim ? '<div class="note a"><b>Démo</b> : exemple prédéfini, ta photo n’a pas été lue.</div>'
+    : PH && PH.src === 'cloud' ? '<div class="note g">Lu par l’IA Gemini sur ta photo. Vérifie chaque ligne avant de créer : rien n’est enregistré sans toi.</div>'
+    : PH && PH.src === 'claude' ? '<div class="note g">Lu par Claude sur ta photo. Vérifie chaque ligne avant de créer.</div>'
+    : PH && PH.src === 'manual' ? '<div class="note">Saisie à la main : complète le nom, la quantité produite et les ingrédients.</div>' : '';
+  const grp = x => x.group ? `<span class="chip" style="margin-right:6px">${esc(x.group)}</span>` : '';
+  return `${srcNote}
+  ${v.kind === 'autre' ? '<div class="note r" style="margin-top:8px">Ce document ne ressemble ni à une recette ni à une méthode de travail. Vérifie la photo.</div>' : ''}
+  <label class="f"><span>Nom</span><input class="i" id="riN" value="${esc(v.name || '')}" placeholder="${PH && PH.src === 'manual' ? 'Ex. Croissants' : 'non lu'}"></label>
+  <div class="grid2"><label class="f"><span>Type</span><select class="i" id="riK"><option value="recette" ${met ? '' : 'selected'}>Recette (ingrédients et quantités)</option><option value="methode" ${met ? 'selected' : ''}>Méthode de travail</option></select></label>
+  <label class="f"><span>Ranger dans</span><select class="i" id="riDest">${destOptions(DEST).replace('<option value="newbook">+ Nouveau livre…</option>', '')}</select></label><label class="f"><span>Page</span><input class="i" id="riPg" placeholder="facultatif"></label></div>
+  ${PH && PH.imgs && PH.imgs.length ? `<p class="sm muted">${PH.imgs.length} page(s) gardée(s) en image compressée${(v.steps || []).some(t => t.box) ? ', avec la zone d’image de chaque étape' : ''}.</p>` : ''}
+  <div id="riRec" ${met ? 'hidden' : ''}>
+  <div class="grid2"><label class="f"><span>Quantité produite${v.yieldText ? ' (écrit : « ' + esc(v.yieldText) + ' »)' : ''}</span><span style="display:flex;gap:6px"><input class="i" inputmode="numeric" id="riP" value="${v.portions || ''}" placeholder="non écrite" style="flex:1;min-width:0"><select class="i" id="riPu" style="width:auto">${['pièces', 'parts', 'personnes'].map(u => `<option ${(v.pu || (v.portions ? 'parts' : 'pièces')) === u ? 'selected' : ''}>${u}</option>`).join('')}</select></span></label>
+  <label class="f"><span>Rendement (g)</span><input class="i" inputmode="decimal" id="riY" value="${v.yield_g || ''}" placeholder="calculé si vide"></label></div>
+  <div class="list" style="margin-top:12px">${v.ingredients.map((x, i) => { const ing = E.ing(S, x.ingId); return `<div class="row" style="cursor:default;flex-wrap:wrap;gap:8px"><span class="t" style="flex:1 1 180px"><b>${grp(x)}${esc(x.name)}</b><span>${x.text ? 'écrit : « ' + esc(x.text) + ' »' : ''}${ing ? ' → ' + esc(ing.name) : ' · <span style="color:var(--am)">nouveau produit</span>'}</span></span>
+    <span style="display:flex;gap:6px;align-items:center"><input class="i ${x.qty == null ? 'unc' : ''}" style="width:86px" inputmode="decimal" id="riQ${i}" value="${x.qty ?? ''}" placeholder="?"><select class="i" id="riU${i}" style="width:auto">${['g', 'ml', 'pc'].map(u => `<option value="${u}" ${(x.unit || 'g') === u ? 'selected' : ''}>${u === 'pc' ? 'pièce' : u}</option>`).join('')}</select>
+    <select class="i" id="ri${i}" style="width:auto;max-width:150px"><option value="">+ créer « ${esc(x.name)} »</option>${S.ings.map(g => `<option value="${g.id}" ${g.id === x.ingId ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>
+    <button class="ib" data-act="riDel" data-i="${i}" aria-label="Retirer">${ico('trash')}</button></span></div>`; }).join('') || '<div class="empty sm">Aucun ingrédient lu.</div>'}</div>
+  <button class="btn" style="margin-top:8px" data-act="riAdd">+ Ajouter un ingrédient</button>
+  ${v.ingredients.some(x => x.qty == null) ? '<div class="note a" style="margin-top:8px">Quantité illisible ou absente sur certaines lignes (case surlignée) : complète-la.</div>' : ''}</div>
+  ${v.steps && v.steps.length ? `<p class="sm muted">${v.steps.length} étape(s) lue(s)${v.temp ? ' · cuisson ' + esc(v.temp) : ''}.</p>` : ''}
+  <button class="btn p w" style="margin-top:12px" data-act="riSave">Vérifié : créer ${met ? 'la méthode' : 'la recette'}</button>`;
 }
 
 function findAnyRecipe(name) {

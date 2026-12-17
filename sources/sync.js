@@ -214,4 +214,23 @@ ACT.syncRestore = el => ask('Restaurer cette version ?', 'Tes données actuelles
   const ph = await downloadPhotos(S); hydrate();
   toast(ph.failed.length ? 'Version restaurée · ' + ph.failed.length + ' photo(s) indisponible(s)' : 'Version restaurée', () => { S = JSON.parse(prev); save(); render(); });
 });
+/* ---- lecture des photos par le serveur (Gemini) ---- */
+async function photoForAI(b) {
+  const u = URL.createObjectURL(b);
+  try { const im = await loadImage(u), c = canvasFor(im, 1600); const bl = await new Promise(r => c.toBlob(r, 'image/jpeg', .82)); const d = await blobToDataURL(bl); return { mime: 'image/jpeg', data: d.slice(d.indexOf(',') + 1) }; }
+  finally { URL.revokeObjectURL(u); }
+}
+async function cloudRead(task, blobs) {
+  if (!SY.sb || !SY.user) throw Object.assign(new Error('Connecte-toi (Réglages → Compte) pour la lecture des photos.'), { code: 'login' });
+  if (navigator.onLine === false) throw Object.assign(new Error('Pas de connexion : la lecture des photos demande internet.'), { code: 'offline' });
+  const images = []; for (const b of blobs.slice(0, 8)) images.push(await photoForAI(b));
+  const { data, error } = await SY.sb.functions.invoke('grameo-lire', { body: { task, images } });
+  if (error) {
+    let j = null; try { j = await error.context.json(); } catch (e) { }
+    const c = j && j.error;
+    throw Object.assign(new Error(c === 'quota' ? 'Limite gratuite de lecture atteinte : réessaie dans une minute (ou demain si la limite du jour est dépassée).' : c === 'no_key' ? 'Lecture des photos pas encore configurée (clé Gemini manquante dans Supabase).' : 'Lecture impossible (' + ((j && j.message) || error.message || 'erreur') + ').'), { code: c || 'err' });
+  }
+  if (!data || !data.ok || !data.data) throw new Error('Réponse de lecture illisible.');
+  return data.data;
+}
 syncInit();

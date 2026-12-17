@@ -32,6 +32,7 @@ const fd = s => { if (!s) return '—'; const d = pd(s); return d.getDate() + ' 
 const fdl = s => { if (!s) return '—'; const d = pd(s); return DAYS[d.getDay()] + ' ' + d.getDate() + ' ' + MONTHL[d.getMonth()] + ' ' + d.getFullYear(); };
 const fdd = s => { if (!s) return '—'; const d = pd(s); return DAYS[d.getDay()].slice(0, 3) + '. ' + d.getDate() + ' ' + MONTHS[d.getMonth()]; };
 const rel = s => { const n = E.daysBetween(E.today(), s); return n === 0 ? 'aujourd’hui' : n === 1 ? 'demain' : n === -1 ? 'hier' : n > 0 ? 'dans ' + n + ' j' : 'il y a ' + (-n) + ' j'; };
+const PU = r => (r && r.pu) || 'parts', PU1 = r => ({ parts: 'part', pièces: 'pièce', personnes: 'personne' })[PU(r)] || PU(r);
 const ingName = id => (E.ing(S, id) || {}).name || '?';
 const recName = id => (E.rec(S, id) || {}).name || '?';
 

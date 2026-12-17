@@ -73,3 +73,15 @@ CODES-BARRES
 - Code inconnu : fiche Open Food Facts (nom, marque, contenance, composition, allergènes) présentée « à vérifier » ;
   le prix et le magasin restent à saisir. Absent ou hors connexion : saisie à la main avec le code déjà rempli.
 - tests-navigateur/smoke7.py (flux caméra simulé ; demande des images de test, voir l'en-tête du script).
+
+LECTURE DES PHOTOS (recettes, couvertures, produits, tickets)
+- Sur le site : fonction serveur Supabase « grameo-lire » (supabase/functions/grameo-lire/index.ts), qui appelle
+  Gemini (offre gratuite de Google) avec la clé GEMINI_API_KEY rangée dans les secrets Supabase. Réservée aux
+  comptes connectés. Les consignes envoyées à l'IA sont fixées côté serveur.
+- Dans Claude (artifact) : lecture par Claude, mêmes consignes.
+- Recette : type (recette ou méthode de travail), nom, rendement écrit (pièces, parts, personnes ou grammes),
+  chaque ingrédient avec la ligne imprimée, quantité en g / ml / pièce, étapes. Rien n'est enregistré sans
+  vérification ; une quantité manquante bloque l'enregistrement.
+- Couverture de livre : titre, auteur, éditeur, année, seulement s'ils sont lisibles.
+- Plus aucun exemple simulé sur le site : « Remplir moi-même » si la lecture n'est pas possible.
+- tests-navigateur/smoke8.py.
