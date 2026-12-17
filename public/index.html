@@ -31,6 +31,37 @@ button,input,select,textarea{font:inherit;color:inherit}
 #glo .gloBox{position:relative;width:100%;max-width:560px;background:var(--sf);color:var(--ink);border-radius:26px 26px 0 0;padding:22px 20px calc(22px + env(safe-area-inset-bottom));box-shadow:0 -10px 40px rgb(40 22 8/.25)}
 #glo h2{margin:6px 0 8px;font:600 30px/1.1 var(--ti)}#glo p{margin:0 0 12px;line-height:1.5}
 @media(min-width:700px){#glo{align-items:center}#glo .gloBox{border-radius:26px}}
+
+/* minuteurs */
+#tmdock{position:fixed;right:14px;bottom:calc(96px + env(safe-area-inset-bottom));z-index:45}
+@media(min-width:1000px){#tmdock{bottom:20px;right:20px}}
+.tmpill{display:flex;align-items:center;gap:8px;padding:6px 14px 6px 6px;border-radius:999px;border:1px solid var(--gl);background:var(--sf);box-shadow:var(--sh),0 6px 22px rgb(0 0 0/.18);color:var(--ink);cursor:pointer;max-width:240px;font:inherit}
+.tmpl{display:flex;flex-direction:column;align-items:flex-start;line-height:1.1;min-width:0}.tmpl b{font-size:18px;font-weight:650;font-variant-numeric:tabular-nums}.tmpl small{font-size:11.5px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
+.tmpill.paused b{color:var(--mu)}.tmn{font-size:12px;font-weight:600;background:var(--fl);border-radius:10px;padding:2px 7px}
+.tmchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.tmchip{display:inline-flex;align-items:center;gap:6px;min-height:38px;padding:4px 13px;border-radius:999px;border:1px solid var(--go);background:var(--gl);color:var(--ch);font:600 14px/1.2 system-ui,-apple-system,sans-serif;cursor:pointer;white-space:nowrap}.tmchip svg{width:17px;height:17px;flex:none}
+.tmpick{position:relative;display:grid;grid-template-columns:repeat(3,1fr);height:200px;margin:2px 0 12px}
+.tmband{position:absolute;left:0;right:0;top:80px;height:40px;border-radius:12px;background:var(--fl2);pointer-events:none}
+.tmwrap{display:flex;align-items:center;justify-content:center;min-width:0}
+.tmcol{position:relative;z-index:1;height:200px;width:62px;overflow-y:scroll;scroll-snap-type:y mandatory;scroll-padding:80px 0;padding:80px 0;box-sizing:border-box;scrollbar-width:none;overscroll-behavior:contain;-webkit-mask-image:linear-gradient(transparent,#000 32%,#000 68%,transparent);mask-image:linear-gradient(transparent,#000 32%,#000 68%,transparent);outline:none}
+.tmcol::-webkit-scrollbar{display:none}.tmcol:focus-visible{box-shadow:inset 0 0 0 2px var(--go);border-radius:10px}
+.tmit{height:40px;line-height:40px;text-align:right;padding-right:6px;font:400 23px system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums;scroll-snap-align:start;color:var(--mu);cursor:pointer;user-select:none;-webkit-user-select:none}
+.tmit.on{color:var(--ink);font-weight:600}
+.tmu{position:relative;z-index:1;font:600 15px system-ui,-apple-system,sans-serif;width:34px;padding-left:2px;color:var(--ink)}
+.tmtest{display:flex!important;align-items:center;gap:6px;margin:16px auto 0}.tmtest svg{width:17px;height:17px;flex:none}
+.tmpre{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-bottom:6px}.tmpre .chip{cursor:pointer;border:0;font:inherit;font-size:13.5px;min-height:34px}
+.tmbtns{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.tmrb{width:78px;height:78px;border-radius:50%;border:3px solid var(--sf);outline:2px solid;font:600 15px system-ui,-apple-system,sans-serif;cursor:pointer;flex:none}
+.tmrb.grey{background:var(--fl);color:var(--ink);outline-color:var(--fl)}.tmrb.green{background:var(--sa2);color:var(--sa);outline-color:var(--sa2)}.tmrb.orange{background:var(--am2);color:var(--am);outline-color:var(--am2)}.tmrb.plus{background:transparent;color:var(--ch);outline-color:var(--gl);width:64px;height:64px}.tmrb:disabled{opacity:.4;cursor:default}
+.tmcard{padding:4px 0 16px}.tmcard+.tmcard{border-top:1px solid var(--ln);padding-top:16px}
+.tmbig{position:relative;width:230px;height:230px;margin:0 auto 14px}.tmin{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:30px}
+.tmin b{font:300 50px/1 system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.02em}.tmin span{font-size:15px;color:var(--mu);max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:6px}.tmin small{display:flex;gap:4px;align-items:center;font-size:14px;color:var(--mu);margin-top:4px}.tmin small svg{width:14px;height:14px}
+#tmalert{position:fixed;inset:0;z-index:70;background:rgb(23 17 12/.6);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:20px}
+.tma{background:var(--sf);border-radius:28px;padding:26px 22px 22px;width:min(400px,100%);text-align:center;box-shadow:0 20px 60px rgb(0 0 0/.35)}
+.tmabell svg{width:56px;height:56px;color:var(--go);animation:tmshake .5s infinite}@keyframes tmshake{25%{transform:rotate(-12deg)}75%{transform:rotate(12deg)}}
+.tma h2{font-family:var(--ti);font-size:32px;margin:6px 0 10px}.tmarow{display:flex;flex-direction:column;gap:2px;padding:10px 0;border-top:1px solid var(--ln)}
+.tmastop{width:100%;min-height:64px;border:0;border-radius:18px;background:var(--go);color:#fff;font:700 20px system-ui,-apple-system,sans-serif;margin-top:12px;cursor:pointer}
+@media(prefers-reduced-motion:reduce){.tmabell svg{animation:none}}
 </style>
 </head>
 <body>
@@ -1448,7 +1479,7 @@ VIEWS.recipe = () => {
   <div class="sec"><h2>Ingrédients</h2><button class="lnk" data-act="editRecipe" data-id="${r.id}">Modifier</button></div>
   ${linesHTML(r, f)}
   <div class="sec"><h2>Allergènes</h2></div><div class="panel" style="padding:14px 16px">${algChips(al)}</div>`}
-  ${r.steps && r.steps.length ? `<div class="sec"><h2>Étapes</h2><span class="muted sm">${r.steps.filter(s => s.img).length} illustrée(s)</span></div><div class="list">${r.steps.map((s, i) => `<div style="padding:14px 16px;${i ? 'border-top:1px solid var(--ln)' : ''}"><div style="display:flex;gap:12px;align-items:flex-start"><span class="av" style="width:32px;height:32px;font-size:16px">${i + 1}</span><span style="flex:1;white-space:pre-line">${gloss(s.t)}${s.min ? ` <span class="chip">${fmtMin(s.min)}</span>` : ''}${s.ded ? '<span class="xs muted" style="display:block;margin-top:4px">Légende déduite de la photo</span>' : ''}${methodBtns(s.t, r.id)}</span><button class="ib" data-act="stepImg" data-id="${r.id}" data-i="${i}" aria-label="Image de l’étape">${ico('cam')}</button></div>${s.img ? `<div style="margin:10px 0 0 44px">${stepImgHTML(s)}</div>` : ''}</div>`).join('')}</div>` : ''}
+  ${r.steps && r.steps.length ? `<div class="sec"><h2>Étapes</h2><span class="muted sm">${r.steps.filter(s => s.img).length} illustrée(s)</span></div><div class="list">${r.steps.map((s, i) => `<div style="padding:14px 16px;${i ? 'border-top:1px solid var(--ln)' : ''}"><div style="display:flex;gap:12px;align-items:flex-start"><span class="av" style="width:32px;height:32px;font-size:16px">${i + 1}</span><span style="flex:1;white-space:pre-line">${gloss(s.t)}${tmChips(s.t, s.min, r.name)}${s.ded ? '<span class="xs muted" style="display:block;margin-top:4px">Légende déduite de la photo</span>' : ''}${methodBtns(s.t, r.id)}</span><button class="ib" data-act="stepImg" data-id="${r.id}" data-i="${i}" aria-label="Image de l’étape">${ico('cam')}</button></div>${s.img ? `<div style="margin:10px 0 0 44px">${stepImgHTML(s)}</div>` : ''}</div>`).join('')}</div>` : ''}
   <div class="sec"><h2>Pages ${srcOf(r).type === 'livre' ? 'du livre' : 'source'}</h2><button class="lnk" data-act="addPages" data-id="${r.id}">Ajouter</button></div>
   ${(r.pages || []).length ? `<div class="hscroll">${r.pages.map(p => `<button data-act="viewPage" data-ref="${esc(p)}" style="width:96px;aspect-ratio:3/4;border:1px solid var(--gl);border-radius:12px;overflow:hidden;padding:0;cursor:pointer">${imgHTML(p, { thumb: true })}</button>`).join('')}</div>` : '<p class="sm muted">Photographie les pages : tu pourras ensuite associer une zone de page à chaque étape, sans stocker d’image supplémentaire.</p>'}
   ${trialsHTML(r)}
@@ -2221,7 +2252,7 @@ function mineView(list) {
   if (!list.length) return `<div class="panel" style="padding:26px 20px;text-align:center">${BOOK_SVG}<h2 style="font-size:30px;margin:10px 0 6px">Aucune recette perso</h2><p class="muted" style="max-width:420px;margin:0 auto">Tes créations à toi. Les recettes de tes livres se rangent dans l’onglet Livres.</p></div><div class="opt">${addOptions()}</div>`;
   const cat = R.cat || 'Toutes', cats = ['Toutes', 'Favoris', ...new Set(list.map(r => r.cat))], vis = list.filter(r => cat === 'Toutes' || (cat === 'Favoris' ? r.fav : r.cat === cat));
   return `<div class="seg" style="margin-bottom:16px">${cats.map(c => `<button aria-pressed="${c === cat}" data-act="rcat" data-k="${esc(c)}">${esc(c)}</button>`).join('')}</div><div class="rg">${vis.map(recCard).join('')}</div>
-  <div class="sec"><h2>Outils</h2></div><div class="list"><button class="row" data-go="calc"><span class="av">${ico('calc')}</span><span class="t"><b>Calculateurs</b><span>Quantités, prix, énergie, boulangerie, viennoiserie, chocolat</span></span></button><button class="row" data-act="defect"><span class="av">${ico('alert')}</span><span class="t"><b>Analyser un défaut</b><span>Causes possibles et pistes d’essai</span></span></button><button class="row" data-go="glossary"><span class="av">${ico('book')}</span><span class="t"><b>Glossaire</b><span>${((S.glossary && S.glossary.entrees) || []).length} termes du métier, touchables dans les fiches</span></span></button><button class="row" data-go="patterns"><span class="av">${ico('edit')}</span><span class="t"><b>Patrons</b><span>Chiffres, lettres et formes à taille réelle</span></span></button></div>`;
+  <div class="sec"><h2>Outils</h2></div><div class="list"><button class="row" data-act="tmNew"><span class="av">${ico('clock')}</span><span class="t"><b>Minuteur</b><span>Réglage à molettes, sonnerie jusqu’à l’arrêt</span></span></button><button class="row" data-go="calc"><span class="av">${ico('calc')}</span><span class="t"><b>Calculateurs</b><span>Quantités, prix, énergie, boulangerie, viennoiserie, chocolat</span></span></button><button class="row" data-act="defect"><span class="av">${ico('alert')}</span><span class="t"><b>Analyser un défaut</b><span>Causes possibles et pistes d’essai</span></span></button><button class="row" data-go="glossary"><span class="av">${ico('book')}</span><span class="t"><b>Glossaire</b><span>${((S.glossary && S.glossary.entrees) || []).length} termes du métier, touchables dans les fiches</span></span></button><button class="row" data-go="patterns"><span class="av">${ico('edit')}</span><span class="t"><b>Patrons</b><span>Chiffres, lettres et formes à taille réelle</span></span></button></div>`;
 }
 const recCard = r => { const c = E.recipeCost(S, r.id); return `<div class="rcard" data-go="recipe" data-id="${r.id}"><div class="im">${recArt(r)}</div><b>${r.fav ? '★ ' : ''}${esc(r.name)}</b><span>${isMet(r) ? 'Méthode · ' + (r.steps || []).length + ' étape' + ((r.steps || []).length > 1 ? 's' : '') : (r.portions ? r.portions + ' ' + PU(r) + ' · ' : q(r.yield, 'g') + ' · ') + (c.errors.length || c.missing.length ? 'coût incomplet' : eur(c.total))}</span></div>`; };
 function booksView() {
@@ -3062,26 +3093,23 @@ function renderFab() {
   el.innerHTML = `<style>#fabv{position:fixed;inset:0;z-index:40;background:var(--bg);overflow:auto;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(30px + env(safe-area-inset-bottom));animation:vin .3s}#fabv .w{max-width:760px;margin:0 auto}.big{font:650 28px var(--ti);font-variant-numeric:tabular-nums;letter-spacing:-.02em}.fing{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:14px 16px}.fing+.fing{border-top:1px solid var(--ln)}.fing.on .nm{color:var(--mu);text-decoration:line-through}.tm{display:flex;gap:10px;align-items:center;padding:10px 14px;border-radius:14px;background:var(--fl2)}.tm b{font:650 24px var(--ti);font-variant-numeric:tabular-nums}.tm svg{width:22px;height:22px;flex:none}.tm.end{background:var(--rd2);color:var(--rd);animation:pulse 1s infinite}@keyframes pulse{50%{opacity:.6}}</style>
   <div class="w"><div style="display:flex;align-items:center;gap:8px"><button class="ib" data-act="fabClose" aria-label="Quitter">${ico('back', 2.2)}</button><span class="chip g">Mode fabrication</span><span class="muted sm">${wake ? 'écran maintenu allumé' : ''}</span></div>
   <h1 style="font-size:clamp(28px,6vw,40px);margin:10px 0 4px">${esc(f.r.name)}</h1><p class="muted" style="margin:0">× ${nf(f.factor, 3)} · ${q(f.r.yield * f.factor, 'g')}${f.kind === 'item' ? ' · ' + esc(P(f.projectId).name) : f.kind === 'base' ? ' · pour le stock' : ''}</p>
-  ${f.timers.length ? `<div style="display:grid;gap:8px;margin-top:14px">${f.timers.map((t, i) => { const s = Math.max(0, Math.round((t.end - Date.now()) / 1000)); return `<div class="tm ${s === 0 ? 'end' : ''}">${ico('clock')}<span style="flex:1">${esc(t.label)}</span><b id="tm${i}">${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}</b><button class="ib" data-act="tmX" data-i="${i}" aria-label="Arrêter">${ico('trash')}</button></div>`; }).join('')}</div>` : ''}
   ${Object.keys(f.n.preps).length ? `<div class="note g" style="margin-top:14px">Depuis ton stock : ${Object.keys(f.n.preps).map(id => recName(id) + ' ' + q(f.n.preps[id], 'g')).join(', ')}. Leurs ingrédients ne sont pas redéduits.</div>` : ''}
   <div class="sec"><h2>Pesées</h2><span class="muted sm">${done}/${ids.length}</span></div>
   <div class="list">${ids.map(id => { const ing = E.ing(S, id), v = f.actual[id] ?? f.n.ing[id], st = E.stock(S, id); return `<div class="fing ${f.ck[id] ? 'on' : ''}"><button class="ck ${f.ck[id] ? 'on' : ''}" style="border:2px solid var(--ln);cursor:pointer" data-act="fck" data-id="${id}" aria-label="Pesé">${ico('check', 3)}</button><span class="nm"><b style="font-size:16.5px">${esc(ing.name)}</b><br><span class="xs muted">stock ${q(st, ing.unit)}${st < v ? ' · <span style="color:var(--rd)">insuffisant</span>' : ''}</span></span><span style="text-align:right"><span class="big">${q(v, ing.unit)}</span><br><button class="lnk xs" data-act="fadj" data-id="${id}">quantité réelle</button></span></div>`; }).join('')}</div>
   ${f.steps.length ? `<div class="sec"><h2>Étape ${f.step + 1}/${f.steps.length}</h2><span class="muted sm">${esc(f.steps[f.step].h)}</span></div>
-  <div class="panel" style="padding:20px;font-size:20px;line-height:1.4;min-height:120px">${f.steps[f.step].img ? `<div style="margin-bottom:14px">${stepImgHTML(f.steps[f.step], true)}</div>` : ''}${gloss(f.steps[f.step].t)}<div style="font-size:15px">${methodBtns(f.steps[f.step].t, f.r.id)}</div></div>
-  <div class="btns" style="margin-top:10px"><button class="btn" data-act="fstep" data-d="-1" ${f.step ? '' : 'disabled'}>Précédente</button>${f.steps[f.step].min ? `<button class="btn" data-act="tmAdd" data-m="${f.steps[f.step].min}" data-l="${esc(f.steps[f.step].t.slice(0, 40))}">${ico('clock')} ${f.steps[f.step].min} min</button>` : ''}<button class="btn" data-act="fstep" data-d="1" ${f.step < f.steps.length - 1 ? '' : 'disabled'}>Suivante</button></div>` : ''}
-  <div class="btns" style="margin-top:10px"><button class="btn" data-act="tmAdd" data-m="0">${ico('clock')} Minuteur libre</button></div>
+  <div class="panel" style="padding:20px;font-size:20px;line-height:1.4;min-height:120px">${f.steps[f.step].img ? `<div style="margin-bottom:14px">${stepImgHTML(f.steps[f.step], true)}</div>` : ''}${gloss(f.steps[f.step].t)}<div style="font-size:15px">${tmChips(f.steps[f.step].t, f.steps[f.step].min, f.r.name)}${methodBtns(f.steps[f.step].t, f.r.id)}</div></div>
+  <div class="btns" style="margin-top:10px"><button class="btn" data-act="fstep" data-d="-1" ${f.step ? '' : 'disabled'}>Précédente</button><button class="btn" data-act="fstep" data-d="1" ${f.step < f.steps.length - 1 ? '' : 'disabled'}>Suivante</button></div>` : ''}
+  <div class="btns" style="margin-top:10px"><button class="btn" data-act="tmNew">${ico('clock')} Minuteur</button></div>
   ${f.kind === 'base' ? `<div class="grid2"><label class="f"><span>Quantité obtenue (g)</span><input class="i" inputmode="decimal" id="fbQ" value="${E.r2(f.r.yield * f.factor)}"></label><label class="f"><span>Date limite (renseignée par toi)</span><input class="i" type="date" id="fbD"></label><label class="f"><span>Emplacement</span><select class="i" id="fbL"><option>Réfrigérateur</option><option>Congélateur</option></select></label></div>` : ''}
   ${(() => { const sh = ids.filter(id => E.stock(S, id) + 1e-9 < (f.actual[id] ?? f.n.ing[id])); return sh.length ? `<div class="note a" style="margin-top:16px">Stock insuffisant pour ${sh.map(ingName).map(esc).join(', ')}. À la validation, tu pourras enregistrer un achat oublié, corriger le stock, ajuster la quantité utilisée ou valider provisoirement.</div>` : ''; })()}
   <div class="panel" style="padding:16px;margin-top:16px"><div style="display:flex;justify-content:space-between"><span class="muted">Coût estimé</span><b class="num">${eur(f.est)}</b></div>
   <button class="btn s w" style="margin-top:12px;min-height:56px;font-size:17px" data-act="fabOk">${ico('check')} Valider la préparation</button><p class="xs muted" style="margin-bottom:0">Le stock est déduit une seule fois, par lots, avec les quantités réelles. ${f.kind === 'free' ? 'Hors projet.' : ''} Si un stock ou un prix manque, Graméo te propose de corriger avant d’enregistrer.</p></div></div>`;
   hydrate(el);
 }
-function tickTimers() { if (!FAB) return clearInterval(tick); FAB.timers.forEach((t, i) => { const s = Math.max(0, Math.round((t.end - Date.now()) / 1000)), e = $('#tm' + i); if (e) e.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); if (s === 0 && !t.rang) { t.rang = 1; renderFab(); try { navigator.vibrate && navigator.vibrate([300, 100, 300]); } catch (x) { } } }); }
+function tickTimers() { if (!FAB) clearInterval(tick); } // les minuteurs sont gérés par timer.js
 ACT.fabClose = () => { FAB = null; try { wake && wake.release(); } catch (e) { } wake = null; renderFab(); render(); };
 ACT.fck = el => { FAB.ck[el.dataset.id] = !FAB.ck[el.dataset.id]; renderFab(); };
 ACT.fstep = el => { FAB.step = Math.max(0, Math.min(FAB.steps.length - 1, FAB.step + +el.dataset.d)); renderFab(); };
-ACT.tmAdd = el => { let m = +el.dataset.m; const lab = el.dataset.l || 'Minuteur'; if (!m) { sheet('Minuteur', () => `<label class="f"><span>Minutes</span><input class="i" inputmode="numeric" id="tmM" value="10"></label><label class="f"><span>Nom</span><input class="i" id="tmL" value="Cuisson"></label><button class="btn p w" style="margin-top:12px" id="tmGo">Lancer</button>`, { mount: b => $('#tmGo', b).onclick = () => { FAB.timers.push({ label: val('tmL'), end: Date.now() + (numv('tmM') || 1) * 60000 }); closeSheet(); renderFab(); } }); return; } FAB.timers.push({ label: lab, end: Date.now() + m * 60000 }); renderFab(); };
-ACT.tmX = el => { FAB.timers.splice(+el.dataset.i, 1); renderFab(); };
 ACT.fadj = el => { const id = el.dataset.id, ing = E.ing(S, id); sheet('Quantité réelle · ' + ing.name, () => `<label class="f"><span>Quantité utilisée (${ing.unit})</span><input class="i" inputmode="decimal" id="faQ" value="${E.r2(FAB.actual[id] ?? FAB.n.ing[id])}"></label><button class="btn p w" style="margin-top:12px" id="faGo">Valider</button>`, { mount: b => $('#faGo', b).onclick = () => { const v = numv('faQ'); if (v != null && v >= 0) FAB.actual[id] = v; closeSheet(); renderFab(); } }); };
 /* recherche universelle */
 ACT.search = () => sheet('Rechercher', () => `<input class="i" id="sr" placeholder="Produit, recette, projet, matériel…" autocomplete="off"><div id="srO" style="margin-top:12px"></div>`, { mount: b => { const i = $('#sr', b); setTimeout(() => i.focus(), 200); i.oninput = () => {
@@ -3883,6 +3911,193 @@ ACT.seeMethod = el => {
   METH.back = { from, y, fy };
 };
 const METH = { back: null };
+/* ===== Minuteurs : réglage à molettes et sonnerie, comme l'horloge de l'iPhone =====
+   - Les durées écrites dans les étapes (« Cuire 12 à 15 min », « 1 h 30 », « 12 h ») deviennent des boutons :
+     un appui ouvre le minuteur déjà réglé, il ne reste qu'à démarrer.
+   - Les minuteurs tournent partout dans l'appli (pastille en bas), survivent à un rechargement,
+     et sonnent jusqu'à ce qu'on les arrête. Ils restent propres à cet appareil (non synchronisés). */
+const TMK = 'grameo.minuteurs';
+let TMR = [];
+try { TMR = JSON.parse(localStorage.getItem(TMK) || '[]').filter(t => t && t.id && t.dur > 0); } catch (e) { TMR = []; }
+const tmSave = () => { try { localStorage.setItem(TMK, JSON.stringify(TMR)); } catch (e) { } };
+const tmLeft = t => t.end ? Math.max(0, t.end - Date.now()) : Math.max(0, t.left || 0);
+const fmtT = ms => { const s = Math.ceil(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(x).padStart(2, '0'); };
+const fmtDur = s => { const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return [h ? h + ' h' : '', m ? (h ? String(m).padStart(2, '0') : m) + (h ? '' : ' min') : '', x ? x + ' s' : ''].filter(Boolean).join(' ') || '0 s'; };
+const hhmm = ms => new Date(ms).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+
+/* ---- lecture des durées dans le texte d'une étape ---- */
+function stepDurations(text) {
+  const t = String(text || '').replace(/[\u202f\u00a0]/g, ' '), out = [], used = [];
+  const num = s => +String(s).replace(',', '.');
+  const add = (a, b, sec1, sec2, raw) => { if (!(sec1 > 0) || sec1 > 86399 || used.some(([x, y]) => a < y && b > x)) return; used.push([a, b]); if (!out.some(o => o.sec === sec1)) out.push({ sec: Math.round(sec1), sec2: sec2 > sec1 ? Math.round(Math.min(sec2, 86399)) : 0, raw: raw.trim() }); };
+  // 1 h 30, 1h30, 2 h 15 min
+  for (const m of t.matchAll(/(\d{1,2})\s*h\s*(\d{1,2})(?:\s*(?:min|mn)\b)?(?!\s*(?:°|%|g\b|cm|mm|kg))/gi)) add(m.index, m.index + m[0].length, num(m[1]) * 3600 + num(m[2]) * 60, 0, m[0]);
+  // 12 min, 8 à 10 min, 30 s, 12 h, environ 2 heures
+  const U = u => /^h/i.test(u) ? 3600 : /^s/i.test(u) ? 1 : 60;
+  for (const m of t.matchAll(/(\d+(?:[.,]\d+)?)(?:\s*(?:à|-|–|ou)\s*(\d+(?:[.,]\d+)?))?\s*(heures?|h|minutes?|min|mn|secondes?|sec|s)(?![a-zà-ÿ0-9])/gi)) {
+    const before = t.slice(Math.max(0, m.index - 6), m.index);
+    if (!m[2] && /(?:^|\s)(?:à|vers|dès|avant)\s*$/i.test(before) && /^h/i.test(m[3])) continue; // « à 9 h » : une heure de la journée, pas une durée
+    if (m[2] && num(m[2]) <= num(m[1])) continue; // « 19 à 9 h » : pas une plage de durée
+    const u = U(m[3]); add(m.index, m.index + m[0].length, num(m[1]) * u, m[2] ? num(m[2]) * u : 0, m[0]);
+  }
+  return out.slice(0, 4);
+}
+function stepHead(text) { const t = String(text || '').trim(), l1 = t.split('\n')[0]; return (t.includes('\n') && l1.length <= 32 ? l1 : l1.split(/[.,:;]/)[0]).slice(0, 32).trim(); }
+/* boutons « minuteur » d'une étape ; min = durée saisie sur l'étape (repli si le texte n'en contient pas) */
+function tmChips(text, min, recipeName) {
+  let ds = stepDurations(text); if (!ds.length && min > 0) ds = [{ sec: min * 60, sec2: 0, raw: fmtMin(min) }];
+  if (!ds.length) return '';
+  const lab = [stepHead(text), recipeName].filter(Boolean).join(' · ').slice(0, 60);
+  return `<span class="tmchips">${ds.map(d => `<button class="tmchip" data-act="tmNew" data-s="${d.sec}" data-s2="${d.sec2 || ''}" data-raw="${esc(d.raw)}" data-l="${esc(lab)}" aria-label="Minuteur ${esc(d.raw)}">${ico('clock')}${esc(d.sec2 ? fmtDur(d.sec) + ' à ' + fmtDur(d.sec2) : fmtDur(d.sec))}</button>`).join('')}</span>`;
+}
+
+/* ---- son : carillon synthétisé, en boucle jusqu'à l'arrêt ---- */
+const AU = { ctx: null, loop: null, n: 0 };
+function audioUnlock() { // à appeler sur un geste (démarrer, tester) : iOS n'autorise le son qu'après une action
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { } // ignore le bouton silencieux sur iPhone récents
+  try {
+    const C = window.AudioContext || window.webkitAudioContext; if (!C) return false;
+    AU.ctx = AU.ctx || new C(); if (AU.ctx.state !== 'running') AU.ctx.resume();
+    const b = AU.ctx.createBuffer(1, 1, 22050), s = AU.ctx.createBufferSource(); s.buffer = b; s.connect(AU.ctx.destination); s.start(0);
+    return true;
+  } catch (e) { return false; }
+}
+function chime(c, t0) { // trois notes claires et une reprise, proche de la sonnerie « Radar »
+  [[0, 1568], [.15, 1319], [.3, 1568], [.6, 1568], [.75, 1319], [.9, 1568]].forEach(([d, f]) => {
+    const o = c.createOscillator(), g = c.createGain(), o2 = c.createOscillator(), g2 = c.createGain();
+    o.type = 'sine'; o.frequency.value = f; o2.type = 'sine'; o2.frequency.value = f * 2;
+    g.gain.setValueAtTime(0.0001, t0 + d); g.gain.exponentialRampToValueAtTime(.55, t0 + d + .012); g.gain.exponentialRampToValueAtTime(.0001, t0 + d + .42);
+    g2.gain.setValueAtTime(0.0001, t0 + d); g2.gain.exponentialRampToValueAtTime(.12, t0 + d + .012); g2.gain.exponentialRampToValueAtTime(.0001, t0 + d + .25);
+    o.connect(g); g.connect(c.destination); o2.connect(g2); g2.connect(c.destination);
+    o.start(t0 + d); o.stop(t0 + d + .45); o2.start(t0 + d); o2.stop(t0 + d + .3);
+  });
+}
+function ringStart() {
+  if (AU.loop) return; AU.n = 0;
+  const go = () => {
+    const c = AU.ctx; if (c) { try { if (c.state !== 'running') c.resume(); chime(c, c.currentTime + .03); } catch (e) { } }
+    try { navigator.vibrate && navigator.vibrate([350, 150, 350]); } catch (e) { }
+    if (++AU.n > 200) ringStop(); // environ 5 min, l'alerte reste affichée
+  };
+  go(); AU.loop = setInterval(go, 1500);
+}
+function ringStop() { clearInterval(AU.loop); AU.loop = null; try { navigator.vibrate && navigator.vibrate(0); } catch (e) { } }
+ACT.tmTest = () => { if (!audioUnlock()) return toast('Son indisponible dans ce navigateur.'); const c = AU.ctx; chime(c, c.currentTime + .05); toast('Sonnerie jouée. Rien entendu ? Monte le volume (boutons du côté).'); };
+
+/* ---- écran allumé tant qu'un minuteur tourne (sinon l'iPhone met l'appli en pause) ---- */
+let tmWake = null;
+function tmWakeSync() {
+  const on = TMR.some(t => t.end);
+  try {
+    if (on && !tmWake && navigator.wakeLock && document.visibilityState === 'visible') navigator.wakeLock.request('screen').then(w => { tmWake = w; w.addEventListener('release', () => { tmWake = null; }); }).catch(() => { });
+    if (!on && tmWake) { tmWake.release(); tmWake = null; }
+  } catch (e) { }
+}
+
+/* ---- démarrage, pause, arrêt ---- */
+function tmStart(sec, label) {
+  audioUnlock();
+  TMR.push({ id: E.uid('tm'), label: (label || '').trim() || 'Minuteur', dur: sec * 1000, end: Date.now() + sec * 1000 }); tmSave();
+  tmRender(); tmWakeSync(); tmTick();
+}
+ACT.tmPause = el => { const t = TMR.find(x => x.id === el.dataset.id); if (!t) return; audioUnlock(); if (t.end) { t.left = tmLeft(t); t.end = 0; } else { t.end = Date.now() + t.left; t.left = 0; } tmSave(); tmRender(); tmWakeSync(); };
+ACT.tmPlus = el => { const t = TMR.find(x => x.id === el.dataset.id); if (!t) return; audioUnlock(); const add = 60000; if (t.end) t.end += add; else t.left += add; t.dur += add; tmSave(); tmRender(); };
+ACT.tmCancel = el => { TMR = TMR.filter(x => x.id !== el.dataset.id); tmSave(); tmRender(); tmWakeSync(); };
+ACT.tmStop = () => { // arrêter la sonnerie : retire les minuteurs terminés
+  ringStop(); TMR = TMR.filter(t => !t.rang); tmSave(); const a = $('#tmalert'); if (a) a.remove(); document.title = TM_TITLE; tmRender(); tmWakeSync();
+};
+ACT.tmRepeat = el => { // relancer la même durée
+  const t = TMR.find(x => x.id === el.dataset.id); ringStop(); if (t) { t.rang = 0; t.end = Date.now() + t.dur; t.left = 0; } tmSave();
+  const a = $('#tmalert'); if (a) a.remove(); if (TMR.some(x => x.rang)) tmAlarm(); document.title = TM_TITLE; tmRender(); tmWakeSync();
+};
+
+/* ---- alerte de fin, plein écran ---- */
+const TM_TITLE = document.title;
+function tmAlarm() {
+  const ended = TMR.filter(t => t.rang); if (!ended.length) return;
+  let a = $('#tmalert'); if (!a) { a = document.createElement('div'); a.id = 'tmalert'; a.setAttribute('role', 'alertdialog'); a.setAttribute('aria-modal', 'true'); a.setAttribute('aria-labelledby', 'tmaT'); document.body.appendChild(a); }
+  a.innerHTML = `<div class="tma"><div class="tmabell">${ico('clock')}</div><h2 id="tmaT">Minuteur terminé</h2>
+   ${ended.map(t => `<div class="tmarow"><b>${esc(t.label)}</b><span class="muted sm">${fmtDur(Math.round(t.dur / 1000))} · fini à ${hhmm(t.rang)}</span><button class="lnk" data-act="tmRepeat" data-id="${t.id}">Relancer ${fmtDur(Math.round(t.dur / 1000))}</button></div>`).join('')}
+   <button class="tmastop" data-act="tmStop" id="tmaStop">Arrêter</button></div>`;
+  setTimeout(() => { const b = $('#tmaStop'); if (b) b.focus(); }, 50);
+  ringStart();
+}
+
+/* ---- boucle d'affichage ---- */
+let tmTimer = null;
+function tmTick() {
+  clearTimeout(tmTimer);
+  let fired = false;
+  for (const t of TMR) {
+    const l = tmLeft(t);
+    $$(`[data-tmt="${t.id}"]`).forEach(e => { e.textContent = fmtT(l); });
+    $$(`[data-tmr="${t.id}"]`).forEach(e => { const C = +e.dataset.c; e.style.strokeDashoffset = String(C * (1 - l / t.dur)); });
+    if (t.end && l <= 0 && !t.rang) { t.rang = Date.now(); t.end = 0; t.left = 0; fired = true; }
+  }
+  if (fired) { tmSave(); tmRender(); tmAlarm(); tmWakeSync(); }
+  if (TMR.some(t => t.rang)) document.title = (Math.floor(Date.now() / 1000) % 2 ? '⏰ ' : '') + 'Minuteur terminé';
+  if (TMR.some(t => t.end) || TMR.some(t => t.rang)) tmTimer = setTimeout(tmTick, 250);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { tmTick(); tmWakeSync(); } });
+
+/* ---- pastille flottante : visible partout, y compris en mode fabrication ---- */
+const ring = (t, size, w) => { const r = (size - w) / 2, C = 2 * Math.PI * r, l = tmLeft(t); return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="var(--fl)" stroke-width="${w}"/><circle data-tmr="${t.id}" data-c="${C}" cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${t.end ? 'var(--go)' : 'var(--mu)'}" stroke-width="${w}" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - l / t.dur)}" transform="rotate(-90 ${size / 2} ${size / 2})"/></svg>`; };
+function tmRender() {
+  let d = $('#tmdock');
+  const live = TMR.filter(t => !t.rang).sort((a, b) => tmLeft(a) - tmLeft(b));
+  if (!live.length) { if (d && d.remove) d.remove(); } else {
+    if (!d) { d = document.createElement('div'); d.id = 'tmdock'; document.body.appendChild(d); }
+    const t = live[0];
+    d.innerHTML = `<button class="tmpill ${t.end ? '' : 'paused'}" data-act="tmOpen" aria-label="Minuteurs en cours">${ring(t, 30, 4)}<span class="tmpl"><b data-tmt="${t.id}">${fmtT(tmLeft(t))}</b><small>${esc(t.label)}</small></span>${live.length > 1 ? `<span class="tmn">+${live.length - 1}</span>` : ''}</button>`;
+  }
+  const top = typeof SHEETS !== 'undefined' && SHEETS[SHEETS.length - 1];
+  if (top && top.title === 'Minuteurs' && typeof refreshSheet === 'function') refreshSheet();
+  tmTick();
+}
+
+/* ---- écran des minuteurs en cours ---- */
+ACT.tmOpen = () => { if (typeof SHEETS !== 'undefined' && SHEETS.length && SHEETS[SHEETS.length - 1].title === 'Minuteurs') return; sheet('Minuteurs', () => {
+  const live = TMR.filter(t => !t.rang);
+  return `${live.map(t => `<div class="tmcard"><div class="tmbig">${ring(t, 230, 9)}<div class="tmin"><b data-tmt="${t.id}">${fmtT(tmLeft(t))}</b><span>${esc(t.label)}</span><small>${t.end ? ico('clock') + ' ' + hhmm(t.end) : 'en pause'}</small></div></div>
+    <div class="tmbtns"><button class="tmrb grey" data-act="tmCancel" data-id="${t.id}">Annuler</button><button class="tmrb plus" data-act="tmPlus" data-id="${t.id}">+1 min</button><button class="tmrb ${t.end ? 'orange' : 'green'}" data-act="tmPause" data-id="${t.id}">${t.end ? 'Pause' : 'Reprendre'}</button></div></div>`).join('') || '<div class="empty">Aucun minuteur en cours.</div>'}
+  <button class="btn w" style="margin-top:14px" data-act="tmNew">${ico('plus')} Nouveau minuteur</button>
+  <p class="xs muted" style="margin:10px 0 0">Garde Graméo ouvert : l’écran reste allumé tant qu’un minuteur tourne. Si tu verrouilles l’iPhone ou changes d’appli, il sonnera à ton retour dans Graméo.</p>`;
+}); };
+
+/* ---- réglage à molettes ---- */
+const WH = 40; // hauteur d'une ligne de molette
+function wheelHTML(k, max, unit, lab) { let h = ''; for (let i = 0; i <= max; i++) h += `<div class="tmit" data-v="${i}">${i}</div>`; return `<div class="tmwrap"><div class="tmcol" id="tmw${k}" tabindex="0" role="spinbutton" aria-label="${lab}" aria-valuemin="0" aria-valuemax="${max}">${h}</div><span class="tmu">${unit}</span></div>`; }
+ACT.tmNew = el => {
+  const ds = el && el.dataset || {}, s1 = +ds.s || 0, s2 = +ds.s2 || 0, preset = s1 || 0;
+  const lab0 = ds.l || '';
+  sheet('Nouveau minuteur', () => `${ds.raw ? `<div class="note g" style="margin-bottom:10px">Écrit dans la recette : « ${esc(ds.raw)} ». Réglé sur ${fmtDur(s1)}${s2 ? ` : vérifie la cuisson à ${fmtDur(s1)}, ou choisis ${fmtDur(s2)}` : ''}.</div>` : ''}
+   <div class="tmpick"><div class="tmband" aria-hidden="true"></div>${wheelHTML('h', 23, 'h', 'Heures')}${wheelHTML('m', 59, 'min', 'Minutes')}${wheelHTML('s', 59, 's', 'Secondes')}</div>
+   <div class="tmpre">${(s2 ? [s1, s2] : []).concat([60, 180, 300, 600, 900, 1200, 1800, 2700, 3600]).filter((v, i, a) => a.indexOf(v) === i).slice(0, 10).map(v => `<button class="chip" data-tmset="${v}">${fmtDur(v)}</button>`).join('')}</div>
+   <label class="f"><span>Libellé</span><input class="i" id="tmL" value="${esc(lab0)}" placeholder="Minuteur"></label>
+   <div class="tmbtns" style="margin-top:16px"><button class="tmrb grey" data-act="sclose">Annuler</button><button class="tmrb green" id="tmGo">Démarrer</button></div>
+   <button class="lnk sm tmtest" data-act="tmTest">${ico('clock')} Écouter la sonnerie</button>`,
+  { mount: b => {
+    const cols = { h: $('#tmwh', b), m: $('#tmwm', b), s: $('#tmws', b) }, maxv = { h: 23, m: 59, s: 59 };
+    const get = k => Math.max(0, Math.min(maxv[k], Math.round(cols[k].scrollTop / WH)));
+    const total = () => get('h') * 3600 + get('m') * 60 + get('s');
+    const go = $('#tmGo', b), upd = () => { go.disabled = !total(); for (const k in cols) { const v = get(k); cols[k].setAttribute('aria-valuenow', v); $$('.tmit', cols[k]).forEach(x => x.classList.toggle('on', +x.dataset.v === v)); } };
+    const set = (sec, smooth) => { const v = { h: Math.floor(sec / 3600), m: Math.floor(sec % 3600 / 60), s: sec % 60 }; for (const k in cols) cols[k].scrollTo({ top: v[k] * WH, behavior: smooth ? 'smooth' : 'auto' }); setTimeout(upd, smooth ? 350 : 0); };
+    for (const k in cols) {
+      const c = cols[k]; let tm; c.addEventListener('scroll', () => { clearTimeout(tm); tm = setTimeout(upd, 90); }, { passive: true });
+      c.addEventListener('click', e => { const it = e.target.closest('.tmit'); if (it) c.scrollTo({ top: +it.dataset.v * WH, behavior: 'smooth' }); });
+      c.addEventListener('keydown', e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); c.scrollTo({ top: (get(k) + (e.key === 'ArrowUp' ? -1 : 1)) * WH, behavior: 'smooth' }); } });
+    }
+    $$('[data-tmset]', b).forEach(x => x.onclick = () => set(+x.dataset.tmset, true));
+    requestAnimationFrame(() => set(preset || 600, false));
+    go.onclick = () => { const sec = total(); if (!sec) return; tmStart(sec, val('tmL')); closeSheet(); toast('Minuteur lancé : ' + fmtDur(sec)); };
+  } });
+};
+ACT.tmAdd = el => ACT.tmNew(el && +el.dataset.m ? { dataset: { s: String(+el.dataset.m * 60), l: el.dataset.l || '' } } : null); // ancien bouton
+
+/* ---- reprise après rechargement ---- */
+setTimeout(() => { tmRender(); if (TMR.some(t => t.rang)) tmAlarm(); tmWakeSync(); }, 0);
+/* iOS n'active le son qu'après un geste : le premier appui dans l'appli le prépare */
+document.addEventListener('pointerdown', () => { if (!AU.ctx || AU.ctx.state !== 'running') audioUnlock(); }, { capture: true, passive: true });
 
 </script>
 </body></html>

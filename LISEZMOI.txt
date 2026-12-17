@@ -133,3 +133,12 @@ réduites à « coût incomplet ».
 Base : droits inutiles retirés au rôle public (anon) et TRUNCATE/TRIGGER/REFERENCES retirés partout ;
 grameo_history en lecture seule pour l'utilisateur. Tests : sources/regressions.cjs,
 tests-navigateur/donnees-reelles.py.
+
+MINUTEURS (timer.js)
+Durées lues dans le texte des étapes (« 12 à 15 min », « 1 h 30 », « 12 h ») → boutons ; un appui ouvre le
+réglage à molettes déjà positionné, « Démarrer » suffit. Pastille flottante partout (mode fabrication compris),
+écran des minuteurs avec anneau, Pause/Reprendre, +1 min, Annuler. Fin : alerte plein écran et carillon en boucle
+(Web Audio, navigator.audioSession « playback » pour passer outre le bouton silencieux) jusqu'à « Arrêter ».
+Écran maintenu allumé tant qu'un minuteur tourne. Minuteurs propres à l'appareil (localStorage grameo.minuteurs).
+Limite : une appli web ne peut pas sonner quand l'iPhone est verrouillé ou qu'on est dans une autre appli ;
+elle sonne au retour. Test : tests-navigateur/minuteurs.py.

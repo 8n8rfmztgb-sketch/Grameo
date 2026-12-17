@@ -31,7 +31,7 @@ console.log('28 tests initiaux et vérifications complémentaires réussis');
 const script=fs.readFileSync('index.html','utf8').split('<script>\n')[1].split('</script>')[0];
 new vm.Script(script);
 const dom={addEventListener(){},querySelector(){return dom},querySelectorAll(){return []}};
-vm.runInNewContext(script.split('/* ---- démarrage ---- */')[0]+['sync','scan','glossary','catalog'].map(x=>fs.readFileSync(x+'.js','utf8').replace('\nsyncInit();','')).join('\n')+`
+vm.runInNewContext(script.split('/* ---- démarrage ---- */')[0]+['sync','scan','glossary','catalog','timer'].map(x=>fs.readFileSync(x+'.js','utf8').replace('\nsyncInit();','')).join('\n')+`
 loadExample();
 const m={items:[{planned:30,made:20,sold:15,lost:1,price:3,unitCost:1}],fee:5,other:3};const mt=mkTotals(m);if(mt.result!==17||mt.unsold!==4)throw Error('marché');R={v:'marketday',id:S.markets[0].id};if(!VIEWS.marketday().includes('Fabriqué'))throw Error('saisie');
 for(const v of ['home','courses','market','recipes','projects','stocks','recipe','project']){
