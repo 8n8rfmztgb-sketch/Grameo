@@ -228,7 +228,7 @@ async function cloudRead(task, blobs) {
   if (error) {
     let j = null; try { j = await error.context.json(); } catch (e) { }
     const c = j && j.error;
-    throw Object.assign(new Error(c === 'quota' ? 'Limite gratuite de lecture atteinte : réessaie dans une minute (ou demain si la limite du jour est dépassée).' : c === 'no_key' ? 'Lecture des photos pas encore configurée (clé Gemini manquante dans Supabase).' : 'Lecture impossible (' + ((j && j.message) || error.message || 'erreur') + ').'), { code: c || 'err' });
+    throw Object.assign(new Error(c === 'busy' ? 'Le service de lecture de Google est surchargé en ce moment : réessaie dans une minute.' : c === 'quota' ? 'Limite gratuite de lecture atteinte : réessaie dans une minute (ou demain si la limite du jour est dépassée).' : c === 'no_key' ? 'Lecture des photos pas encore configurée (clé Gemini manquante dans Supabase).' : 'Lecture impossible (' + ((j && j.message) || error.message || 'erreur') + ').'), { code: c || 'err' });
   }
   if (!data || !data.ok || !data.data) throw new Error('Réponse de lecture illisible.');
   return data.data;

@@ -4,7 +4,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
 const ORIGINS = ["https://grameo.netlify.app", "http://localhost:8765"];
-const MODELS = (Deno.env.get("GEMINI_MODELS") || "gemini-flash-latest,gemini-flash-lite-latest").split(",").map((s) => s.trim()).filter(Boolean);
+const MODELS = (Deno.env.get("GEMINI_MODELS") || "gemini-flash-latest,gemini-flash-lite-latest,gemini-3.5-flash-lite,gemini-3.1-flash-lite").split(",").map((s) => s.trim()).filter(Boolean);
 const RULES = "Règles absolues : recopie uniquement ce qui est écrit ou clairement visible sur les images ; n'invente, ne complète et ne devine jamais une valeur ; mets null quand c'est absent ou illisible ; liste dans \"unsure\" les champs douteux. Réponds en français, en JSON strict, sans texte autour.";
 const PROMPTS: Record<string, string> = {
   recipe: `Tu lis une ou plusieurs photos de pages d'un livre ou d'une fiche de boulangerie-pâtisserie (dans l'ordre).
@@ -77,22 +77,34 @@ Deno.serve(async (req) => {
     contents: [{ role: "user", parts: [{ text: prompt }, ...imgs.map((im) => ({ inline_data: { mime_type: im.mime, data: im.data } }))] }],
     generationConfig: { temperature: 0.1, responseMimeType: "application/json" },
   };
+  // Google renvoie parfois « forte demande » (503) : on réessaie, puis on passe au modèle suivant
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const t0 = Date.now();
   let last = "";
   for (const model of MODELS) {
-    try {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, body: JSON.stringify(payload),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (r.status === 429) { last = "quota"; continue; }
-      if (r.status === 404) { last = "model"; continue; }
-      if (!r.ok) { last = (j?.error?.message || "HTTP " + r.status).slice(0, 200); continue; }
-      const text = (j?.candidates?.[0]?.content?.parts || []).map((p: { text?: string }) => p.text || "").join("");
-      if (!text) { last = j?.candidates?.[0]?.finishReason || "vide"; continue; }
-      let data;
-      try { data = JSON.parse(text); } catch { const a = text.indexOf("{"), b = text.lastIndexOf("}"); try { data = JSON.parse(text.slice(a, b + 1)); } catch { last = "json"; continue; } }
-      return out(req, 200, { ok: true, model, data });
-    } catch (e) { last = String((e as Error).message || e).slice(0, 200); }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (Date.now() - t0 > 110_000) break;
+      try {
+        const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 55_000);
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+          method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, body: JSON.stringify(payload), signal: ctl.signal,
+        }).finally(() => clearTimeout(to));
+        const j = await r.json().catch(() => ({}));
+        const msg = String(j?.error?.message || "");
+        if (r.status === 503 || r.status === 500 || /high demand|overloaded|unavailable/i.test(msg)) { last = "busy"; await wait(1500 * (attempt + 1)); continue; }
+        if (r.status === 429) { last = last === "busy" ? "busy" : "quota"; break; }
+        if (r.status === 404) { if (!last) last = "model"; break; }
+        if (!r.ok) { last = (msg || "HTTP " + r.status).slice(0, 200); break; }
+        const text = (j?.candidates?.[0]?.content?.parts || []).filter((p: { thought?: boolean }) => !p.thought).map((p: { text?: string }) => p.text || "").join("");
+        if (!text) { last = j?.candidates?.[0]?.finishReason || "vide"; break; }
+        let data;
+        try { data = JSON.parse(text); } catch { const a = text.indexOf("{"), b = text.lastIndexOf("}"); try { data = JSON.parse(text.slice(a, b + 1)); } catch { last = "json"; break; } }
+        console.log(JSON.stringify({ task: body.task, model, attempt, ms: Date.now() - t0, photos: imgs.length }));
+        return out(req, 200, { ok: true, model, data });
+      } catch (e) { last = (e as Error).name === "AbortError" ? "busy" : String((e as Error).message || e).slice(0, 200); }
+    }
   }
+  console.log(JSON.stringify({ task: body.task, fail: last, ms: Date.now() - t0, photos: imgs.length }));
+  if (last === "busy") return out(req, 503, { ok: false, error: "busy", message: "Service de lecture surchargé." });
   return out(req, last === "quota" ? 429 : 502, { ok: false, error: last === "quota" ? "quota" : "ai", message: last });
 });
