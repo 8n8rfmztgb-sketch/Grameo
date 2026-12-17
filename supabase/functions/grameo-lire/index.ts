@@ -53,6 +53,12 @@ const out = (req: Request, status: number, body: unknown) =>
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(req) });
   if (req.method !== "POST") return out(req, 405, { ok: false, error: "method" });
+  // la clé publique de l'app est aussi un jeton valide : on exige un utilisateur connecté
+  try {
+    const tok = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+    const b64 = tok.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"), p = JSON.parse(atob(b64 + "=".repeat((4 - b64.length % 4) % 4)));
+    if (p.role !== "authenticated" || !p.sub) return out(req, 401, { ok: false, error: "login", message: "Connexion requise." });
+  } catch { return out(req, 401, { ok: false, error: "login", message: "Connexion requise." }); }
   const key = Deno.env.get("GEMINI_API_KEY");
   if (!key) return out(req, 503, { ok: false, error: "no_key", message: "Clé Gemini non configurée." });
   let body: { task?: string; images?: { mime: string; data: string }[] };
