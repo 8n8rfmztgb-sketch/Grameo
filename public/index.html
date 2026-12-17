@@ -921,7 +921,7 @@ async function imgBlob(ref, thumb) { return idbGet((thumb ? 't:' : 'm:') + ref);
 function imgHTML(ref, opt = {}) {
   if (!ref) return '';
   const st = opt.style || 'width:100%;height:100%;object-fit:cover;display:block';
-  if (/^data:/.test(ref)) return `<img src="${esc(ref)}" alt="${esc(opt.alt || '')}" style="${st}">`;
+  if (/^(data:|imports\/)/.test(ref)) return `<img src="${esc(ref)}" alt="${esc(opt.alt || '')}" style="${st}">`;
   return `<img data-img="${esc(ref)}" data-t="${opt.thumb ? 1 : 0}" alt="${esc(opt.alt || '')}" style="${st};background:var(--fl)">`;
 }
 /* zone recadrée d’une page (étape illustrée) : crop en fractions [x, y, w, h] */
@@ -952,8 +952,8 @@ function storageStats() {
 /* migration des anciennes photos enregistrées en texte (data:) */
 async function migrateDataUrls() {
   let n = 0;
-  const conv = async (o, k, kind) => { if (o && typeof o[k] === 'string' && o[k].startsWith('data:')) { try { o[k] = await storeImage(o[k], kind); n++; } catch (e) { } } };
-  for (const r of S.recipes) await conv(r, 'photo', 'recette');
+  const conv = async (o, k, kind) => { if (o && typeof o[k] === 'string' && /^(data:|imports\/)/.test(o[k])) { try { o[k] = await storeImage(o[k], kind); n++; } catch (e) { } } };
+  for (const r of S.recipes) { await conv(r, 'photo', 'recette'); for (const st of r.steps || []) if (st.img) await conv(st.img, 'ref', 'etape'); }
   for (const p of S.projects) for (let i = 0; i < (p.photos || []).length; i++) await conv(p.photos, i, 'projet');
   for (const r of S.refs) await conv(r, 'photo', 'produit');
   if (n) { save(); render(); }
@@ -1382,19 +1382,19 @@ VIEWS.recipe = () => {
   <div class="rh"><div class="im">${recArt(r)}<button class="ib bk" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button></div>
    <div>${srcChip(r)} <span class="chip">${esc(r.cat)}</span> ${r.base ? '<span class="chip g">Préparation de base</span>' : ''} <span class="chip">v${r.version}</span><h1 style="font-size:clamp(28px,6vw,40px);margin:10px 0 6px">${esc(r.name)}</h1>
    <p class="muted" style="margin:0">${r.kind === 'methode' ? 'Méthode de travail · ' + (r.steps || []).length + ' étape(s)' : q(E.effYield(r) * f, 'g') + (r.loss ? ' utiles (pertes ' + nf(r.loss, 1) + ' %)' : '')}${r.portions ? ' · ' + nf(r.portions * f, 1) + ' ' + PU(r) : ''}${r.dims ? ' · ' + esc(r.dims) : ''}${r.temp ? ' · ' + r.temp + ' °C' : ''}${r.times && r.times.active ? ' · ' + r.times.active + ' min actives' : ''}</p>
-   <div class="kpis" style="margin-top:12px"><div class="kpi"><b>${eur(c.missing.length ? null : c.total)}</b><span>Coût matières${f !== 1 ? ' (×' + nf(f, 3) + ')' : ''}</span></div><div class="kpi"><b>${per == null ? eur(c.total / (r.yield * f) * 100) : eur(per)}</b><span>${per == null ? 'Pour 100 g' : 'Par ' + PU1(r)}</span></div></div></div></div>
+  ${r.kind === 'methode' ? `<div class="sec"><h2>À retenir</h2><button class="lnk" data-act="editRecipe" data-id="${r.id}">Modifier</button></div>${r.notes ? `<div class="panel" style="padding:14px 16px;white-space:pre-line">${esc(r.notes)}</div>` : ''}` : `   <div class="kpis" style="margin-top:12px"><div class="kpi"><b>${eur(c.missing.length ? null : c.total)}</b><span>Coût matières${f !== 1 ? ' (×' + nf(f, 3) + ')' : ''}</span></div><div class="kpi"><b>${per == null ? eur(c.total / (r.yield * f) * 100) : eur(per)}</b><span>${per == null ? 'Pour 100 g' : 'Par ' + PU1(r)}</span></div></div></div></div>
   ${(() => { const ys = E.yieldStats(r); return ys ? `<div class="note" style="margin-top:12px;display:flex;gap:10px;align-items:center;justify-content:space-between"><span>Rendement constaté : ${nf(ys.avg * 100)} % du théorique sur ${ys.n} fabrication${ys.n > 1 ? 's' : ''}.</span>${Math.abs((1 - ys.avg) * 100 - (r.loss || 0)) > 1 && ys.avg < 1 ? `<button class="btn" style="min-height:40px" data-act="useLoss" data-id="${r.id}" data-v="${E.r2((1 - ys.avg) * 100)}">Utiliser ${nf((1 - ys.avg) * 100)} % de pertes</button>` : ''}</div>` : ''; })()}
   ${c.missing.length ? `<div class="note a" style="margin-top:12px;display:flex;gap:10px;align-items:center;justify-content:space-between"><span>Prix manquant : ${c.missing.map(ingName).join(', ')}.</span><button class="btn" style="min-height:40px" data-act="priceFill" data-id="${r.id}">Compléter</button></div>` : ''}${c.errors.length ? `<div class="note r" style="margin-top:12px">${c.errors.map(esc).join('<br>')}</div>` : ''}
   <div class="sec"><h2>Adapter</h2>${f !== 1 ? `<button class="lnk" data-act="rf" data-id="${r.id}" data-f="1">Revenir à ×1</button>` : ''}</div>
   <div class="seg scalegrid">${[.5, 1, 1.5, 2, 3].map(x => `<button aria-pressed="${Math.abs(f - x) < 1e-9}" data-act="rf" data-id="${r.id}" data-f="${x}">×${nf(x, 1)}</button>`).join('')}<button data-act="scaleRecipe" data-id="${r.id}">Adapter ${r.pu && r.pu !== 'parts' ? 'aux ' + PU(r) : 'aux parts'} ou au moule</button></div>
   <div class="sec"><h2>Ingrédients</h2><button class="lnk" data-act="editRecipe" data-id="${r.id}">Modifier</button></div>
   <div class="list">${r.lines.map(l => { const qq = l.qty * f; if (l.type === 'r') { const sr = E.rec(S, l.id); const sc = E.recipeCost(S, l.id, qq / sr.yield); return `<div class="ln" data-go="recipe" data-id="${l.id}" style="cursor:pointer"><span><b>${esc(sr.name)}</b><br><span class="xs muted">Sous-recette · ${nf(qq / sr.yield * 100)} % du lot</span></span><span class="qq">${q(qq, 'g')}</span><span class="cc">${eur(sc.total)}</span></div>`; } const ing = E.ing(S, l.id), up = E.ingUnitPrice(S, l.id); return `<div class="ln" data-go="ing" data-id="${l.id}" style="cursor:pointer"><span>${esc(ing.name)}${ing.pieceW && ing.unit === 'pc' ? `<br><span class="xs muted">≈ ${q(qq * ing.pieceW, 'g')}</span>` : ''}</span><span class="qq">${q(qq, ing.unit)}</span><span class="cc">${up == null ? 'prix ?' : eur(up * qq)}</span></div>`; }).join('')}</div>
-  <div class="sec"><h2>Allergènes</h2></div><div class="panel" style="padding:14px 16px">${algChips(al)}</div>
+  <div class="sec"><h2>Allergènes</h2></div><div class="panel" style="padding:14px 16px">${algChips(al)}</div>`}
   ${r.steps && r.steps.length ? `<div class="sec"><h2>Étapes</h2><span class="muted sm">${r.steps.filter(s => s.img).length} illustrée(s)</span></div><div class="list">${r.steps.map((s, i) => `<div style="padding:14px 16px;${i ? 'border-top:1px solid var(--ln)' : ''}"><div style="display:flex;gap:12px;align-items:flex-start"><span class="av" style="width:32px;height:32px;font-size:16px">${i + 1}</span><span style="flex:1">${esc(s.t)}${s.min ? ` <span class="chip">${s.min} min</span>` : ''}</span><button class="ib" data-act="stepImg" data-id="${r.id}" data-i="${i}" aria-label="Image de l’étape">${ico('cam')}</button></div>${s.img ? `<div style="margin:10px 0 0 44px">${stepImgHTML(s)}</div>` : ''}</div>`).join('')}</div>` : ''}
   <div class="sec"><h2>Pages ${srcOf(r).type === 'livre' ? 'du livre' : 'source'}</h2><button class="lnk" data-act="addPages" data-id="${r.id}">Ajouter</button></div>
   ${(r.pages || []).length ? `<div class="hscroll">${r.pages.map(p => `<button data-act="viewPage" data-ref="${esc(p)}" style="width:96px;aspect-ratio:3/4;border:1px solid var(--gl);border-radius:12px;overflow:hidden;padding:0;cursor:pointer">${imgHTML(p, { thumb: true })}</button>`).join('')}</div>` : '<p class="sm muted">Photographie les pages : tu pourras ensuite associer une zone de page à chaque étape, sans stocker d’image supplémentaire.</p>'}
   ${trialsHTML(r)}
-  ${r.notes ? `<div class="sec"><h2>Notes</h2></div><div class="note">${esc(r.notes)}</div>` : ''}
+  ${r.notes && r.kind !== 'methode' ? `<div class="sec"><h2>Notes</h2></div><div class="note">${esc(r.notes)}</div>` : ''}
   ${usedIn.length ? `<div class="sec"><h2>Utilisée dans</h2></div><div class="list">${usedIn.map(x => `<button class="row" data-go="recipe" data-id="${x.id}"><span class="t"><b>${esc(x.name)}</b></span></button>`).join('')}</div>` : ''}
   <div class="sec"><h2>Actions</h2></div>
   <div class="btns"><button class="btn p" data-act="fabRecipe" data-id="${r.id}">${ico('play')} Fabriquer ×${nf(f, 2)}</button><button class="btn" data-act="toProject" data-id="${r.id}">${ico('proj')} Ajouter à un projet</button><button class="btn" data-act="favR" data-id="${r.id}">${ico('star')} ${r.fav ? 'Retirer des favoris' : 'Favori'}</button>
@@ -3161,7 +3161,7 @@ const symSave = () => { try { localStorage.setItem(SYNC_KEY, JSON.stringify(SYM)
 const deviceName = () => { const u = navigator.userAgent; return /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Mac/.test(u) ? 'Mac' : /Windows/.test(u) ? 'PC Windows' : 'navigateur'; };
 const localEmpty = st => !st || !((st.recipes || []).length || (st.ings || []).length || (st.projects || []).length || (st.productions || []).length || (st.lots || []).length);
 const SYNC_LABEL = { off: 'Non connecté', idle: 'À jour', pending: 'Modifications en attente d’envoi', syncing: 'Synchronisation…', offline: 'Hors connexion : envoi au retour du réseau', error: 'Erreur de synchronisation', conflict: 'Choix nécessaire : deux versions différentes', unavailable: 'Synchronisation indisponible ici' };
-function setSync(st, msg) { SY.status = st; SY.msg = msg || ''; const el = $('#syncLine'); if (el) el.innerHTML = syncLineHTML(); }
+function setSync(st, msg) { SY.status = st; SY.msg = msg || ''; if (st === 'idle') setTimeout(importPacks, 50); const el = $('#syncLine'); if (el) el.innerHTML = syncLineHTML(); }
 function syncLineHTML() { const c = { idle: 'g', error: 'r', conflict: 'r', offline: 'a', pending: 'a' }[SY.status] || ''; return `<span class="pill ${c}">${esc(SYNC_LABEL[SY.status] || SY.status)}</span>${SY.msg ? ` <span class="xs muted">${esc(SY.msg)}</span>` : ''}${SYM.last && SY.user ? `<span class="xs muted" style="display:block;margin-top:4px">Dernier envoi ou réception : ${esc(new Date(SYM.last).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}</span>` : ''}`; }
 
 function loadLib() {
@@ -3289,7 +3289,7 @@ async function adoptServer(row, why) {
   SYM.uid = SY.user.id; SYM.rev = row.rev; SYM.dirty = false; SYM.last = Date.now(); symSave(); SY.conflict = null;
   closeOnboard(); render();
   setSync('syncing', 'Récupération des photos…');
-  const ph = await downloadPhotos(S); hydrate();
+  const ph = await downloadPhotos(S); try { await migrateDataUrls(); } catch (e) { } hydrate();
   setSync(ph.failed.length ? 'error' : 'idle', ph.failed.length ? ph.failed.length + ' photo(s) n’ont pas pu être récupérées ou vérifiées.' : '');
   if (why !== 'retour' || ph.failed.length) toast(why === 'retour' ? 'Données mises à jour depuis ' + (row.device || 'un autre appareil') : 'Données du compte chargées (' + (S.recipes || []).length + ' recette(s))');
   if (R.v === 'settings') render();
@@ -3361,6 +3361,27 @@ ACT.syncRestore = el => ask('Restaurer cette version ?', 'Tes données actuelles
   const ph = await downloadPhotos(S); hydrate();
   toast(ph.failed.length ? 'Version restaurée · ' + ph.failed.length + ' photo(s) indisponible(s)' : 'Version restaurée', () => { S = JSON.parse(prev); save(); render(); });
 });
+/* ---- fiches préparées pour ce compte (imports/index.json sur le site) ----
+   Chaque lot n'est ajouté qu'une fois, au bon compte, sans doublon de nom ; les photos sont ensuite
+   converties en photos locales puis envoyées dans le dossier privé du compte. */
+let IMPORTING = false;
+async function importPacks() {
+  if (IMPORTING || !SY.user || window.claude) return; IMPORTING = true;
+  try {
+    const res = await fetch('imports/index.json', { cache: 'no-store' }); if (!res.ok) return;
+    const idx = await res.json(); S.settings.imports = S.settings.imports || {};
+    for (const p of idx.packs || []) {
+      if (p.uid !== SY.user.id || S.settings.imports[p.id]) continue;
+      const r2 = await fetch('imports/' + p.file, { cache: 'no-store' }); if (!r2.ok) continue;
+      const pack = await r2.json(), have = new Set(S.recipes.map(r => E.norm(r.name))); let n = 0;
+      commit('Fiches ajoutées : ' + (pack.label || p.id), () => {
+        for (const r of pack.recipes || []) if (!have.has(E.norm(r.name))) { S.recipes.push(Object.assign({}, r, { id: E.uid('rc') })); n++; }
+        S.settings.imports[p.id] = E.today();
+      }, false);
+      if (n) { toast(n + ' fiche(s) ajoutée(s) : ' + (pack.label || '')); try { await migrateDataUrls(); } catch (e) { } }
+    }
+  } catch (e) { } finally { IMPORTING = false; }
+}
 /* ---- lecture des photos par le serveur (Gemini) ---- */
 async function photoForAI(b) {
   const u = URL.createObjectURL(b);

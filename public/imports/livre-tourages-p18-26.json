@@ -1,0 +1,552 @@
+{
+ "id": "livre-tourages-p18-26",
+ "label": "Beurrage et tourages (p. 18 à 26)",
+ "recipes": [
+  {
+   "name": "Préparation du beurre de tourage",
+   "cat": "Méthodes",
+   "kind": "methode",
+   "base": false,
+   "yield": 0,
+   "portions": 0,
+   "pu": "parts",
+   "lines": [],
+   "steps": [
+    {
+     "t": "Poser la plaque de beurre sur une feuille plastique.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/beurre_1.jpg"
+     }
+    },
+    {
+     "t": "Taper le beurre au rouleau pour l’assouplir.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/beurre_2.jpg"
+     }
+    },
+    {
+     "t": "Continuer à taper régulièrement sur toute la surface.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/beurre_3.jpg"
+     }
+    },
+    {
+     "t": "Le beurre s’étale et prend des stries régulières.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/beurre_4.jpg"
+     }
+    },
+    {
+     "t": "Beurre aplati, enfermé dans la feuille pliée aux bonnes dimensions.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/beurre_5.jpg"
+     }
+    },
+    {
+     "t": "Abaisser au rouleau à l’intérieur de la feuille.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/beurre_6.jpg"
+     }
+    },
+    {
+     "t": "Étaler vers les angles pour remplir la feuille.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/beurre_7.jpg"
+     }
+    },
+    {
+     "t": "Égaliser l’épaisseur au rouleau.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/beurre_8.jpg"
+     }
+    },
+    {
+     "t": "Terminer au rouleau pour une plaque bien régulière.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/beurre_9.jpg"
+     }
+    },
+    {
+     "t": "Beurre de tourage prêt : plaque régulière, à la forme du pâton.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/beurre_10.jpg"
+     }
+    }
+   ],
+   "pages": [],
+   "source": {
+    "type": "perso",
+    "page": "18-26"
+   },
+   "times": {},
+   "notes": "Méthode au rouleau (ou au laminoir) pour donner au beurre une forme et une texture adaptées au tourage.\n• Dimensions : la largeur du pâton × la moitié de sa longueur.\n• Consistance : proche de celle de la pâte à la sortie du réfrigérateur.\n• Température idéale : entre 12 et 16 °C selon le beurre.\n• À préparer à l’avance et à garder au réfrigérateur à la bonne température.\n\nSource : Livre (pages 18 à 26) · Beurrage et tourages.",
+   "temp": "",
+   "version": 1,
+   "rating": 0,
+   "fav": false,
+   "archived": false,
+   "used": ""
+  },
+  {
+   "name": "Beurrage",
+   "cat": "Méthodes",
+   "kind": "methode",
+   "base": false,
+   "yield": 0,
+   "portions": 0,
+   "pu": "parts",
+   "lines": [],
+   "steps": [
+    {
+     "t": "Poser le beurre sur la pâte : pâte et beurre doivent se chevaucher très régulièrement.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/beurrage_1.jpg"
+     }
+    },
+    {
+     "t": "Refermer la pâte sur le beurre : ni la pâte ni le beurre ne doivent dépasser du pâton.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/beurrage_2.jpg"
+     }
+    },
+    {
+     "t": "Pâton fermé, bords bien alignés.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/beurrage_3.jpg"
+     }
+    },
+    {
+     "t": "Couper les bords fermés du pâton.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/beurrage_4.jpg"
+     }
+    },
+    {
+     "t": "Couper l’autre bord : cela réduit l’élasticité sur les côtés.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/beurrage_5.jpg"
+     }
+    },
+    {
+     "t": "Allonger la pâte au rouleau.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/beurrage_6.jpg"
+     }
+    },
+    {
+     "t": "Continuer l’allongement régulièrement.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/beurrage_7.jpg"
+     }
+    },
+    {
+     "t": "Abaisser en longueur avant le tourage.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/beurrage_8.jpg"
+     }
+    }
+   ],
+   "pages": [],
+   "source": {
+    "type": "perso",
+    "page": "18-26"
+   },
+   "times": {},
+   "notes": "Première superposition de la pâte et du beurre. Si la pâte ou le beurre dépasse, le tourage peut manquer de régularité.\nCouper les bords fermés facilite l’allongement de la pâte.\n\nSource : Livre (pages 18 à 26) · Beurrage et tourages.",
+   "temp": "",
+   "version": 1,
+   "rating": 0,
+   "fav": false,
+   "archived": false,
+   "used": ""
+  },
+  {
+   "name": "Tourage : 2 tours simples",
+   "cat": "Méthodes",
+   "kind": "methode",
+   "base": false,
+   "yield": 0,
+   "portions": 0,
+   "pu": "parts",
+   "lines": [],
+   "steps": [
+    {
+     "t": "Abaisser le pâton en longueur.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/2ts_1.jpg"
+     }
+    },
+    {
+     "t": "Rabattre un tiers sur le milieu.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/2ts_2.jpg"
+     }
+    },
+    {
+     "t": "Rabattre le dernier tiers : 1er tour simple.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/2ts_3.jpg"
+     }
+    },
+    {
+     "t": "Tourner le pâton d’un quart de tour.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/2ts_4.jpg"
+     }
+    },
+    {
+     "t": "Couper les bords fermés.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/2ts_5.jpg"
+     }
+    },
+    {
+     "t": "Abaisser de nouveau en longueur.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/2ts_6.jpg"
+     }
+    },
+    {
+     "t": "Rabattre un tiers sur le milieu.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/2ts_7.jpg"
+     }
+    },
+    {
+     "t": "Rabattre le dernier tiers : 2e tour simple.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/2ts_8.jpg"
+     }
+    },
+    {
+     "t": "Pâton tourné, prêt pour l’abaisse finale.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/2ts_9.jpg"
+     }
+    }
+   ],
+   "pages": [],
+   "source": {
+    "type": "perso",
+    "page": "18-26"
+   },
+   "times": {},
+   "notes": "9 couches de beurre · transmission de force légère.\nPour des abaisses finales fines, de 2 à 3 mm (ex. mini viennoiseries).\nTour simple : longueur d’environ 3 à 3,5 fois la largeur du pâton.\nLes tours se font à la suite, sans détente.\n\nSource : Livre (pages 18 à 26) · Beurrage et tourages.",
+   "temp": "",
+   "version": 1,
+   "rating": 0,
+   "fav": false,
+   "archived": false,
+   "used": "",
+   "photo": "imports/tourage/croissant_1.jpg"
+  },
+  {
+   "name": "Tourage : 1 tour simple et 1 tour double",
+   "cat": "Méthodes",
+   "kind": "methode",
+   "base": false,
+   "yield": 0,
+   "portions": 0,
+   "pu": "parts",
+   "lines": [],
+   "steps": [
+    {
+     "t": "Abaisser le pâton en longueur.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/1ts1td_1.jpg"
+     }
+    },
+    {
+     "t": "Rabattre un tiers sur le milieu.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/1ts1td_2.jpg"
+     }
+    },
+    {
+     "t": "Rabattre le dernier tiers : tour simple.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/1ts1td_3.jpg"
+     }
+    },
+    {
+     "t": "Tourner le pâton d’un quart de tour.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/1ts1td_4.jpg"
+     }
+    },
+    {
+     "t": "Couper les bords fermés.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/1ts1td_5.jpg"
+     }
+    },
+    {
+     "t": "Abaisser de nouveau en longueur.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/1ts1td_6.jpg"
+     }
+    },
+    {
+     "t": "Rabattre une extrémité vers le milieu.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/1ts1td_7.jpg"
+     }
+    },
+    {
+     "t": "Rabattre l’autre extrémité pour qu’elles se rejoignent.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/1ts1td_8.jpg"
+     }
+    },
+    {
+     "t": "Replier en deux : tour double.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/1ts1td_9.jpg"
+     }
+    }
+   ],
+   "pages": [],
+   "source": {
+    "type": "perso",
+    "page": "18-26"
+   },
+   "times": {},
+   "notes": "12 couches de beurre · transmission de force modérée.\nPour des abaisses finales de 3 à 3,5 mm. Méthode très courante et passe-partout.\nTour simple : longueur d’environ 3 à 3,5 fois la largeur ; tour double : 4 à 4,5 fois.\nLes tours se font à la suite, sans détente.\n\nSource : Livre (pages 18 à 26) · Beurrage et tourages.",
+   "temp": "",
+   "version": 1,
+   "rating": 0,
+   "fav": false,
+   "archived": false,
+   "used": "",
+   "photo": "imports/tourage/croissant_2.jpg"
+  },
+  {
+   "name": "Tourage : 2 tours doubles",
+   "cat": "Méthodes",
+   "kind": "methode",
+   "base": false,
+   "yield": 0,
+   "portions": 0,
+   "pu": "parts",
+   "lines": [],
+   "steps": [
+    {
+     "t": "Abaisser le pâton en longueur.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/2td_1.jpg"
+     }
+    },
+    {
+     "t": "Rabattre une extrémité vers le milieu.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/2td_2.jpg"
+     }
+    },
+    {
+     "t": "Rabattre l’autre extrémité pour qu’elles se rejoignent.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/2td_3.jpg"
+     }
+    },
+    {
+     "t": "Replier en deux : 1er tour double.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/2td_4.jpg"
+     }
+    },
+    {
+     "t": "Couper les bords fermés.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/2td_5.jpg"
+     }
+    },
+    {
+     "t": "Abaisser de nouveau en longueur.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/2td_6.jpg"
+     }
+    },
+    {
+     "t": "Rabattre une extrémité vers le milieu.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/2td_7.jpg"
+     }
+    },
+    {
+     "t": "Rabattre l’autre extrémité pour qu’elles se rejoignent.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/2td_8.jpg"
+     }
+    },
+    {
+     "t": "Replier en deux : 2e tour double.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/2td_9.jpg"
+     }
+    }
+   ],
+   "pages": [],
+   "source": {
+    "type": "perso",
+    "page": "18-26"
+   },
+   "times": {},
+   "notes": "16 couches de beurre · transmission de force modérée.\nPour des abaisses finales de 3,5 à 4,5 mm (ex. pains au chocolat, couques).\nTour double : longueur d’environ 4 à 4,5 fois la largeur du pâton.\nLes tours se font à la suite, sans détente.\n\nSource : Livre (pages 18 à 26) · Beurrage et tourages.",
+   "temp": "",
+   "version": 1,
+   "rating": 0,
+   "fav": false,
+   "archived": false,
+   "used": "",
+   "photo": "imports/tourage/croissant_3.jpg"
+  },
+  {
+   "name": "Tourage : 3 tours simples",
+   "cat": "Méthodes",
+   "kind": "methode",
+   "base": false,
+   "yield": 0,
+   "portions": 0,
+   "pu": "parts",
+   "lines": [],
+   "steps": [
+    {
+     "t": "Abaisser le pâton en longueur.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/3ts_1.jpg"
+     }
+    },
+    {
+     "t": "Rabattre un tiers sur le milieu.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/3ts_2.jpg"
+     }
+    },
+    {
+     "t": "Rabattre le dernier tiers : 1er tour simple.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/3ts_3.jpg"
+     }
+    },
+    {
+     "t": "Couper les bords fermés.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/3ts_4.jpg"
+     }
+    },
+    {
+     "t": "Abaisser de nouveau en longueur.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/3ts_5.jpg"
+     }
+    },
+    {
+     "t": "Rabattre un tiers sur le milieu.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/3ts_6.jpg"
+     }
+    },
+    {
+     "t": "Rabattre le dernier tiers : 2e tour simple. Détente au froid : 30 min minimum avant le 3e tour.",
+     "min": 30,
+     "img": {
+      "ref": "imports/tourage/3ts_7.jpg"
+     }
+    },
+    {
+     "t": "Couper les bords fermés.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/3ts_8.jpg"
+     }
+    },
+    {
+     "t": "Abaisser de nouveau en longueur.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/3ts_9.jpg"
+     }
+    },
+    {
+     "t": "Rabattre un tiers sur le milieu.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/3ts_10.jpg"
+     }
+    },
+    {
+     "t": "Rabattre le dernier tiers : 3e tour simple.",
+     "min": 0,
+     "img": {
+      "ref": "imports/tourage/3ts_11.jpg"
+     }
+    }
+   ],
+   "pages": [],
+   "source": {
+    "type": "perso",
+    "page": "18-26"
+   },
+   "times": {},
+   "notes": "27 couches de beurre · transmission de force importante.\nPour des produits très friables, ou quand on incorpore une plus grande quantité de beurre de tourage.\nTour simple : longueur d’environ 3 à 3,5 fois la largeur du pâton.\nC’est le seul tourage où l’on fait une détente (30 min minimum) entre le 2e et le 3e tour.\n\nSource : Livre (pages 18 à 26) · Beurrage et tourages.",
+   "temp": "",
+   "version": 1,
+   "rating": 0,
+   "fav": false,
+   "archived": false,
+   "used": "",
+   "photo": "imports/tourage/croissant_4.jpg"
+  }
+ ]
+}

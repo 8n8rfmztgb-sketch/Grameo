@@ -44,7 +44,7 @@ async function imgBlob(ref, thumb) { return idbGet((thumb ? 't:' : 'm:') + ref);
 function imgHTML(ref, opt = {}) {
   if (!ref) return '';
   const st = opt.style || 'width:100%;height:100%;object-fit:cover;display:block';
-  if (/^data:/.test(ref)) return `<img src="${esc(ref)}" alt="${esc(opt.alt || '')}" style="${st}">`;
+  if (/^(data:|imports\/)/.test(ref)) return `<img src="${esc(ref)}" alt="${esc(opt.alt || '')}" style="${st}">`;
   return `<img data-img="${esc(ref)}" data-t="${opt.thumb ? 1 : 0}" alt="${esc(opt.alt || '')}" style="${st};background:var(--fl)">`;
 }
 /* zone recadrée d’une page (étape illustrée) : crop en fractions [x, y, w, h] */
@@ -75,8 +75,8 @@ function storageStats() {
 /* migration des anciennes photos enregistrées en texte (data:) */
 async function migrateDataUrls() {
   let n = 0;
-  const conv = async (o, k, kind) => { if (o && typeof o[k] === 'string' && o[k].startsWith('data:')) { try { o[k] = await storeImage(o[k], kind); n++; } catch (e) { } } };
-  for (const r of S.recipes) await conv(r, 'photo', 'recette');
+  const conv = async (o, k, kind) => { if (o && typeof o[k] === 'string' && /^(data:|imports\/)/.test(o[k])) { try { o[k] = await storeImage(o[k], kind); n++; } catch (e) { } } };
+  for (const r of S.recipes) { await conv(r, 'photo', 'recette'); for (const st of r.steps || []) if (st.img) await conv(st.img, 'ref', 'etape'); }
   for (const p of S.projects) for (let i = 0; i < (p.photos || []).length; i++) await conv(p.photos, i, 'projet');
   for (const r of S.refs) await conv(r, 'photo', 'produit');
   if (n) { save(); render(); }

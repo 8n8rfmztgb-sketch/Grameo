@@ -14,7 +14,7 @@ const symSave = () => { try { localStorage.setItem(SYNC_KEY, JSON.stringify(SYM)
 const deviceName = () => { const u = navigator.userAgent; return /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Mac/.test(u) ? 'Mac' : /Windows/.test(u) ? 'PC Windows' : 'navigateur'; };
 const localEmpty = st => !st || !((st.recipes || []).length || (st.ings || []).length || (st.projects || []).length || (st.productions || []).length || (st.lots || []).length);
 const SYNC_LABEL = { off: 'Non connecté', idle: 'À jour', pending: 'Modifications en attente d’envoi', syncing: 'Synchronisation…', offline: 'Hors connexion : envoi au retour du réseau', error: 'Erreur de synchronisation', conflict: 'Choix nécessaire : deux versions différentes', unavailable: 'Synchronisation indisponible ici' };
-function setSync(st, msg) { SY.status = st; SY.msg = msg || ''; const el = $('#syncLine'); if (el) el.innerHTML = syncLineHTML(); }
+function setSync(st, msg) { SY.status = st; SY.msg = msg || ''; if (st === 'idle') setTimeout(importPacks, 50); const el = $('#syncLine'); if (el) el.innerHTML = syncLineHTML(); }
 function syncLineHTML() { const c = { idle: 'g', error: 'r', conflict: 'r', offline: 'a', pending: 'a' }[SY.status] || ''; return `<span class="pill ${c}">${esc(SYNC_LABEL[SY.status] || SY.status)}</span>${SY.msg ? ` <span class="xs muted">${esc(SY.msg)}</span>` : ''}${SYM.last && SY.user ? `<span class="xs muted" style="display:block;margin-top:4px">Dernier envoi ou réception : ${esc(new Date(SYM.last).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}</span>` : ''}`; }
 
 function loadLib() {
@@ -142,7 +142,7 @@ async function adoptServer(row, why) {
   SYM.uid = SY.user.id; SYM.rev = row.rev; SYM.dirty = false; SYM.last = Date.now(); symSave(); SY.conflict = null;
   closeOnboard(); render();
   setSync('syncing', 'Récupération des photos…');
-  const ph = await downloadPhotos(S); hydrate();
+  const ph = await downloadPhotos(S); try { await migrateDataUrls(); } catch (e) { } hydrate();
   setSync(ph.failed.length ? 'error' : 'idle', ph.failed.length ? ph.failed.length + ' photo(s) n’ont pas pu être récupérées ou vérifiées.' : '');
   if (why !== 'retour' || ph.failed.length) toast(why === 'retour' ? 'Données mises à jour depuis ' + (row.device || 'un autre appareil') : 'Données du compte chargées (' + (S.recipes || []).length + ' recette(s))');
   if (R.v === 'settings') render();
@@ -214,6 +214,27 @@ ACT.syncRestore = el => ask('Restaurer cette version ?', 'Tes données actuelles
   const ph = await downloadPhotos(S); hydrate();
   toast(ph.failed.length ? 'Version restaurée · ' + ph.failed.length + ' photo(s) indisponible(s)' : 'Version restaurée', () => { S = JSON.parse(prev); save(); render(); });
 });
+/* ---- fiches préparées pour ce compte (imports/index.json sur le site) ----
+   Chaque lot n'est ajouté qu'une fois, au bon compte, sans doublon de nom ; les photos sont ensuite
+   converties en photos locales puis envoyées dans le dossier privé du compte. */
+let IMPORTING = false;
+async function importPacks() {
+  if (IMPORTING || !SY.user || window.claude) return; IMPORTING = true;
+  try {
+    const res = await fetch('imports/index.json', { cache: 'no-store' }); if (!res.ok) return;
+    const idx = await res.json(); S.settings.imports = S.settings.imports || {};
+    for (const p of idx.packs || []) {
+      if (p.uid !== SY.user.id || S.settings.imports[p.id]) continue;
+      const r2 = await fetch('imports/' + p.file, { cache: 'no-store' }); if (!r2.ok) continue;
+      const pack = await r2.json(), have = new Set(S.recipes.map(r => E.norm(r.name))); let n = 0;
+      commit('Fiches ajoutées : ' + (pack.label || p.id), () => {
+        for (const r of pack.recipes || []) if (!have.has(E.norm(r.name))) { S.recipes.push(Object.assign({}, r, { id: E.uid('rc') })); n++; }
+        S.settings.imports[p.id] = E.today();
+      }, false);
+      if (n) { toast(n + ' fiche(s) ajoutée(s) : ' + (pack.label || '')); try { await migrateDataUrls(); } catch (e) { } }
+    }
+  } catch (e) { } finally { IMPORTING = false; }
+}
 /* ---- lecture des photos par le serveur (Gemini) ---- */
 async function photoForAI(b) {
   const u = URL.createObjectURL(b);
