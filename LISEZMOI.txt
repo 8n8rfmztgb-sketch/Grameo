@@ -109,3 +109,8 @@ AJOUTS
   une image (pdf.js embarqué, public/vendor/, licence Apache 2.0 incluse ; 12 pages maximum par PDF).
 - Le titre du livre est corrigé à l'import (« viennoiserie »).
 - Le site principal s'ouvre sans compte Netlify ; seules les versions de test restent protégées.
+
+ASSISTANT
+- Sur le site, l'Assistant passe par Gemini (fonction grameo-lire, tâche « chat ») quand le compte est connecté.
+  Les outils (lire les données, calculer, comparer, proposer une action) s'exécutent dans l'app ; l'IA ne
+  modifie rien sans validation. Si Google est surchargé, réponse du moteur local. Test : smoke11.py.

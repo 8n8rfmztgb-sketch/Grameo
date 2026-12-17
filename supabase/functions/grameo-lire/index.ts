@@ -38,6 +38,12 @@ total de ligne = montant payé après remise immédiate.
 ${RULES}`,
 };
 
+const CHAT_TOOLS = ["lire_donnees", "calculer_recette", "comparer_recettes", "proposer_action"];
+const CHAT_BASE = {
+  systemInstruction: { parts: [{ text: "Tu es l'assistant de Graméo, l'application de laboratoire de boulangerie-pâtisserie de l'utilisateur. Réponds en français, clairement et brièvement. Pour toute donnée de l'utilisateur (stocks, recettes, projets, prix, courses), utilise les outils : n'invente jamais un chiffre, un prix ou un stock. Les modifications passent uniquement par proposer_action, que l'utilisateur valide. Si une information manque, dis-le." }] },
+  generationConfig: { temperature: 0.3 },
+};
+
 function cors(req: Request) {
   const o = req.headers.get("origin") || "";
   return {
@@ -61,19 +67,29 @@ Deno.serve(async (req) => {
   } catch { return out(req, 401, { ok: false, error: "login", message: "Connexion requise." }); }
   const key = Deno.env.get("GEMINI_API_KEY");
   if (!key) return out(req, 503, { ok: false, error: "no_key", message: "Clé Gemini non configurée." });
-  let body: { task?: string; images?: { mime: string; data: string }[] };
+  // deno-lint-ignore no-explicit-any
+  let body: { task?: string; images?: { mime: string; data: string }[]; contents?: any[]; tools?: any[] };
   try { body = await req.json(); } catch { return out(req, 400, { ok: false, error: "json" }); }
-  const prompt = PROMPTS[body.task || ""];
+  // Assistant : conversation avec outils exécutés dans l'app (aucune donnée gardée ici)
+  // deno-lint-ignore no-explicit-any
+  let chat: any = null;
+  if (body.task === "chat") {
+    const contents = Array.isArray(body.contents) ? body.contents : [], tools = Array.isArray(body.tools) ? body.tools : [];
+    if (!contents.length || contents.length > 40 || JSON.stringify(contents).length > 400_000) return out(req, 400, { ok: false, error: "chat", message: "Conversation trop longue." });
+    if (tools.some((t) => !CHAT_TOOLS.includes(t && t.name))) return out(req, 400, { ok: false, error: "tools" });
+    chat = { ...CHAT_BASE, contents, ...(tools.length ? { tools: [{ functionDeclarations: tools }] } : {}) };
+  }
+  const prompt = chat ? "chat" : PROMPTS[body.task || ""];
   const imgs = Array.isArray(body.images) ? body.images : [];
   if (!prompt) return out(req, 400, { ok: false, error: "task" });
-  if (!imgs.length || imgs.length > 8) return out(req, 400, { ok: false, error: "images", message: "Entre 1 et 8 photos." });
+  if (!chat && (!imgs.length || imgs.length > 8)) return out(req, 400, { ok: false, error: "images", message: "Entre 1 et 8 photos." });
   let total = 0;
   for (const im of imgs) {
     if (!/^image\/(jpeg|png|webp)$/.test(im.mime || "") || typeof im.data !== "string") return out(req, 400, { ok: false, error: "format" });
     total += im.data.length;
   }
   if (total > 14_000_000) return out(req, 413, { ok: false, error: "size", message: "Photos trop lourdes." });
-  const payload = {
+  const payload = chat || {
     contents: [{ role: "user", parts: [{ text: prompt }, ...imgs.map((im) => ({ inline_data: { mime_type: im.mime, data: im.data } }))] }],
     generationConfig: { temperature: 0.1, responseMimeType: "application/json" },
   };
@@ -95,6 +111,12 @@ Deno.serve(async (req) => {
         if (r.status === 429) { last = last === "busy" ? "busy" : "quota"; break; }
         if (r.status === 404) { if (!last) last = "model"; break; }
         if (!r.ok) { last = (msg || "HTTP " + r.status).slice(0, 200); break; }
+        if (chat) {
+          const parts = j?.candidates?.[0]?.content?.parts || [];
+          if (!parts.length) { last = j?.candidates?.[0]?.finishReason || "vide"; break; }
+          console.log(JSON.stringify({ task: "chat", model, attempt, ms: Date.now() - t0 }));
+          return out(req, 200, { ok: true, model, parts });
+        }
         const text = (j?.candidates?.[0]?.content?.parts || []).filter((p: { thought?: boolean }) => !p.thought).map((p: { text?: string }) => p.text || "").join("");
         if (!text) { last = j?.candidates?.[0]?.finishReason || "vide"; break; }
         let data;

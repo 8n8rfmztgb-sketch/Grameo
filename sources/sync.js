@@ -260,3 +260,32 @@ async function cloudRead(task, blobs) {
   return data.data;
 }
 syncInit();
+/* ---- Assistant : conversation avec Gemini via le serveur, outils exécutés dans l'app ----
+   L'IA ne voit que ce que les outils lui renvoient ; toute modification passe par proposer_action
+   et attend ta validation. */
+function gemSchema(x) { if (Array.isArray(x)) return x.map(gemSchema); if (!x || typeof x !== 'object') return x; const o = {}; for (const [k, v] of Object.entries(x)) o[k] = k === 'type' && typeof v === 'string' ? v.toUpperCase() : gemSchema(v); return o; }
+async function cloudChat(hist, tools) {
+  if (!SY.sb || !SY.user) throw new Error('Connecte-toi pour que l’IA réponde.');
+  if (navigator.onLine === false) throw new Error('Pas de connexion : l’IA demande internet.');
+  const decl = tools.map(t => ({ name: t.name, description: t.description, parameters: gemSchema(t.inputSchema) }));
+  const contents = hist.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
+  for (let turn = 0; turn < 6; turn++) {
+    const { data, error } = await SY.sb.functions.invoke('grameo-lire', { body: { task: 'chat', contents, tools: decl } });
+    if (error) {
+      let j = null; try { j = await error.context.json(); } catch (e) { }
+      const c = j && j.error;
+      throw new Error(c === 'busy' ? 'Le service de Google est surchargé en ce moment : réessaie dans une minute.' : c === 'quota' ? 'Limite gratuite atteinte pour l’instant.' : c === 'no_key' ? 'IA pas encore configurée (clé Gemini manquante).' : 'IA indisponible (' + ((j && j.message) || error.message || 'erreur') + ').');
+    }
+    const parts = (data && data.parts) || [], calls = parts.filter(p => p.functionCall);
+    if (!calls.length) { const t = parts.filter(p => p.text && !p.thought).map(p => p.text).join('').trim(); if (!t) throw new Error('Réponse vide de l’IA.'); return t; }
+    contents.push({ role: 'model', parts });
+    const answers = [];
+    for (const p of calls) {
+      const fc = p.functionCall, tool = tools.find(t => t.name === fc.name); let result;
+      try { result = tool ? await tool.execute(fc.args || {}) : { erreur: 'outil inconnu' }; } catch (e) { result = { erreur: e.message || String(e) }; }
+      answers.push({ functionResponse: { name: fc.name, response: { result: typeof result === 'string' ? result : JSON.parse(JSON.stringify(result ?? null)) } } });
+    }
+    contents.push({ role: 'user', parts: answers });
+  }
+  throw new Error('L’IA n’a pas terminé sa réponse.');
+}

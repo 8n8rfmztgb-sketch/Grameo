@@ -96,11 +96,9 @@ function applyAct(a, k) {
 async function sendChat(text, extra) {
   if (!text.trim()) return;
   S.chat.push({ role: 'user', text }); if (S.chat.length > 60) S.chat = S.chat.slice(-60); save(); render();
-  if (!SAMPLE) { S.chat.push({ role: 'assistant', text: extra ? extra + '\n\nPour l’effet sur la texture et le goût, l’analyse par Claude n’est pas disponible ici.' : localAssistant(text) }); save(); render(); return; }
-  $('#typing').innerHTML = '<div class="msg a">…</div>';
   const tools = [
     { name: 'lire_donnees', description: 'Lit les données de Graméo. sujet: stocks | projets | recettes | courses | prix | planning', inputSchema: { type: 'object', properties: { sujet: { type: 'string' } }, required: ['sujet'] }, execute: ({ sujet }) => dataFor(sujet) },
-    { name: 'calculer_recette', description: 'Calcule les quantités et le coût exact d’une recette multipliée par un facteur', inputSchema: { type: 'object', properties: { recette: { type: 'string' }, facteur: { type: 'number' } }, required: ['recette', 'facteur'] }, execute: ({ recette, facteur }) => { const r = S.recipes.map(x => ({ x, s: E.match(recette, x.name) })).filter(x => x.s).sort((a, b) => b.s - a.s)[0]; if (!r) throw new Error('recette inconnue'); const c = E.recipeCost(S, r.x.id, facteur); return { recette: r.x.name, facteur, lignes: r.x.lines.map(l => ({ nom: l.type === 'r' ? recName(l.id) : ingName(l.id), quantite: E.r2(l.qty * facteur), unite: l.type === 'r' ? 'g' : E.ing(S, l.id).unit })), cout_matieres_eur: E.r2(c.total) }; } },
+    { name: 'calculer_recette', description: 'Calcule les quantités et le coût exact d’une recette multipliée par un facteur', inputSchema: { type: 'object', properties: { recette: { type: 'string' }, facteur: { type: 'number' } }, required: ['recette', 'facteur'] }, execute: ({ recette, facteur }) => { const r = S.recipes.map(x => ({ x, s: E.match(recette, x.name) })).filter(x => x.s).sort((a, b) => b.s - a.s)[0]; if (!r) throw new Error('recette inconnue'); const c = E.recipeCost(S, r.x.id, facteur); return { recette: r.x.name, facteur, lignes: r.x.lines.map(l => ({ groupe: l.group || undefined, nom: l.label || (l.type === 'r' ? recName(l.id) : ingName(l.id)), quantite: l.qs ? 'QS' : l.unk ? 'inconnue' : l.disp ? E.r2(l.disp.qty * facteur) : E.r2(l.qty * facteur), unite: l.disp ? l.disp.unit : l.type === 'r' ? 'g' : E.ing(S, l.id).unit })), cout_matieres_eur: E.r2(c.total) }; } },
     { name: 'comparer_recettes', description: 'Compare deux ou trois recettes (tes recettes, livres ou idées IA) par leurs noms ; renvoie les quantités ramenées à 1 kg et les écarts calculés', inputSchema: { type: 'object', properties: { recettes: { type: 'array', items: { type: 'string' } } }, required: ['recettes'] }, execute: ({ recettes }) => { const items = recettes.map(findAnyRecipe).filter(Boolean).map(compItem); if (items.length < 2) throw new Error('recettes introuvables'); return compSummary(items); } },
     { name: 'proposer_action', description: 'Propose une modification que l’utilisateur devra confirmer. type: achat (ingredient, quantite en g/ml/pièces, prix_total_eur) | utilisation (ingredient, quantite) | termine (ingredient) | corriger_stock (ingredient, quantite) | devis (projet)', inputSchema: { type: 'object', properties: { type: { type: 'string' }, ingredient: { type: 'string' }, quantite: { type: 'number' }, prix_total_eur: { type: 'number' }, projet: { type: 'string' } }, required: ['type'] }, execute: a => proposeFromClaude(a) }
   ];
@@ -108,6 +106,14 @@ async function sendChat(text, extra) {
   const hist = S.chat.filter(m => m.role !== 'act').slice(-10).map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }));
   while (hist.length && hist[0].role !== 'user') hist.shift();
   hist[hist.length - 1] = { role: 'user', content: ctx + '\n\nDemande : ' + text + (extra ? '\n\nComparaison calculée par Graméo (chiffres exacts, ne les modifie pas) :\n' + extra + '\nExplique en pâtissier l’effet probable de ces différences sur la texture, le goût, la tenue et la conservation, en distinguant hypothèses et certitudes.' : '') };
+  const cloud = !SAMPLE && aiMode() === 'cloud';
+  if (!SAMPLE && !cloud) { S.chat.push({ role: 'assistant', text: (extra ? extra + '\n\nPour l’effet sur la texture et le goût, l’analyse par l’IA n’est pas disponible ici.' : localAssistant(text)) + (typeof SY !== 'undefined' && SY.sb && !SY.user ? '\n\n(Connecte-toi à ton compte Graméo pour que l’IA réponde.)' : '') }); save(); render(); return; }
+  if ($('#typing')) $('#typing').innerHTML = '<div class="msg a">…</div>';
+  if (cloud) {
+    try { S.chat.push({ role: 'assistant', text: await cloudChat(hist, tools) }); }
+    catch (e) { S.chat.push({ role: 'assistant', text: (e && e.message ? e.message : 'IA indisponible.') + '\n\nRéponse du moteur local :\n' + localAssistant(text) }); }
+    save(); render(); return;
+  }
   try {
     const res = await SAMPLE(hist, { tools, modelTier: 'default' });
     S.chat.push({ role: 'assistant', text: res.text || '…' });
