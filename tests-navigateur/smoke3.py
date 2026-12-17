@@ -26,7 +26,7 @@ async () => {
  // image storage
  let h; await T('storeImage',async()=>{const c=document.createElement('canvas');c.width=1600;c.height=1200;const x=c.getContext('2d');x.fillStyle='#c98a4b';x.fillRect(0,0,1600,1200);x.fillStyle='#fff';x.fillRect(200,200,600,400);const b=await new Promise(r=>c.toBlob(r,'image/png'));h=await storeImage(b,'page');const h2=await storeImage(b,'page');if(h!==h2)throw new Error('dedup');log.push('  img '+JSON.stringify(S.imgs[h]));});
  await T('step crop',async()=>{const r=S.recipes.find(x=>x.steps.length);r.pages=[h];r.steps[0].img={ref:h,crop:[.1,.15,.4,.35]};save();go('recipe',r.id);await wait(300);await hydrate();const im=document.querySelector('img[data-img]');if(!im||!im.src)throw new Error('no hydrate');});
- await T('fab with image',async()=>{const r=S.recipes.find(x=>x.steps[0]&&x.steps[0].img);startFab({kind:r.base?'base':'free',recipeId:r.id,factor:1});await wait(300);if(!document.querySelector('#fabv img[src]'))throw new Error('no step img');ACT.fabClose();});
+ await T('fab with image',async()=>{const r=S.recipes.find(x=>x.steps[0]&&x.steps[0].img);startFab({kind:r.base?'base':'free',recipeId:r.id,factor:1});ACT.fabSteps();await wait(300);if(!document.querySelector('#fabv img[src]'))throw new Error('no step img');ACT.fabDrop();});
  await T('cropper',()=>{ACT.stepImg(d({id:S.recipes.find(x=>x.pages).id,i:0}));closeSheet();});
  await T('market',()=>{const m=S.markets[0];go('marketday',m.id);ACT.mkStatus(d({k:'en cours'}));ACT.mkSell(d({k:0}));ACT.mkSell(d({k:0}));ACT.mkStatus(d({k:'clos'}));log.push('  market '+JSON.stringify(mkTotals(S.markets[0])));});
  await T('pattern',()=>{go('patterns');updPattern();log.push('  pattern '+document.querySelector('#ptO').innerText.replace(/\n/g,' ').slice(0,140));ACT.patPrint();closeSheet();});
@@ -48,10 +48,10 @@ async () => {
 }"""
 async def main():
     async with async_playwright() as p:
-        b=await p.chromium.launch(args=['--no-sandbox'])
+        b=await p.chromium.launch(executable_path='/usr/bin/google-chrome',args=['--no-sandbox'])
         pg=await b.new_page(viewport={'width':390,'height':844},device_scale_factor=2); errs=[]
         pg.on('pageerror',lambda e:errs.append(str(e)[:300]))
-        await pg.goto(''+__import__('pathlib').Path(__file__).resolve().parent.parent.joinpath("public","index.html").as_uri()+''); await pg.wait_for_timeout(700)
+        await pg.goto('file:///home/claude/gramme/index.html'); await pg.wait_for_timeout(700)
         await pg.screenshot(path='shots/onb.png')
         print(await pg.evaluate(JS)); await pg.wait_for_timeout(500)
         await pg.screenshot(path='shots/dark.png')

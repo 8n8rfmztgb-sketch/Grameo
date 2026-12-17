@@ -1,22 +1,5 @@
 /* ===== Fabrication : stock insuffisant, validation provisoire, régularisation, traçabilité ===== */
-function runFab(f, provisional) {
-  const opt = { actual: f.actual, provisional };
-  if (f.kind === 'item') return E.produceItem(S, f.projectId, f.itemId, opt);
-  if (f.kind === 'base') { E.produceBase(S, f.recipeId, f.factor, Object.assign(opt, { produced: numv('fbQ'), dlc: val('fbD'), loc: val('fbL') })); return S.productions[S.productions.length - 1]; }
-  return E.produceFree(S, f.recipeId, f.factor, opt);
-}
-function doFab(provisional) {
-  const f = FAB; if (!f) return; let res;
-  try { res = runFab(f, provisional); } catch (e) { if (e.check) return shortSheet(f, e.check); return toast(e.message); }
-  f.r.used = E.today(); save(); closeSheet();
-  FAB = null; try { wake && wake.release(); } catch (e) { } wake = null; renderFab(); render();
-  sheet(res.status === 'à régulariser' ? 'Fabrication à régulariser' : 'Préparation validée', () => `<div class="kpis"><div class="kpi"><b>${eur(f.est)}</b><span>Coût prévu</span></div><div class="kpi"><b>${res.costKnown ? eur(res.cost) : '—'}</b><span>${res.costKnown ? 'Coût réel (lots)' : 'Coût non définitif'}</span></div></div>
-   ${res.status === 'à régulariser' ? `<div class="note a" style="margin-top:10px">Statut « À régulariser ». ${res.pending.length ? 'Manque conservé : ' + res.pending.map(pendLabel).join(', ') + '. ' : ''}${!res.costKnown && !res.pending.length ? 'Un prix de lot est inconnu. ' : ''}Aucun stock négatif n’a été créé.</div>` : ''}
-   ${f.kind === 'base' ? '<div class="note g" style="margin-top:10px">Préparation ajoutée à ton stock (Stocks › Préparations).</div>' : ''}
-   <div class="btns" style="margin-top:14px"><button class="btn" data-act="prod" data-id="${res.id}">Voir la fabrication</button><button class="btn p" data-act="sclose">Terminer</button></div>`);
-}
-ACT.fabOk = () => doFab(false);
-ACT.fabProv = () => doFab(true);
+/* runFab, doFab, ACT.fabOk et ACT.fabProv : voir cook.js */
 const pendLabel = x => x.kind === 'prep' ? recName(x.id) + ' ' + q(x.qty, 'g') : ingName(x.id) + ' ' + q(x.qty, (E.ing(S, x.id) || {}).unit);
 function shortSheet(f, c) {
   const nameU = id => { const i = E.ing(S, id) || {}; return [i.name || id, i.unit]; };

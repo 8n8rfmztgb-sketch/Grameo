@@ -1487,7 +1487,7 @@ VIEWS.recipe = () => {
   ${unsureHTML(r)}
   ${usedIn.length ? `<div class="sec"><h2>Utilisée dans</h2></div><div class="list">${usedIn.map(x => `<button class="row" data-go="recipe" data-id="${x.id}"><span class="t"><b>${esc(x.name)}</b></span></button>`).join('')}</div>` : ''}
   <div class="sec"><h2>Actions</h2></div>
-  <div class="btns"><button class="btn p" data-act="fabRecipe" data-id="${r.id}">${ico('play')} Fabriquer ×${nf(f, 2)}</button><button class="btn" data-act="toProject" data-id="${r.id}">${ico('proj')} Ajouter à un projet</button><button class="btn" data-act="favR" data-id="${r.id}">${ico('star')} ${r.fav ? 'Retirer des favoris' : 'Favori'}</button>
+  <div class="btns"><button class="btn p" data-act="fabRecipe" data-id="${r.id}">${ico('play')} Faire cette recette${f !== 1 ? ' ×' + nf(f, 2) : ''}</button><button class="btn" data-act="toProject" data-id="${r.id}">${ico('proj')} Ajouter à un projet</button><button class="btn" data-act="favR" data-id="${r.id}">${ico('star')} ${r.fav ? 'Retirer des favoris' : 'Favori'}</button>
   <button class="btn" data-act="cmpWith" data-id="${r.id}">${ico('scale')} Comparer</button><button class="btn" data-act="versionR" data-id="${r.id}">${ico('copy')} Nouvelle version</button><button class="btn" data-act="sheetR" data-id="${r.id}">${ico('doc')} Fiche technique</button><button class="btn" data-act="labelR" data-id="${r.id}">${ico('doc')} Étiquettes</button><button class="btn" data-act="defect" data-id="${r.id}">${ico('alert')} Défaut</button><button class="btn" data-act="photoR" data-id="${r.id}">${ico('cam')} Photo</button><button class="btn d" data-act="archR" data-id="${r.id}">Archiver</button></div>
   <p class="xs muted">Coûts calculés avec le prix de ta référence favorite de chaque ingrédient. Le coût réel est calculé par lots (FIFO) au moment de la fabrication.</p>`;
 };
@@ -2252,7 +2252,7 @@ function mineView(list) {
   if (!list.length) return `<div class="panel" style="padding:26px 20px;text-align:center">${BOOK_SVG}<h2 style="font-size:30px;margin:10px 0 6px">Aucune recette perso</h2><p class="muted" style="max-width:420px;margin:0 auto">Tes créations à toi. Les recettes de tes livres se rangent dans l’onglet Livres.</p></div><div class="opt">${addOptions()}</div>`;
   const cat = R.cat || 'Toutes', cats = ['Toutes', 'Favoris', ...new Set(list.map(r => r.cat))], vis = list.filter(r => cat === 'Toutes' || (cat === 'Favoris' ? r.fav : r.cat === cat));
   return `<div class="seg" style="margin-bottom:16px">${cats.map(c => `<button aria-pressed="${c === cat}" data-act="rcat" data-k="${esc(c)}">${esc(c)}</button>`).join('')}</div><div class="rg">${vis.map(recCard).join('')}</div>
-  <div class="sec"><h2>Outils</h2></div><div class="list"><button class="row" data-act="tmNew"><span class="av">${ico('clock')}</span><span class="t"><b>Minuteur</b><span>Réglage à molettes, sonnerie jusqu’à l’arrêt</span></span></button><button class="row" data-go="calc"><span class="av">${ico('calc')}</span><span class="t"><b>Calculateurs</b><span>Quantités, prix, énergie, boulangerie, viennoiserie, chocolat</span></span></button><button class="row" data-act="defect"><span class="av">${ico('alert')}</span><span class="t"><b>Analyser un défaut</b><span>Causes possibles et pistes d’essai</span></span></button><button class="row" data-go="glossary"><span class="av">${ico('book')}</span><span class="t"><b>Glossaire</b><span>${((S.glossary && S.glossary.entrees) || []).length} termes du métier, touchables dans les fiches</span></span></button><button class="row" data-go="patterns"><span class="av">${ico('edit')}</span><span class="t"><b>Patrons</b><span>Chiffres, lettres et formes à taille réelle</span></span></button></div>`;
+  <div class="sec"><h2>Outils</h2></div><div class="list"><button class="row" data-act="fabChoose"><span class="av">${ico('play')}</span><span class="t"><b>Faire une recette</b><span>Une ou plusieurs mélangées, étapes une par une</span></span></button><button class="row" data-act="tmNew"><span class="av">${ico('clock')}</span><span class="t"><b>Minuteur</b><span>Réglage à molettes, sonnerie jusqu’à l’arrêt</span></span></button><button class="row" data-go="calc"><span class="av">${ico('calc')}</span><span class="t"><b>Calculateurs</b><span>Quantités, prix, énergie, boulangerie, viennoiserie, chocolat</span></span></button><button class="row" data-act="defect"><span class="av">${ico('alert')}</span><span class="t"><b>Analyser un défaut</b><span>Causes possibles et pistes d’essai</span></span></button><button class="row" data-go="glossary"><span class="av">${ico('book')}</span><span class="t"><b>Glossaire</b><span>${((S.glossary && S.glossary.entrees) || []).length} termes du métier, touchables dans les fiches</span></span></button><button class="row" data-go="patterns"><span class="av">${ico('edit')}</span><span class="t"><b>Patrons</b><span>Chiffres, lettres et formes à taille réelle</span></span></button></div>`;
 }
 const recCard = r => { const c = E.recipeCost(S, r.id); return `<div class="rcard" data-go="recipe" data-id="${r.id}"><div class="im">${recArt(r)}</div><b>${r.fav ? '★ ' : ''}${esc(r.name)}</b><span>${isMet(r) ? 'Méthode · ' + (r.steps || []).length + ' étape' + ((r.steps || []).length > 1 ? 's' : '') : (r.portions ? r.portions + ' ' + PU(r) + ' · ' : q(r.yield, 'g') + ' · ') + (c.errors.length || c.missing.length ? 'coût incomplet' : eur(c.total))}</span></div>`; };
 function booksView() {
@@ -2712,24 +2712,7 @@ function showOnboard() {
 }
 function closeOnboard() { const el = $('#onb'); if (el) el.remove(); }
 /* ===== Fabrication : stock insuffisant, validation provisoire, régularisation, traçabilité ===== */
-function runFab(f, provisional) {
-  const opt = { actual: f.actual, provisional };
-  if (f.kind === 'item') return E.produceItem(S, f.projectId, f.itemId, opt);
-  if (f.kind === 'base') { E.produceBase(S, f.recipeId, f.factor, Object.assign(opt, { produced: numv('fbQ'), dlc: val('fbD'), loc: val('fbL') })); return S.productions[S.productions.length - 1]; }
-  return E.produceFree(S, f.recipeId, f.factor, opt);
-}
-function doFab(provisional) {
-  const f = FAB; if (!f) return; let res;
-  try { res = runFab(f, provisional); } catch (e) { if (e.check) return shortSheet(f, e.check); return toast(e.message); }
-  f.r.used = E.today(); save(); closeSheet();
-  FAB = null; try { wake && wake.release(); } catch (e) { } wake = null; renderFab(); render();
-  sheet(res.status === 'à régulariser' ? 'Fabrication à régulariser' : 'Préparation validée', () => `<div class="kpis"><div class="kpi"><b>${eur(f.est)}</b><span>Coût prévu</span></div><div class="kpi"><b>${res.costKnown ? eur(res.cost) : '—'}</b><span>${res.costKnown ? 'Coût réel (lots)' : 'Coût non définitif'}</span></div></div>
-   ${res.status === 'à régulariser' ? `<div class="note a" style="margin-top:10px">Statut « À régulariser ». ${res.pending.length ? 'Manque conservé : ' + res.pending.map(pendLabel).join(', ') + '. ' : ''}${!res.costKnown && !res.pending.length ? 'Un prix de lot est inconnu. ' : ''}Aucun stock négatif n’a été créé.</div>` : ''}
-   ${f.kind === 'base' ? '<div class="note g" style="margin-top:10px">Préparation ajoutée à ton stock (Stocks › Préparations).</div>' : ''}
-   <div class="btns" style="margin-top:14px"><button class="btn" data-act="prod" data-id="${res.id}">Voir la fabrication</button><button class="btn p" data-act="sclose">Terminer</button></div>`);
-}
-ACT.fabOk = () => doFab(false);
-ACT.fabProv = () => doFab(true);
+/* runFab, doFab, ACT.fabOk et ACT.fabProv : voir cook.js */
 const pendLabel = x => x.kind === 'prep' ? recName(x.id) + ' ' + q(x.qty, 'g') : ingName(x.id) + ' ' + q(x.qty, (E.ing(S, x.id) || {}).unit);
 function shortSheet(f, c) {
   const nameU = id => { const i = E.ing(S, id) || {}; return [i.name || id, i.unit]; };
@@ -3070,46 +3053,9 @@ ACT.shopck = el => commit('Liste mise à jour', () => { const k = el.dataset.id;
 ACT.copyList = () => { const rows = E.shopping(S).filter(r => r.missing > 0); copy('Courses Graméo\n' + rows.map(r => `☐ ${r.packs} × ${r.ref.name} (${r.ref.store}) — ${eur(r.spend)}`).join('\n') + `\nTotal prévu : ${eur(rows.reduce((a, r) => a + (r.spend || 0), 0))}`); };
 
 /* fabrication */
-ACT.fab = el => startFab({ kind: 'item', projectId: el.dataset.p, itemId: el.dataset.i });
-ACT.fabRecipe = el => { const r = E.rec(S, el.dataset.id); startFab({ kind: r.base ? 'base' : 'free', recipeId: r.id, factor: RF[r.id] || 1 }); };
 ACT.fabBase = () => sheet('Fabriquer une préparation', () => `<div class="list">${S.recipes.filter(r => r.base && !r.archived).map(r => `<button class="row" data-act="fabRecipe" data-id="${r.id}"><span class="t"><b>${esc(r.name)}</b><span>Lot de ${q(r.yield, 'g')}</span></span></button>`).join('')}</div>`);
-ACT.startProd = () => sheet('Commencer une production', () => { const its = []; for (const p of E.activeProjects(S)) for (const it of p.items) if (!it.done) its.push({ p, it }); return `<div class="list">${its.map(({ p, it }) => `<button class="row" data-act="fab" data-p="${p.id}" data-i="${it.id}"><span class="av">${ico('play')}</span><span class="t"><b>${esc(recName(it.recipeId))}</b><span>${esc(p.name)} · ${fdd(p.date)}</span></span></button>`).join('') || '<div class="empty">Aucune préparation en attente.</div>'}</div><button class="btn w" style="margin-top:12px" data-act="fabBase">Préparation de base pour le stock</button>`; });
-let FAB = null, wake = null, tick = null;
-function startFab(o) {
-  closeSheet();
-  const r = E.rec(S, o.kind === 'item' ? P(o.projectId).items.find(i => i.id === o.itemId).recipeId : o.recipeId);
-  const factor = o.kind === 'item' ? P(o.projectId).items.find(i => i.id === o.itemId).factor : o.factor;
-  const n = E.expand(S, r.id, factor, null, o.kind === 'base' ? {} : { prepAvail: E.prepAvail(S) });
-  const steps = []; const addSteps = (rid, f, depth) => { const x = E.rec(S, rid); for (const l of x.lines) if (l.type === 'r' && !(n.preps[l.id] >= l.qty * f - 1e-6) && depth < 4) addSteps(l.id, l.qty * f / E.rec(S, l.id).yield, depth + 1); (x.steps || []).forEach(s => steps.push({ h: x.name, t: s.t, min: s.min, img: s.img })); };
-  addSteps(r.id, factor, 0);
-  FAB = Object.assign(o, { r, factor, n, steps, step: 0, ck: {}, actual: {}, timers: [], est: E.knownRecipeCost(S,r.id,factor) });
-  let el = $('#fabv'); if (!el) { el = document.createElement('div'); el.id = 'fabv'; document.body.appendChild(el); }
-  try { navigator.wakeLock && navigator.wakeLock.request('screen').then(w => wake = w).catch(() => { }); } catch (e) { }
-  clearInterval(tick); tick = setInterval(tickTimers, 1000); renderFab();
-}
-function renderFab() {
-  const el = $('#fabv'); if (!FAB) { el && el.remove(); return; }
-  const f = FAB, ids = Object.keys(f.n.ing), done = ids.filter(id => f.ck[id]).length;
-  el.innerHTML = `<style>#fabv{position:fixed;inset:0;z-index:40;background:var(--bg);overflow:auto;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(30px + env(safe-area-inset-bottom));animation:vin .3s}#fabv .w{max-width:760px;margin:0 auto}.big{font:650 28px var(--ti);font-variant-numeric:tabular-nums;letter-spacing:-.02em}.fing{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:14px 16px}.fing+.fing{border-top:1px solid var(--ln)}.fing.on .nm{color:var(--mu);text-decoration:line-through}.tm{display:flex;gap:10px;align-items:center;padding:10px 14px;border-radius:14px;background:var(--fl2)}.tm b{font:650 24px var(--ti);font-variant-numeric:tabular-nums}.tm svg{width:22px;height:22px;flex:none}.tm.end{background:var(--rd2);color:var(--rd);animation:pulse 1s infinite}@keyframes pulse{50%{opacity:.6}}</style>
-  <div class="w"><div style="display:flex;align-items:center;gap:8px"><button class="ib" data-act="fabClose" aria-label="Quitter">${ico('back', 2.2)}</button><span class="chip g">Mode fabrication</span><span class="muted sm">${wake ? 'écran maintenu allumé' : ''}</span></div>
-  <h1 style="font-size:clamp(28px,6vw,40px);margin:10px 0 4px">${esc(f.r.name)}</h1><p class="muted" style="margin:0">× ${nf(f.factor, 3)} · ${q(f.r.yield * f.factor, 'g')}${f.kind === 'item' ? ' · ' + esc(P(f.projectId).name) : f.kind === 'base' ? ' · pour le stock' : ''}</p>
-  ${Object.keys(f.n.preps).length ? `<div class="note g" style="margin-top:14px">Depuis ton stock : ${Object.keys(f.n.preps).map(id => recName(id) + ' ' + q(f.n.preps[id], 'g')).join(', ')}. Leurs ingrédients ne sont pas redéduits.</div>` : ''}
-  <div class="sec"><h2>Pesées</h2><span class="muted sm">${done}/${ids.length}</span></div>
-  <div class="list">${ids.map(id => { const ing = E.ing(S, id), v = f.actual[id] ?? f.n.ing[id], st = E.stock(S, id); return `<div class="fing ${f.ck[id] ? 'on' : ''}"><button class="ck ${f.ck[id] ? 'on' : ''}" style="border:2px solid var(--ln);cursor:pointer" data-act="fck" data-id="${id}" aria-label="Pesé">${ico('check', 3)}</button><span class="nm"><b style="font-size:16.5px">${esc(ing.name)}</b><br><span class="xs muted">stock ${q(st, ing.unit)}${st < v ? ' · <span style="color:var(--rd)">insuffisant</span>' : ''}</span></span><span style="text-align:right"><span class="big">${q(v, ing.unit)}</span><br><button class="lnk xs" data-act="fadj" data-id="${id}">quantité réelle</button></span></div>`; }).join('')}</div>
-  ${f.steps.length ? `<div class="sec"><h2>Étape ${f.step + 1}/${f.steps.length}</h2><span class="muted sm">${esc(f.steps[f.step].h)}</span></div>
-  <div class="panel" style="padding:20px;font-size:20px;line-height:1.4;min-height:120px">${f.steps[f.step].img ? `<div style="margin-bottom:14px">${stepImgHTML(f.steps[f.step], true)}</div>` : ''}${gloss(f.steps[f.step].t)}<div style="font-size:15px">${tmChips(f.steps[f.step].t, f.steps[f.step].min, f.r.name)}${methodBtns(f.steps[f.step].t, f.r.id)}</div></div>
-  <div class="btns" style="margin-top:10px"><button class="btn" data-act="fstep" data-d="-1" ${f.step ? '' : 'disabled'}>Précédente</button><button class="btn" data-act="fstep" data-d="1" ${f.step < f.steps.length - 1 ? '' : 'disabled'}>Suivante</button></div>` : ''}
-  <div class="btns" style="margin-top:10px"><button class="btn" data-act="tmNew">${ico('clock')} Minuteur</button></div>
-  ${f.kind === 'base' ? `<div class="grid2"><label class="f"><span>Quantité obtenue (g)</span><input class="i" inputmode="decimal" id="fbQ" value="${E.r2(f.r.yield * f.factor)}"></label><label class="f"><span>Date limite (renseignée par toi)</span><input class="i" type="date" id="fbD"></label><label class="f"><span>Emplacement</span><select class="i" id="fbL"><option>Réfrigérateur</option><option>Congélateur</option></select></label></div>` : ''}
-  ${(() => { const sh = ids.filter(id => E.stock(S, id) + 1e-9 < (f.actual[id] ?? f.n.ing[id])); return sh.length ? `<div class="note a" style="margin-top:16px">Stock insuffisant pour ${sh.map(ingName).map(esc).join(', ')}. À la validation, tu pourras enregistrer un achat oublié, corriger le stock, ajuster la quantité utilisée ou valider provisoirement.</div>` : ''; })()}
-  <div class="panel" style="padding:16px;margin-top:16px"><div style="display:flex;justify-content:space-between"><span class="muted">Coût estimé</span><b class="num">${eur(f.est)}</b></div>
-  <button class="btn s w" style="margin-top:12px;min-height:56px;font-size:17px" data-act="fabOk">${ico('check')} Valider la préparation</button><p class="xs muted" style="margin-bottom:0">Le stock est déduit une seule fois, par lots, avec les quantités réelles. ${f.kind === 'free' ? 'Hors projet.' : ''} Si un stock ou un prix manque, Graméo te propose de corriger avant d’enregistrer.</p></div></div>`;
-  hydrate(el);
-}
-function tickTimers() { if (!FAB) clearInterval(tick); } // les minuteurs sont gérés par timer.js
-ACT.fabClose = () => { FAB = null; try { wake && wake.release(); } catch (e) { } wake = null; renderFab(); render(); };
-ACT.fck = el => { FAB.ck[el.dataset.id] = !FAB.ck[el.dataset.id]; renderFab(); };
-ACT.fstep = el => { FAB.step = Math.max(0, Math.min(FAB.steps.length - 1, FAB.step + +el.dataset.d)); renderFab(); };
+ACT.startProd = () => sheet('Commencer une production', () => { const its = []; for (const p of E.activeProjects(S)) for (const it of p.items) if (!it.done) its.push({ p, it }); return `<div class="list">${its.map(({ p, it }) => `<button class="row" data-act="fab" data-p="${p.id}" data-i="${it.id}"><span class="av">${ico('play')}</span><span class="t"><b>${esc(recName(it.recipeId))}</b><span>${esc(p.name)} · ${fdd(p.date)}</span></span></button>`).join('') || '<div class="empty">Aucune préparation en attente.</div>'}</div><button class="btn p w" style="margin-top:12px" data-act="fabChoose">${ico('play')} Une ou plusieurs recettes</button><button class="btn w" style="margin-top:8px" data-act="fabBase">Préparation de base pour le stock</button>`; });
+/* fabrication guidée : voir cook.js */
 ACT.fadj = el => { const id = el.dataset.id, ing = E.ing(S, id); sheet('Quantité réelle · ' + ing.name, () => `<label class="f"><span>Quantité utilisée (${ing.unit})</span><input class="i" inputmode="decimal" id="faQ" value="${E.r2(FAB.actual[id] ?? FAB.n.ing[id])}"></label><button class="btn p w" style="margin-top:12px" id="faGo">Valider</button>`, { mount: b => $('#faGo', b).onclick = () => { const v = numv('faQ'); if (v != null && v >= 0) FAB.actual[id] = v; closeSheet(); renderFab(); } }); };
 /* recherche universelle */
 ACT.search = () => sheet('Rechercher', () => `<input class="i" id="sr" placeholder="Produit, recette, projet, matériel…" autocomplete="off"><div id="srO" style="margin-top:12px"></div>`, { mount: b => { const i = $('#sr', b); setTimeout(() => i.focus(), 200); i.oninput = () => {
@@ -3911,6 +3857,246 @@ ACT.seeMethod = el => {
   METH.back = { from, y, fy };
 };
 const METH = { back: null };
+/* ===== Faire une recette =====
+   1. Préparer : quantités, parts ou dimensions de chaque recette (une ou plusieurs, mélangées), pesées.
+   2. Étapes une par une, validées au fur et à mesure.
+   3. Valider : le stock est déduit une seule fois par recette.
+   Plusieurs recettes : les étapes de même nom (« Biscuit », « Montage »…) sont regroupées dans l'ordre de chaque recette ;
+   dans une étape commune, les phrases identiques sont données une fois, les différences sont attribuées à leur recette.
+   La progression est gardée sur l'appareil : on peut fermer l'appli et reprendre. */
+let FAB = null, wake = null, tick = null;
+const FABK = 'grameo.fabrication', FAB_COL = ['var(--go)', 'var(--sa)', 'var(--am)', 'var(--rd)', 'var(--nv)'];
+const fabSave = () => { try { if (!FAB) localStorage.removeItem(FABK); else localStorage.setItem(FABK, JSON.stringify({ parts: FAB.parts, phase: FAB.phase, step: FAB.step, done: FAB.done, sub: FAB.sub, ck: FAB.ck, actual: FAB.actual, started: FAB.started })); } catch (e) { } };
+const fabSaved = () => { try { const o = JSON.parse(localStorage.getItem(FABK) || 'null'); return o && Array.isArray(o.parts) && o.parts.length ? o : null; } catch (e) { return null; } };
+
+/* ---- étapes : titre, découpage en phrases, fusion ---- */
+function stepSplit(t) {
+  t = String(t || '').trim(); const i = t.indexOf('\n'), l1 = i > 0 ? t.slice(0, i).trim() : '';
+  return l1 && l1.length <= 40 && !/[.!?:;]$/.test(l1) ? { head: l1, body: t.slice(i + 1).trim() } : { head: '', body: t };
+}
+const sentences = t => String(t || '').replace(/([.!?])\s+(?=[A-ZÀÂÄÉÈÊËÎÏÔÖÛÜÇŒ0-9«(])/g, '$1\n').split(/\n+/).map(s => s.trim()).filter(Boolean);
+function partSteps(p, ni, part) {
+  const out = [], add = (rid, f, depth) => { const x = E.rec(S, rid); if (!x) return;
+    for (const l of x.lines) if (l.type === 'r' && !(ni.preps[l.id] >= l.qty * f - 1e-6) && depth < 4 && E.rec(S, l.id)) add(l.id, l.qty * f / (E.effYield(E.rec(S, l.id)) || E.rec(S, l.id).yield || 1), depth + 1);
+    for (const s of x.steps || []) { const sp = stepSplit(s.t), sub = depth ? x.name : ''; out.push({ part, rid, sub, head: sp.head, body: sp.body, t: s.t, min: s.min || 0, img: s.img, key: E.norm(sub + '|' + (sp.head || sp.body)) }); }
+  };
+  add(p.recipeId, p.factor, 0); return out;
+}
+function mergeSteps(lists) {
+  let merged = (lists[0] || []).map(s => ({ key: s.key, items: [s] }));
+  for (let li = 1; li < lists.length; li++) {
+    const A = merged, B = lists[li], n = A.length, m = B.length, dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = A[i].key === B[j].key && !A[i].items.some(x => x.part === B[j].part) ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    const pairs = []; for (let i = 0, j = 0; i < n && j < m;) { if (A[i].key === B[j].key && !A[i].items.some(x => x.part === B[j].part) && dp[i][j] === dp[i + 1][j + 1] + 1) { pairs.push([i, j]); i++; j++; } else if (dp[i + 1][j] >= dp[i][j + 1]) i++; else j++; }
+    const res = []; let ai = 0, bj = 0;
+    for (const [x, y] of pairs) { while (ai < x) res.push(A[ai++]); while (bj < y) res.push({ key: B[bj].key, items: [B[bj++]] }); A[ai].items.push(B[bj]); res.push(A[ai]); ai++; bj++; }
+    while (ai < n) res.push(A[ai++]); while (bj < m) res.push({ key: B[bj].key, items: [B[bj++]] });
+    merged = res;
+  }
+  return merged.map(g => Object.assign(g, { head: g.items[0].head, sub: g.items[0].sub, blocks: stepBlocks(g.items) }));
+}
+function stepBlocks(items) {
+  const all = items.map(x => x.part);
+  if (items.length === 1) return [{ who: all, text: items[0].body, min: items[0].min, rid: items[0].rid }];
+  if (items.every(x => E.norm(x.body) === E.norm(items[0].body))) return [{ who: all, text: items[0].body, min: items[0].min, rid: items[0].rid }];
+  const ss = items.map(x => sentences(x.body)), N = s => E.norm(s), anchors = []; let pos = items.map(() => 0);
+  for (const s of ss[0]) { const idx = ss.map((l, k) => l.findIndex((x, j) => j >= pos[k] && N(x) === N(s))); if (idx.every(i => i >= 0)) { anchors.push(idx); pos = idx.map(i => i + 1); } }
+  const out = [], prev = items.map(() => 0);
+  const spec = upto => items.forEach((it, k) => { const sl = ss[k].slice(prev[k], upto ? upto[k] : undefined); if (sl.length) out.push({ who: [it.part], text: sl.join(' '), min: 0, rid: it.rid }); });
+  for (const a of anchors) {
+    const before = out.length; spec(a);
+    const last = out[out.length - 1], txt = ss[0][a[0]];
+    if (last && out.length === before && last.who.length === all.length) last.text += ' ' + txt; else out.push({ who: all, text: txt, min: 0, rid: items[0].rid });
+    a.forEach((v, k) => prev[k] = v + 1);
+  }
+  spec(null);
+  return out;
+}
+
+/* ---- calcul de la fabrication (une ou plusieurs recettes) ---- */
+function partFactor(p) { if (p.kind === 'item') { const pr = P(p.projectId), it = pr && pr.items.find(i => i.id === p.itemId); return it ? it.factor : p.factor; } return p.factor; }
+function shortNames(names) { if (names.length < 2) return names; let k = 0; const a = names[0]; while (k < a.length && names.every(x => x[k] === a[k])) k++; while (k && !/[\s•·:,-]/.test(a[k - 1])) k--; return names.map(x => (x.slice(k).replace(/^[\s•·:,-]+/, '') || x)); }
+function fabCalc() {
+  const f = FAB, avail = E.prepAvail(S), n = { ing: {}, preps: {}, errors: [] }; f.per = [];
+  f.parts = f.parts.filter(p => E.rec(S, p.recipeId));
+  f.parts.forEach(p => { p.factor = partFactor(p);
+    const ni = E.expand(S, p.recipeId, p.factor, null, p.kind === 'base' ? {} : { prepAvail: avail });
+    for (const k in ni.ing) n.ing[k] = (n.ing[k] || 0) + ni.ing[k]; for (const k in ni.preps) n.preps[k] = (n.preps[k] || 0) + ni.preps[k]; n.errors.push(...ni.errors); f.per.push(ni); });
+  f.n = n; f.r = E.rec(S, f.parts[0].recipeId); f.factor = f.parts[0].factor; f.kind = f.parts.length === 1 ? f.parts[0].kind : 'mix';
+  f.recipeId = f.parts[0].recipeId; f.projectId = f.parts[0].projectId; f.itemId = f.parts[0].itemId;
+  const cs = f.parts.map(p => E.knownRecipeCost(S, p.recipeId, p.factor)); f.est = cs.some(c => c == null) ? null : cs.reduce((a, b) => a + b, 0);
+  f.names = shortNames(f.parts.map(p => E.rec(S, p.recipeId).name));
+  f.steps = mergeSteps(f.parts.map((p, i) => partSteps(p, f.per[i], i)));
+  f.step = Math.max(0, Math.min(f.step || 0, Math.max(0, f.steps.length - 1)));
+}
+
+/* ---- démarrer, reprendre, quitter ---- */
+function startFab(o) {
+  closeSheet();
+  const parts = o.parts || [o.kind === 'item' ? { kind: 'item', projectId: o.projectId, itemId: o.itemId, recipeId: P(o.projectId).items.find(i => i.id === o.itemId).recipeId, factor: 1 } : { kind: o.kind, recipeId: o.recipeId, factor: o.factor || 1 }];
+  FAB = { parts, phase: 'prep', step: 0, done: {}, sub: {}, ck: {}, actual: {}, started: new Date().toISOString() };
+  openFab();
+}
+function openFab() {
+  let el = $('#fabv'); if (!el) { el = document.createElement('div'); el.id = 'fabv'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Fabrication'); document.body.appendChild(el); }
+  try { navigator.wakeLock && navigator.wakeLock.request('screen').then(w => { wake = w; }).catch(() => { }); } catch (e) { }
+  renderFab();
+}
+function fabEnd() { FAB = null; fabSave(); try { wake && wake.release(); } catch (e) { } wake = null; renderFab(); render(); }
+ACT.fabClose = () => {
+  const f = FAB; if (!f) return;
+  const progress = f.phase !== 'prep' || Object.keys(f.done).length || Object.values(f.ck).some(Boolean);
+  if (!progress) return fabEnd();
+  sheet('Quitter la fabrication ?', () => `<p class="muted">Ta progression est gardée sur cet appareil : tu pourras reprendre à l’étape ${f.step + 1} depuis l’accueil.</p>
+   <div class="btns" style="margin-top:12px"><button class="btn p" data-act="fabLater">Reprendre plus tard</button><button class="btn" data-act="sclose">Continuer</button></div>
+   <button class="btn w" style="margin-top:14px;color:var(--rd)" data-act="fabDrop">Abandonner cette fabrication</button><p class="xs muted">Abandonner ne déduit rien du stock.</p>`);
+};
+ACT.fabLater = () => { closeSheet(); fabSave(); const el = $('#fabv'); if (el) el.remove(); FAB = null; try { wake && wake.release(); } catch (e) { } wake = null; render(); toast('Fabrication gardée : reprends-la depuis l’accueil.'); };
+ACT.fabDrop = () => { closeSheet(); fabEnd(); toast('Fabrication abandonnée, stock inchangé.'); };
+ACT.fabResume = () => { const o = fabSaved(); if (!o) return toast('Aucune fabrication en cours.'); FAB = Object.assign({ done: {}, sub: {}, ck: {}, actual: {} }, o); if (!FAB.parts.every(p => E.rec(S, p.recipeId))) { FAB = null; fabSave(); return toast('Une des recettes n’existe plus : fabrication annulée.'); } openFab(); };
+ACT.fabForget = () => ask('Abandonner la fabrication en cours ?', 'Rien n’est déduit du stock.', 'Abandonner', () => { localStorage.removeItem(FABK); render(); }, true);
+/* bandeau « reprendre » sur l'accueil */
+if (typeof VIEWS !== 'undefined' && VIEWS.home) { const homeV = VIEWS.home; VIEWS.home = () => { const o = !FAB && fabSaved(); let b = '';
+  if (o) { const ns = o.parts.map(p => (E.rec(S, p.recipeId) || {}).name).filter(Boolean); if (ns.length) b = `<div class="panel" style="padding:14px 16px;margin-bottom:14px;border-color:var(--go)"><b>Fabrication en cours</b><div class="sm muted" style="margin:2px 0 10px">${esc(ns.join(' + '))} · ${o.phase === 'prep' ? 'préparation' : o.phase === 'end' ? 'étapes terminées' : 'étape ' + ((o.step || 0) + 1)}</div><div class="btns"><button class="btn p" data-act="fabResume">${ico('play')} Reprendre</button><button class="btn" data-act="fabForget">Abandonner</button></div></div>`; }
+  return b + homeV(); }; }
+
+/* ---- choisir une ou plusieurs recettes ---- */
+const FCH = { sel: [] };
+ACT.fabChoose = el => {
+  const adding = !!(el && el.dataset && el.dataset.add) && FAB; FCH.sel = [];
+  const its = []; for (const p of E.activeProjects(S)) for (const it of p.items) if (!it.done && !(FAB && FAB.parts.some(x => x.itemId === it.id))) its.push({ p, it });
+  const recs = S.recipes.filter(r => !r.archived && r.kind !== 'methode' && !(adding && (r.base || FAB.parts.some(x => x.recipeId === r.id && x.kind !== 'item'))));
+  sheet(adding ? 'Mélanger avec…' : 'Faire une recette', () => `<p class="sm muted" style="margin-top:0">${adding ? 'Choisis la recette à faire en même temps : les quantités s’additionnent et les étapes communes sont regroupées.' : 'Coche une recette, ou plusieurs à faire en même temps (ex. deux gâteaux qui partagent biscuit et crème).'}</p>
+   <input class="i" id="fchQ" placeholder="Rechercher une recette" autocomplete="off" style="margin-bottom:10px">
+   ${its.length ? `<div class="sec" style="margin-top:4px"><h2 style="font-size:17px">Projets en cours</h2></div><div class="list">${its.map(({ p, it }) => `<label class="row fchr" style="cursor:pointer" data-n="${esc(E.norm(recName(it.recipeId) + ' ' + p.name))}"><input type="checkbox" data-fch="item:${p.id}:${it.id}" style="width:22px;height:22px;accent-color:var(--ch)"><span class="t"><b>${esc(recName(it.recipeId))}</b><span>${esc(p.name)} · ${fdd(p.date)} · × ${nf(it.factor, 2)}</span></span></label>`).join('')}</div>` : ''}
+   <div class="sec" style="margin-top:12px"><h2 style="font-size:17px">Recettes</h2></div><div class="list">${recs.map(r => `<label class="row fchr" style="cursor:pointer" data-n="${esc(E.norm(r.name + ' ' + r.cat))}"><input type="checkbox" data-fch="${r.base ? 'base' : 'free'}:${r.id}" style="width:22px;height:22px;accent-color:var(--ch)"><span class="av" style="overflow:hidden;padding:0">${recArt(r)}</span><span class="t"><b>${esc(r.name)}</b><span>${r.base ? 'Préparation de base, pour le stock' : r.portions ? r.portions + ' ' + PU(r) : q(r.yield, 'g')}</span></span></label>`).join('') || '<div class="empty">Aucune recette.</div>'}</div>
+   <div style="position:sticky;bottom:0;background:var(--sf);padding-top:10px"><button class="btn p w" id="fchGo" disabled>${adding ? 'Ajouter' : 'Commencer'}</button></div>`,
+  { mount: b => {
+    const go = $('#fchGo', b), upd = () => { FCH.sel = $$('[data-fch]', b).filter(x => x.checked).map(x => x.dataset.fch); go.disabled = !FCH.sel.length; go.textContent = (adding ? 'Ajouter' : 'Commencer') + (FCH.sel.length > 1 ? ' (' + FCH.sel.length + ' recettes)' : ''); };
+    $$('[data-fch]', b).forEach(x => x.onchange = upd);
+    $('#fchQ', b).oninput = e => { const t = E.norm(e.target.value); $$('.fchr', b).forEach(r => { r.style.display = !t || r.dataset.n.includes(t) ? '' : 'none'; }); };
+    go.onclick = () => {
+      const parts = FCH.sel.map(s => { const [k, a, c] = s.split(':'); return k === 'item' ? { kind: 'item', projectId: a, itemId: c, recipeId: P(a).items.find(i => i.id === c).recipeId, factor: 1 } : { kind: k, recipeId: a, factor: 1 }; });
+      if ((adding || parts.length > 1) && parts.some(p => p.kind === 'base')) return toast('Une préparation de base pour le stock se fait seule : décoche-la ou fais-la à part.');
+      if (adding) { FAB.parts.push(...parts); closeSheet(); FAB.done = {}; FAB.sub = {}; fabSave(); renderFab(); toast('Recettes mélangées : quantités additionnées, étapes regroupées.'); }
+      else startFab({ parts });
+    };
+  } });
+};
+
+/* ---- actions ---- */
+ACT.fabRecipe = el => { const r = E.rec(S, el.dataset.id); startFab({ kind: r.base ? 'base' : 'free', recipeId: r.id, factor: (typeof RF !== 'undefined' && RF[r.id]) || 1 }); };
+ACT.fab = el => startFab({ kind: 'item', projectId: el.dataset.p, itemId: el.dataset.i });
+ACT.fabScale = el => { const i = +el.dataset.i, p = FAB.parts[i]; scaleSheet(p.recipeId, p.factor, f => { p.factor = f; FAB.done = {}; FAB.sub = {}; fabSave(); renderFab(); }); };
+ACT.fabRm = el => { FAB.parts.splice(+el.dataset.i, 1); FAB.done = {}; FAB.sub = {}; FAB.step = 0; fabSave(); renderFab(); };
+ACT.fck = el => { FAB.ck[el.dataset.id] = !FAB.ck[el.dataset.id]; fabSave(); renderFab(); };
+ACT.fabSteps = () => { FAB.phase = FAB.steps.length ? 'steps' : 'end'; FAB.step = FAB.steps.findIndex((g, i) => !FAB.done[i]); if (FAB.step < 0) FAB.step = 0; fabSave(); renderFab(true); };
+ACT.fabPrep = () => { FAB.phase = 'prep'; fabSave(); renderFab(true); };
+ACT.fstep = el => { FAB.step = Math.max(0, Math.min(FAB.steps.length - 1, FAB.step + +el.dataset.d)); FAB.phase = 'steps'; fabSave(); renderFab(true); };
+ACT.fgo = el => { FAB.step = +el.dataset.i; FAB.phase = 'steps'; fabSave(); renderFab(true); };
+ACT.fsub = el => { const k = el.dataset.k; FAB.sub[k] = !FAB.sub[k]; fabSave(); renderFab(); };
+ACT.fdone = () => { const f = FAB; f.done[f.step] = true; f.steps[f.step].blocks.forEach((b, j) => { f.sub[f.step + ':' + j] = true; });
+  const next = f.steps.findIndex((g, i) => i > f.step && !f.done[i]), any = f.steps.findIndex((g, i) => !f.done[i]);
+  if (next >= 0) f.step = next; else if (any >= 0) { f.step = any; toast('Il reste une étape non validée plus haut.'); } else f.phase = 'end';
+  fabSave(); renderFab(true); };
+ACT.fundo = () => { delete FAB.done[FAB.step]; FAB.steps[FAB.step].blocks.forEach((b, j) => { delete FAB.sub[FAB.step + ':' + j]; }); fabSave(); renderFab(); };
+ACT.fabEndNow = () => { FAB.phase = 'end'; fabSave(); renderFab(true); };
+
+/* ---- validation : déduction du stock, une fois par recette, tout ou rien ---- */
+function runFab(f, provisional) {
+  const total = f.n.ing, prev = JSON.stringify(S), out = [];
+  try {
+    for (let i = 0; i < f.parts.length; i++) {
+      const p = f.parts[i], need = f.per[i].ing, actual = {};
+      for (const id in f.actual) if (need[id] > 0 && total[id] > 0) actual[id] = f.actual[id] * need[id] / total[id];
+      const opt = { actual, provisional };
+      if (p.kind === 'item') out.push(E.produceItem(S, p.projectId, p.itemId, opt));
+      else if (p.kind === 'base') { E.produceBase(S, p.recipeId, p.factor, Object.assign(opt, { produced: numv('fbQ'), dlc: val('fbD'), loc: val('fbL') })); out.push(S.productions[S.productions.length - 1]); }
+      else out.push(E.produceFree(S, p.recipeId, p.factor, opt));
+    }
+  } catch (e) { S = JSON.parse(prev); throw e; } // rien n'est déduit si une recette échoue
+  if (out.length === 1) return out[0];
+  const last = out[out.length - 1];
+  return { id: last.id, ids: out.map(x => x.id), status: out.some(x => x.status === 'à régulariser') ? 'à régulariser' : 'validée', costKnown: out.every(x => x.costKnown), cost: out.reduce((a, x) => a + (x.cost || 0), 0), pending: [].concat(...out.map(x => x.pending || [])) };
+}
+function doFab(provisional) {
+  const f = FAB; if (!f) return; let res;
+  try { res = runFab(f, provisional); } catch (e) { if (e.check) return shortSheet(f, e.check); return toast(e.message); }
+  f.parts.forEach(p => { const r = E.rec(S, p.recipeId); if (r) r.used = E.today(); }); save(); closeSheet();
+  FAB = null; fabSave(); try { wake && wake.release(); } catch (e) { } wake = null; renderFab(); render();
+  sheet(res.status === 'à régulariser' ? 'Fabrication à régulariser' : 'Fabrication validée', () => `<div class="kpis"><div class="kpi"><b>${eur(f.est)}</b><span>Coût prévu</span></div><div class="kpi"><b>${res.costKnown ? eur(res.cost) : '—'}</b><span>${res.costKnown ? 'Coût réel (lots)' : 'Coût non définitif'}</span></div></div>
+   ${f.parts.length > 1 ? `<div class="note g" style="margin-top:10px">${f.parts.length} recettes enregistrées, chacune avec ses propres lots.</div>` : ''}
+   ${res.status === 'à régulariser' ? `<div class="note a" style="margin-top:10px">Statut « À régulariser ». ${res.pending.length ? 'Manque conservé : ' + res.pending.map(pendLabel).join(', ') + '. ' : ''}${!res.costKnown && !res.pending.length ? 'Un prix de lot est inconnu. ' : ''}Aucun stock négatif n’a été créé.</div>` : ''}
+   ${f.kind === 'base' ? '<div class="note g" style="margin-top:10px">Préparation ajoutée à ton stock (Stocks › Préparations).</div>' : ''}
+   <div class="btns" style="margin-top:14px"><button class="btn" ${res.ids ? 'data-go="prods"' : `data-act="prod" data-id="${res.id}"`}>Voir ${res.ids ? 'les fabrications' : 'la fabrication'}</button><button class="btn p" data-act="sclose">Terminer</button></div>`);
+}
+ACT.fabOk = () => doFab(false);
+ACT.fabProv = () => doFab(true);
+
+/* ---- affichage ---- */
+const FAB_CSS = `<style>#fabv{position:fixed;inset:0;z-index:40;background:var(--bg);overflow:auto;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(40px + env(safe-area-inset-bottom));animation:vin .3s}#fabv .w{max-width:760px;margin:0 auto}
+.big{font:650 28px var(--ti);font-variant-numeric:tabular-nums;letter-spacing:-.02em}.fing{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:14px 16px}.fing+.fing{border-top:1px solid var(--ln)}.fing.on .nm{color:var(--mu);text-decoration:line-through}
+.fbar{height:6px;border-radius:6px;background:var(--fl);overflow:hidden;margin:10px 0 4px}.fbar i{display:block;height:100%;background:var(--go);border-radius:6px;transition:width .3s}
+.fpart{display:grid;grid-template-columns:56px minmax(0,1fr);gap:12px;align-items:center;padding:12px 14px}.fpart+.fpart{border-top:1px solid var(--ln)}.fpart .av{width:56px;height:56px;border-radius:14px;overflow:hidden;padding:0}
+.fdot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:0}
+.fstep{padding:20px;font-size:19px;line-height:1.45}.fblk{padding:12px 14px;border-radius:14px;margin-top:10px;background:var(--fl2);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:start}.fblk.all{background:transparent;padding:4px 0;grid-template-columns:minmax(0,1fr)}
+.fblk .who{display:block;font:700 12.5px system-ui,-apple-system,sans-serif;letter-spacing:.02em;text-transform:uppercase;margin-bottom:4px}.fblk.on .tx{color:var(--mu);text-decoration:line-through}
+.fck{width:34px;height:34px;border-radius:50%;border:2px solid var(--ln);background:var(--sf);display:grid;place-items:center;cursor:pointer}.fck.on{background:var(--sa);border-color:var(--sa);color:#fff}.fck svg{width:18px;height:18px}
+.fdone{min-height:60px;font-size:18px}.fall{padding:10px 14px;display:flex;gap:10px;align-items:center;width:100%;text-align:left;border:0;background:none;font:inherit;color:inherit;cursor:pointer}.fall+.fall{border-top:1px solid var(--ln)}.fall.cur{background:var(--fl2)}
+.fall .n{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font:600 13px system-ui;background:var(--fl);flex:none}.fall.ok .n{background:var(--sa);color:#fff}</style>`;
+function renderFab(top) {
+  const el = $('#fabv'); if (!FAB) { el && el.remove(); return; }
+  fabCalc(); const f = FAB; if (!f.parts.length) return fabEnd();
+  const N = f.steps.length, nd = Object.keys(f.done).filter(k => f.done[k] && +k < N).length, mix = f.parts.length > 1;
+  const dot = i => mix ? `<span class="fdot" style="background:${FAB_COL[i % FAB_COL.length]}"></span>` : '';
+  const head = `<div style="display:flex;align-items:center;gap:8px"><button class="ib" data-act="fabClose" aria-label="Quitter">${ico('back', 2.2)}</button><span class="chip g">${f.phase === 'prep' ? 'Préparer' : f.phase === 'end' ? 'Terminer' : 'Étapes'}</span><span class="muted sm">${wake ? 'écran maintenu allumé' : ''}</span></div>
+   <h1 style="font-size:clamp(26px,6vw,38px);margin:10px 0 2px">${f.parts.map((p, i) => dot(i) + esc(mix ? f.names[i] : E.rec(S, p.recipeId).name)).join('<span class="muted"> + </span>')}</h1>
+   ${N ? `<div class="fbar" aria-hidden="true"><i style="width:${N ? nd / N * 100 : 0}%"></i></div><p class="xs muted" style="margin:0">Étapes faites : ${nd} sur ${N}</p>` : ''}`;
+  let body = '';
+  if (f.phase === 'prep') {
+    const ids = Object.keys(f.n.ing), done = ids.filter(id => f.ck[id]).length, common = f.steps.filter(g => g.items.length > 1).length;
+    const sh = ids.filter(id => E.stock(S, id) + 1e-9 < (f.actual[id] ?? f.n.ing[id]));
+    body = `<div class="sec"><h2>${mix ? 'Recettes mélangées' : 'Quantité'}</h2></div>
+    <div class="panel">${f.parts.map((p, i) => { const r = E.rec(S, p.recipeId), pr = p.kind === 'item' ? P(p.projectId) : null; return `<div class="fpart"><span class="av">${recArt(r)}</span><span style="min-width:0"><b>${dot(i)}${esc(r.name)}</b><span class="sm muted" style="display:block">${r.portions ? nf(r.portions * p.factor, 1) + ' ' + PU(r) + ' · ' : ''}× ${nf(p.factor, 3)} · ${q(E.effYield(r) * p.factor, 'g')}${pr ? ' · projet ' + esc(pr.name) : ''}</span>
+      <span class="btns" style="margin-top:8px">${p.kind === 'item' ? '<span class="xs muted">Quantité réglée par le projet</span>' : `<button class="btn" style="min-height:40px" data-act="fabScale" data-i="${i}">${ico('scale')} Parts ou dimensions</button>`}${mix ? `<button class="btn" style="min-height:40px" data-act="fabRm" data-i="${i}">Retirer</button>` : ''}</span></span></div>`; }).join('')}</div>
+    ${f.kind !== 'base' ? `<button class="btn w" style="margin-top:10px" data-act="fabChoose" data-add="1">${ico('plus')} Mélanger avec une autre recette</button>` : ''}
+    ${mix ? `<div class="note g" style="margin-top:10px">Quantités additionnées. ${common} étape${common > 1 ? 's' : ''} en commun regroupée${common > 1 ? 's' : ''}, ${N - common} propre${N - common > 1 ? 's' : ''} à une recette. Dans une étape commune, ce qui diffère est indiqué avec la couleur de sa recette.</div>` : ''}
+    ${f.n.errors.length ? `<div class="note r" style="margin-top:10px">${f.n.errors.map(esc).join('<br>')}</div>` : ''}
+    ${Object.keys(f.n.preps).length ? `<div class="note g" style="margin-top:10px">Depuis ton stock : ${Object.keys(f.n.preps).map(id => recName(id) + ' ' + q(f.n.preps[id], 'g')).join(', ')}. Leurs ingrédients ne sont pas redéduits.</div>` : ''}
+    <div class="sec"><h2>Pesées${mix ? ' (total)' : ''}</h2><span class="muted sm">${done}/${ids.length}</span></div>
+    <div class="list">${ids.map(id => { const ing = E.ing(S, id), v = f.actual[id] ?? f.n.ing[id], st = E.stock(S, id), parts = mix ? f.per.map((ni, i) => ni.ing[id] ? dot(i) + q(ni.ing[id], ing.unit) : '').filter(Boolean).join(' · ') : ''; return `<div class="fing ${f.ck[id] ? 'on' : ''}"><button class="ck ${f.ck[id] ? 'on' : ''}" style="border:2px solid var(--ln);cursor:pointer" data-act="fck" data-id="${id}" aria-label="Pesé : ${esc(ing.name)}">${ico('check', 3)}</button><span class="nm"><b style="font-size:16.5px">${esc(ing.name)}</b><br><span class="xs muted">${parts ? parts + '<br>' : ''}stock ${q(st, ing.unit)}${st < v ? ' · <span style="color:var(--rd)">insuffisant</span>' : ''}</span></span><span style="text-align:right"><span class="big">${q(v, ing.unit)}</span><br><button class="lnk xs" data-act="fadj" data-id="${id}">quantité réelle</button></span></div>`; }).join('')}</div>
+    ${sh.length ? `<div class="note a" style="margin-top:12px">Stock insuffisant pour ${sh.map(ingName).map(esc).join(', ')}. Tu pourras corriger à la validation, à la fin.</div>` : ''}
+    <button class="btn p w fdone" style="margin-top:18px" data-act="fabSteps">${N ? `${nd ? 'Reprendre les étapes' : 'C’est prêt : voir les étapes'} (${N})` : 'Terminer'} ${ico('play')}</button>`;
+  } else if (f.phase === 'steps' && N) {
+    const g = f.steps[f.step], isDone = !!f.done[f.step], whoAll = g.items.map(x => x.part);
+    const scaled = f.parts.map((p, i) => p.factor !== 1 && whoAll.includes(i) ? (mix ? f.names[i] + ' ×' + nf(p.factor, 3) : '×' + nf(p.factor, 3)) : '').filter(Boolean);
+    const imgs = [...new Map(g.items.filter(x => x.img).map(x => [x.img.ref, x])).values()];
+    const blockHTML = (b, j) => { const solo = mix && b.who.length < f.parts.length, k = f.step + ':' + j, on = !!f.sub[k], many = g.blocks.length > 1;
+      const lab = [g.head || stepHead(b.text), b.who.length === f.parts.length && mix ? 'les ' + f.parts.length + ' recettes' : b.who.map(i => f.names[i]).join(' + ')].filter(Boolean).join(' · ');
+      return `<div class="fblk ${solo || many ? '' : 'all'} ${on ? 'on' : ''}" ${solo ? `style="border-left:5px solid ${FAB_COL[b.who[0] % FAB_COL.length]}"` : ''}><div>${solo ? `<span class="who" style="color:${FAB_COL[b.who[0] % FAB_COL.length]}">${esc(b.who.map(i => f.names[i]).join(' + '))}</span>` : many && mix ? `<span class="who muted">${f.parts.length === b.who.length ? 'Pour les ' + b.who.length + ' recettes' : esc(b.who.map(i => f.names[i]).join(' + '))}</span>` : ''}<div class="tx" style="white-space:pre-line">${gloss(b.text)}</div><div style="font-size:15px">${tmChips(b.text, g.items.length === 1 ? g.items[0].min : 0, lab)}${methodBtns(b.text, b.rid)}</div></div>${many ? `<button class="fck ${on ? 'on' : ''}" data-act="fsub" data-k="${k}" aria-label="Fait">${ico('check', 3)}</button>` : ''}</div>`; };
+    body = `<div class="sec" style="margin-top:14px"><h2>Étape ${f.step + 1} sur ${N}</h2>${g.sub ? `<span class="chip">${esc(g.sub)}</span>` : ''}</div>
+    <div class="panel fstep">${g.head ? `<b style="display:block;font:650 26px var(--ti);margin-bottom:2px">${esc(g.head)}</b>` : ''}
+     ${mix ? `<div class="sm muted" style="margin-bottom:4px">${whoAll.length === f.parts.length ? 'Pour les ' + f.parts.length + ' recettes' : 'Seulement : ' + whoAll.map(i => dot(i) + esc(f.names[i])).join(', ')}</div>` : ''}
+     ${imgs.map(x => `<div style="margin:12px 0">${stepImgHTML(x, true)}</div>`).join('')}
+     ${g.blocks.map(blockHTML).join('')}
+     ${scaled.length ? `<div class="note a" style="margin-top:12px;font-size:14px">Les poids écrits dans les étapes sont ceux de la recette d’origine (×1). À multiplier : ${esc(scaled.join(', '))}. Les quantités de la liste des pesées sont déjà adaptées.</div>` : ''}</div>
+    ${isDone ? `<div class="note g" style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:10px"><span>${ico('check')} Étape faite</span><button class="lnk" data-act="fundo">Annuler</button></div>` : ''}
+    <div class="btns" style="margin-top:12px;display:grid;grid-template-columns:auto 1fr;gap:10px"><button class="btn" data-act="fstep" data-d="-1" ${f.step ? '' : 'disabled'} aria-label="Étape précédente">${ico('back', 2.2)}</button>${isDone ? `<button class="btn p fdone" data-act="${f.step < N - 1 ? 'fstep' : 'fabEndNow'}" data-d="1">${f.step < N - 1 ? 'Étape suivante' : 'Terminer'}</button>` : `<button class="btn s fdone" data-act="fdone">${ico('check')} Étape faite</button>`}</div>
+    <details style="margin-top:18px"><summary class="sm" style="cursor:pointer;color:var(--ch);font-weight:600">Toutes les étapes</summary><div class="panel" style="margin-top:8px;padding:4px 0">${f.steps.map((s, i) => `<button class="fall ${f.done[i] ? 'ok' : ''} ${i === f.step ? 'cur' : ''}" data-act="fgo" data-i="${i}"><span class="n">${f.done[i] ? ico('check', 3) : i + 1}</span><span style="flex:1;min-width:0"><b class="sm">${esc(s.head || stepHead(s.items[0].body) || 'Étape ' + (i + 1))}</b>${mix ? `<span class="xs muted" style="display:block">${s.items.length === f.parts.length ? 'les ' + f.parts.length + ' recettes' : s.items.map(x => f.names[x.part]).map(esc).join(' + ')}</span>` : ''}</span></button>`).join('')}</div></details>
+    <div class="btns" style="margin-top:10px"><button class="btn" data-act="fabPrep">${ico('scale')} Quantités et pesées</button><button class="btn" data-act="tmNew">${ico('clock')} Minuteur</button></div>`;
+  } else {
+    body = `<div class="sec" style="margin-top:14px"><h2>${N ? 'Toutes les étapes sont faites' : 'Valider'}</h2></div>
+    ${f.kind === 'base' ? `<div class="grid2"><label class="f"><span>Quantité obtenue (g)</span><input class="i" inputmode="decimal" id="fbQ" value="${E.r2(E.effYield(f.r) * f.factor)}"></label><label class="f"><span>Date limite (renseignée par toi)</span><input class="i" type="date" id="fbD"></label><label class="f"><span>Emplacement</span><select class="i" id="fbL"><option>Réfrigérateur</option><option>Congélateur</option></select></label></div>` : ''}
+    <div class="panel" style="padding:16px;margin-top:12px"><div style="display:flex;justify-content:space-between"><span class="muted">Coût estimé</span><b class="num">${eur(f.est)}</b></div>
+    <button class="btn s w fdone" style="margin-top:12px" data-act="fabOk">${ico('check')} Valider et déduire le stock</button><p class="xs muted" style="margin-bottom:0">Le stock est déduit une seule fois${mix ? ', recette par recette' : ''}, par lots, avec les quantités réelles. Si un stock ou un prix manque, Graméo te propose de corriger avant d’enregistrer.</p></div>
+    <div class="btns" style="margin-top:12px"><button class="btn" data-act="fabSteps">Revoir les étapes</button><button class="btn" data-act="fabPrep">Quantités et pesées</button></div>
+    <button class="btn w" style="margin-top:12px" data-act="fabDrop">Terminer sans déduire le stock</button>`;
+  }
+  const y = el.scrollTop;
+  el.innerHTML = FAB_CSS + `<div class="w">${head}${body}</div>`;
+  hydrate(el); el.scrollTop = top ? 0 : y; fabSave();
+}
+function tickTimers() { } // ancien minuteur du mode fabrication : remplacé par timer.js
 /* ===== Minuteurs : réglage à molettes et sonnerie, comme l'horloge de l'iPhone =====
    - Les durées écrites dans les étapes (« Cuire 12 à 15 min », « 1 h 30 », « 12 h ») deviennent des boutons :
      un appui ouvre le minuteur déjà réglé, il ne reste qu'à démarrer.

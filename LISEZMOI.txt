@@ -142,3 +142,12 @@ réglage à molettes déjà positionné, « Démarrer » suffit. Pastille flotta
 Écran maintenu allumé tant qu'un minuteur tourne. Minuteurs propres à l'appareil (localStorage grameo.minuteurs).
 Limite : une appli web ne peut pas sonner quand l'iPhone est verrouillé ou qu'on est dans une autre appli ;
 elle sonne au retour. Test : tests-navigateur/minuteurs.py.
+
+FAIRE UNE RECETTE (cook.js, remplace l'ancien mode fabrication)
+1. Préparer : chaque recette avec « Parts ou dimensions », « Mélanger avec une autre recette », pesées totales
+   (détail par recette), stock. 2. Étapes une par une : « Étape faite » passe à la suivante, liste de toutes les
+   étapes, retour possible. 3. Valider et déduire le stock (une fabrication par recette, tout ou rien) ou terminer
+   sans déduire. Progression gardée sur l'appareil (grameo.fabrication) : bandeau « Reprendre » sur l'accueil.
+Mélange : étapes de même titre regroupées en gardant l'ordre de chaque recette (alignement LCS) ; dans une étape
+commune, phrases identiques une seule fois, différences attribuées à leur recette (couleur). Les poids écrits dans
+le texte des étapes ne sont pas recalculés (signalé quand une recette est adaptée). Test : faire-une-recette.py.

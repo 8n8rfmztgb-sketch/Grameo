@@ -60,7 +60,7 @@ async def main():
             chk(not st2['loop'] and not st2['alert'] and st2['osc'] == n1 and st2['n'] == 1, 'Arrêter : son coupé, alerte fermée, l’autre minuteur continue')
             # mode fabrication : boutons d'étape et pastille au-dessus
             await pg.evaluate("startFab({kind:'free', recipeId: S.recipes.find(r=>r.name.startsWith('Chantier • Rect')).id, factor:1})"); await pg.wait_for_timeout(400)
-            await pg.evaluate("FAB.step=1;renderFab()"); await pg.wait_for_timeout(300)
+            await pg.evaluate("FAB.phase='steps';FAB.step=1;renderFab()"); await pg.wait_for_timeout(300)
             fchips = await pg.eval_on_selector_all('#fabv .tmchip', 'els => els.map(e => e.textContent.trim())')
             top = await pg.evaluate("(() => { const r = document.querySelector('#tmdock .tmpill').getBoundingClientRect(); const e = document.elementFromPoint(r.x + r.width/2, r.y + r.height/2); return !!(e && e.closest('#tmdock')); })()")
             chk('8 min à 10 min' in fchips and top, 'mode fabrication : ' + ', '.join(fchips) + ' · pastille cliquable par-dessus')
