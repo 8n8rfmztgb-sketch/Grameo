@@ -1066,7 +1066,7 @@ let saveT;
 function save() { editVersion++; clearTimeout(saveT); saveT = setTimeout(() => { saveT = null; try { localStorage.setItem(KEY, JSON.stringify(S)); STORE_OK = true; if (typeof syncDirty === 'function') syncDirty(); } catch (e) { STORE_OK = false; toast('Sauvegarde locale impossible : exporte tes données (Réglages).'); } }, 150); }
 function commit(label, fn, undoable = true) {
   const prev = undoable ? JSON.stringify(S) : null;
-  try { fn(); } catch (e) { if (prev) S = JSON.parse(prev); toast(e.message || 'Action impossible'); return false; }
+  try { fn(); if (typeof autoReplan === 'function') autoReplan(); } catch (e) { if (prev) S = JSON.parse(prev); toast(e.message || 'Action impossible'); return false; }
   save(); render(); if (sheetOpen) refreshSheet(); if (typeof FAB !== 'undefined' && FAB) renderFab();
   toast(label, prev ? () => { S = JSON.parse(prev); save(); render(); if (sheetOpen) refreshSheet(); toast('Action annulée'); } : null);
   return true;
@@ -1265,7 +1265,7 @@ VIEWS.home = () => {
   const T = E.today(), np = E.activeProjects(S)[0], A = alerts();
   const fresh = !S.ings.length && !S.recipes.length && !S.projects.length;
   const tasks = []; for (const p of E.activeProjects(S)) for (const t of p.tasks) if (!t.done && t.day <= E.addDays(T, 1)) tasks.push({ p, t });
-  tasks.sort((a, b) => a.t.day.localeCompare(b.t.day));
+  tasks.sort((a, b) => taskSort(a.t, b.t));
   const hr = new Date().getHours(), hello = hr < 5 || hr >= 18 ? 'Bonsoir' : 'Bonjour';
   const month = T.slice(0, 7), spent = S.purchases.filter(p => p.date.slice(0, 7) === month).reduce((a, p) => a + p.total, 0);
   const preps = S.preps.filter(p => E.usable(p));
@@ -1313,7 +1313,9 @@ VIEWS.home = () => {
   ${preps.length ? `<div class="sec"><h2>Préparations prêtes</h2><button class="lnk" data-go="stocks" data-sub="preps">Tout voir</button></div><div class="list">${preps.map(p => `<button class="row" data-go="stocks" data-sub="preps"><span class="av">${ico(p.loc === 'Congélateur' ? 'snow' : 'jar')}</span><span class="t"><b>${esc(recName(p.recipeId))}</b><span>${esc(p.loc)} · limite ${fd(p.dlc)}</span></span><span class="v">${q(p.qty, 'g')}<small>${eur(p.qty * p.unitCost)}</small></span></button>`).join('')}</div>` : ''}`}`;
 };
 function taskRow(p, t, showProj) {
-  return `<div class="row ${t.done ? 'done' : ''}" data-act="task" data-p="${p.id}" data-t="${t.id}"><span class="ck ${t.done ? 'on' : ''}">${ico('check', 3)}</span><span class="t"><b>${esc(t.t)}</b><span>${showProj ? esc(p.name) + ' · ' : ''}${fdd(t.day)}${t.day < E.today() && !t.done ? ' · <span style="color:var(--rd)">en retard</span>' : ''}</span></span></div>`;
+  const late = (t.day < E.today() || (t.day === E.today() && t.time && t.time < new Date().toTimeString().slice(0, 5))) && !t.done;
+  const info = [showProj ? esc(p.name) : '', showProj ? fdd(t.day) : '', t.who ? esc(t.who) : '', t.dur ? fmtMin(t.dur) + (t.est ? ' (estimé)' : '') : '', t.wait ? 'puis repos ' + fmtMin(t.wait) : '', t.moved ? 'déplacée à la main' : ''].filter(Boolean).join(' · ');
+  return `<div class="row ${t.done ? 'done' : ''}" data-act="task" data-p="${p.id}" data-t="${t.id}"><span class="ck ${t.done ? 'on' : ''}">${ico('check', 3)}</span><span class="t"><b style="white-space:normal">${t.time ? `<span class="num" style="color:var(--ch)">${t.time}${t.endTime && t.endTime !== t.time ? '–' + t.endTime : ''}</span> ` : ''}${esc(t.t)}</b><span>${info}${t.night ? ' · <span style="color:var(--am)">horaire de nuit : ajuste si besoin</span>' : ''}${late ? ' · <span style="color:var(--rd)">en retard</span>' : ''}</span></span><button class="ib" data-act="taskEdit" data-p="${p.id}" data-t="${t.id}" aria-label="Changer le jour ou l’heure">${ico('edit')}</button></div>`;
 }
 
 /* ---- liste des projets ---- */
@@ -1343,7 +1345,7 @@ VIEWS.project = () => {
   const body = { synth: projSynth, recettes: projRecipes, courses: projCourses, planning: projPlanning, couts: projCosts, devis: projQuotes }[tab](p, f, b);
   return `<style>.ph{position:relative;margin:8px -16px 0;height:230px;overflow:hidden}.ph .ov{position:absolute;inset:auto 0 0 0;padding:80px 18px 16px;background:linear-gradient(rgb(25 14 8/0),rgb(25 14 8/.55) 40%,rgb(25 14 8/.85));color:#fff}.ph h1{font-size:clamp(32px,7vw,44px);color:#fff}.ph .bk{position:absolute;top:10px;left:10px;background:rgb(255 255 255/.85);color:#2a1c14}
   @media(min-width:820px){.ph{margin:8px 0 0;border-radius:22px}}</style>
-  <div class="ph">${projArt(p)}<button class="ib bk" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button><div class="ov"><span class="chip ${STATUS_CH[p.status]}">${esc(p.status)}</span> <span class="sm">Livraison ${fdd(p.date)} · ${n > 0 ? 'J−' + n : n === 0 ? 'Jour J' : rel(p.date)}${p.prodDate && p.prodDate !== p.date ? ' · fabrication ' + fdd(p.prodDate) : ''}</span><h1>${esc(p.name)}</h1></div></div>
+  <div class="ph">${projArt(p)}<button class="ib bk" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button><div class="ov"><span class="chip ${STATUS_CH[p.status]}">${esc(p.status)}</span> <span class="sm">Livraison ${fdd(p.date)} à ${projTime(p)} · ${n > 0 ? 'J−' + n : n === 0 ? 'Jour J' : rel(p.date)}${p.prodDate && p.prodDate !== p.date ? ' · fabrication ' + fdd(p.prodDate) : ''}</span><h1>${esc(p.name)}</h1></div></div>
   <div class="seg" style="margin:14px 0">${tabs.map(([k, l]) => `<button aria-pressed="${tab === k}" data-go="project" data-id="${p.id}" data-sub="${k}">${l}</button>`).join('')}</div>${body}`;
 };
 function projSynth(p, f, b) {
@@ -1387,10 +1389,14 @@ function projCourses(p) {
   return `<p class="muted sm">Calcul pour ce projet seul, stock pris à la date de chaque préparation. La <a class="lnk" data-go="courses">liste globale</a> regroupe tous les projets sans compter deux fois le stock.</p>${shopTable(rows, true)}`;
 }
 function projPlanning(p) {
-  const days = [...new Set(p.tasks.map(t => t.day))].sort();
-  return `${days.map(d => `<div class="sec"><h2 style="font-size:17px">${fdd(d)}</h2><span class="muted sm">${rel(d)}</span></div><div class="list">${p.tasks.filter(t => t.day === d).map(t => taskRow(p, t)).join('')}</div>`).join('') || '<div class="empty">Aucune tâche.</div>'}
-  <div class="panel" style="padding:14px;margin-top:14px"><div class="grid2"><label class="f"><span>Nouvelle tâche</span><input class="i" id="ntT" placeholder="Ex. tempérer le chocolat"></label><label class="f"><span>Jour</span><input class="i" type="date" id="ntD" value="${E.addDays(p.date, -1)}"></label></div><button class="btn w" style="margin-top:10px" data-act="addTask" data-id="${p.id}">${ico('plus')} Ajouter</button></div>
-  <p class="xs muted">Cocher une tâche ne déduit rien du stock : seule la validation d’une préparation en fabrication le fait.</p>`;
+  const tasks = [...p.tasks].sort(taskSort), days = [...new Set(tasks.map(t => t.day))].sort(), stale = p.items.length && p.planSig !== planSig(p);
+  return `<div class="panel" style="padding:14px 16px"><div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap"><span><span class="muted sm">${p.event === 'Marché' ? 'Marché' : 'Livraison'}</span><br><b style="font-size:18px">${fdd(p.date)} à ${projTime(p)}</b></span><span class="btns"><button class="btn" data-act="editProject" data-id="${p.id}">${ico('edit')} Date et heure</button>${p.items.length ? `<button class="btn" data-act="replan" data-id="${p.id}">${ico('clock')} Recalculer</button>` : ''}</span></div>
+   <p class="xs muted" style="margin:8px 0 0">Planning calculé à rebours depuis la livraison, d’après les étapes et les temps de repos de tes recettes. Touche le crayon d’une tâche pour la déplacer : elle gardera son heure.</p></div>
+  ${stale ? `<div class="note a" style="margin-top:10px;display:flex;justify-content:space-between;gap:10px;align-items:center">Recettes ou date changées.<button class="btn" data-act="replan" data-id="${p.id}">Recalculer</button></div>` : ''}
+  ${!p.items.length ? '<div class="note" style="margin-top:10px">Ajoute des recettes au projet : le planning se calcule tout seul.</div>' : ''}
+  ${days.map(d => `<div class="sec"><h2 style="font-size:17px">${fdd(d)}</h2><span class="muted sm">${rel(d)}</span></div><div class="list">${tasks.filter(t => t.day === d).map(t => taskRow(p, t)).join('')}</div>`).join('') || '<div class="empty">Aucune tâche.</div>'}
+  <div class="panel" style="padding:14px;margin-top:14px"><label class="f"><span>Nouvelle tâche</span><input class="i" id="ntT" placeholder="Ex. tempérer le chocolat"></label><div class="grid2"><label class="f"><span>Jour</span><input class="i" type="date" id="ntD" value="${E.addDays(p.date, -1)}"></label><label class="f"><span>Heure (facultatif)</span><input class="i" type="time" id="ntH"></label></div><button class="btn w" style="margin-top:10px" data-act="addTask" data-id="${p.id}">${ico('plus')} Ajouter</button></div>
+  <p class="xs muted">Cocher une tâche ne déduit rien du stock : seule la validation d’une préparation en fabrication le fait. Une étape sans durée écrite compte 5 min (« estimé »).</p>`;
 }
 function projCosts(p, f) {
   const st = S.settings, top = f.rows.filter(r => r.cost != null).sort((a, b) => b.cost - a.cost);
@@ -2922,7 +2928,7 @@ ACT.riSave = () => {
 ACT.newProject = () => {
   const D = { name: '', date: E.addDays(E.today(), 7), event: 'Anniversaire', portions: 12, budget: '', scope: 'conso', items: {}, free: [], client: '' };
   const body = () => `<label class="f"><span>Nom</span><input class="i" id="npN" placeholder="Ex. Baptême de Léa" value="${esc(D.name)}"></label>
-   <div class="grid2"><label class="f"><span>Date de livraison</span><input class="i" type="date" id="npD" value="${D.date}"></label><label class="f"><span>Date de fabrication</span><input class="i" type="date" id="npPd" value="${E.addDays(D.date, -1)}"></label><label class="f" style="grid-column:1/-1"><span>Événement</span><select class="i" id="npE">${['Anniversaire', 'Mariage', 'Baptême', 'Repas', 'Marché', 'Commande', 'Essai'].map(x => `<option>${x}</option>`).join('')}</select></label>
+   <div class="grid2"><label class="f"><span>Date de livraison</span><input class="i" type="date" id="npD" value="${D.date}"></label><label class="f"><span>Heure</span><input class="i" type="time" id="npT" value="12:00"></label><label class="f" style="grid-column:1/-1"><span>Événement</span><select class="i" id="npE">${['Anniversaire', 'Mariage', 'Baptême', 'Repas', 'Marché', 'Commande', 'Essai'].map(x => `<option>${x}</option>`).join('')}</select></label>
    <label class="f"><span>Personnes</span><input class="i" inputmode="numeric" id="npP" value="${D.portions}"></label><label class="f"><span>Budget (€, facultatif)</span><input class="i" inputmode="decimal" id="npB" value="${D.budget}"></label></div>
    <label class="f"><span>Recettes (le facteur s’adapte au nombre de personnes)</span></label>
    ${S.recipes.some(r => !r.archived) ? '' : '<div class="note">Aucune recette pour l’instant : tu les ajouteras depuis le projet (Mes recettes, Livres, nouvelle recette ou Idées IA).</div>'}<div class="list" ${S.recipes.some(r => !r.archived) ? '' : 'hidden'}>${S.recipes.filter(r => !r.archived && r.kind !== 'methode').map(r => `<label class="row" style="cursor:pointer"><input type="checkbox" id="np_${r.id}" data-np="${r.id}" style="width:22px;height:22px;accent-color:var(--ch)"><span class="t"><b>${esc(r.name)}</b><span>${r.portions ? r.portions + ' ' + PU(r) : q(r.yield, 'g')} · ${eur(E.knownRecipeCost(S, r.id))}</span></span></label>`).join('')}</div>
@@ -2933,8 +2939,8 @@ ACT.newProject = () => {
     const name = val('npN').trim(); if (!name) return toast('Donne un nom au projet.');
     const portions = numv('npP') || 0, sel = $$('[data-np]', b).filter(x => x.checked).map(x => x.dataset.np);
     const items = sel.map(rid => { const r = E.rec(S, rid); return { id: E.uid('it'), recipeId: rid, factor: r.portions && portions ? E.r2(portions / sel.length / r.portions * 1000) / 1000 : 1, done: false }; });
-    const p = { id: E.uid('pj'), name, date: val('npD'), prodDate: val('npPd') && val('npPd') <= val('npD') ? val('npPd') : val('npD'), event: val('npE'), portions, budget: numv('npB') || 0, budgetScope: 'conso', status: 'prévu', items, extras: [], supplies: [], tools: [], tasks: [], decor: [], notes: '', client: val('npC') || '', free: val('npF') ? [val('npF')] : [], photos: [], hue: Math.floor(Math.random() * 40) + 10, hours: 2 };
-    p.tasks = defaultTasks(p); S.projects.push(p); save(); closeSheet(); go('project', p.id, items.length ? 'synth' : 'recettes');
+    const p = { id: E.uid('pj'), name, date: val('npD'), time: val('npT') || '12:00', event: val('npE'), portions, budget: numv('npB') || 0, budgetScope: 'conso', status: 'prévu', items, extras: [], supplies: [], tools: [], tasks: [], decor: [], notes: '', client: val('npC') || '', free: val('npF') ? [val('npF')] : [], photos: [], hue: Math.floor(Math.random() * 40) + 10, hours: 2 };
+    applyPlan(p); S.projects.push(p); save(); closeSheet(); go('project', p.id, items.length ? 'synth' : 'recettes');
     if (staleRefs(p).length) setTimeout(() => ACT.priceCheck({ dataset: { id: p.id } }), 300);
   } });
 };
@@ -2945,17 +2951,17 @@ ACT.priceCheck = el => {
 };
 ACT.pcOk = el => { const r = E.ref(S, el.dataset.id), v = numv('pc_' + r.id); commit('Prix confirmé', () => { if (v != null && Math.abs(v - E.lastPrice(r).price) > 1e-9) E.recordPrice(S, r.id, v, 'relevé', { src: 'vérification' }); else r.confirmedAt = E.today(); }); };
 ACT.pcAll = el => { const p = P(el.dataset.p); commit('Prix confirmés pour aujourd’hui', () => { for (const r of staleRefs(p)) { const v = numv('pc_' + r.id); if (v != null && Math.abs(v - E.lastPrice(r).price) > 1e-9) E.recordPrice(S, r.id, v, 'relevé', { src: 'vérification' }); else r.confirmedAt = E.today(); } }); closeSheet(); };
-ACT.editProject = el => { const p = P(el.dataset.id); sheet('Modifier le projet', () => `<label class="f"><span>Nom</span><input class="i" id="epN" value="${esc(p.name)}"></label><div class="grid2"><label class="f"><span>Livraison</span><input class="i" type="date" id="epD" value="${p.date}"></label><label class="f"><span>Fabrication</span><input class="i" type="date" id="epPd" value="${E.prodDate(p)}"></label><label class="f"><span>Personnes</span><input class="i" inputmode="numeric" id="epP" value="${p.portions}"></label><label class="f"><span>Budget (€)</span><input class="i" inputmode="decimal" id="epB" value="${p.budget || ''}"></label><label class="f"><span>Sans allergène</span><select class="i" id="epF"><option value="">Aucune</option>${E.ALG.map(([k, l]) => `<option value="${k}" ${(p.free || []).includes(k) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div><label class="f"><span>Notes</span><textarea class="i" id="epNo">${esc(p.notes)}</textarea></label><button class="btn p w" style="margin-top:12px" id="epGo">Enregistrer</button>`, { mount: b => $('#epGo', b).onclick = () => { const nd = val('epD'); commit('Projet mis à jour', () => { const shift = E.daysBetween(p.date, nd); p.name = val('epN'); p.date = nd; { const pd2 = val('epPd'); p.prodDate = pd2 && pd2 <= nd ? pd2 : nd; } p.portions = numv('epP') || 0; p.budget = numv('epB') || 0; p.free = val('epF') ? [val('epF')] : []; p.notes = val('epNo'); if (shift) p.tasks.forEach(t => t.day = E.addDays(t.day, shift)); }); closeSheet(); } }); };
+ACT.editProject = el => { const p = P(el.dataset.id); sheet('Modifier le projet', () => `<label class="f"><span>Nom</span><input class="i" id="epN" value="${esc(p.name)}"></label><div class="grid2"><label class="f"><span>Livraison</span><input class="i" type="date" id="epD" value="${p.date}"></label><label class="f"><span>Heure</span><input class="i" type="time" id="epT" value="${projTime(p)}"></label><label class="f"><span>Personnes</span><input class="i" inputmode="numeric" id="epP" value="${p.portions}"></label><label class="f"><span>Budget (€)</span><input class="i" inputmode="decimal" id="epB" value="${p.budget || ''}"></label><label class="f"><span>Sans allergène</span><select class="i" id="epF"><option value="">Aucune</option>${E.ALG.map(([k, l]) => `<option value="${k}" ${(p.free || []).includes(k) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div><label class="f"><span>Notes</span><textarea class="i" id="epNo">${esc(p.notes)}</textarea></label><button class="btn p w" style="margin-top:12px" id="epGo">Enregistrer</button>`, { mount: b => $('#epGo', b).onclick = () => { const nd = val('epD'); commit('Projet mis à jour', () => { const shift = E.daysBetween(p.date, nd); p.name = val('epN'); p.date = nd; p.time = val('epT') || projTime(p); if (!p.planSig && p.items.length) applyPlan(p); p.portions = numv('epP') || 0; p.budget = numv('epB') || 0; p.free = val('epF') ? [val('epF')] : []; p.notes = val('epNo'); if (shift) p.tasks.forEach(t => { if (!t.auto || t.moved) t.day = E.addDays(t.day, shift); }); }); closeSheet(); } }); };
 ACT.scope = el => commit('Périmètre du budget : ' + SCOPE_L[el.dataset.k], () => { P(el.dataset.id).budgetScope = el.dataset.k; }, false);
 ACT.pstatus = el => commit(el.dataset.k === 'réservé' ? 'Matières réservées pour ce projet' : 'Réservation libérée', () => { P(el.dataset.id).status = el.dataset.k; });
 ACT.closeP = el => ask('Terminer le projet ?', 'Les coûts sont figés. Aucune déduction supplémentaire : seules les préparations validées ont consommé du stock, et les restes restent disponibles.', 'Terminer', () => commit('Projet terminé, coûts figés', () => E.closeProject(S, P(el.dataset.id))));
 ACT.cancelP = el => ask('Annuler le projet ?', 'Les réservations sont libérées. Les productions déjà réalisées restent tracées : rien n’est restauré fictivement.', 'Annuler le projet', () => commit('Projet annulé', () => E.cancelProject(S, P(el.dataset.id))), true);
-ACT.dupP = el => { const o = P(el.dataset.id), p = JSON.parse(JSON.stringify(o)); p.id = E.uid('pj'); p.name = o.name + ' (copie)'; p.status = 'prévu'; p.date = E.addDays(E.today(), 14); delete p.frozen; p.items.forEach(i => { i.id = E.uid('it'); i.done = false; delete i.prodId; }); (p.decor || []).forEach(d => d.done = false); p.tasks = defaultTasks(p); commit('Projet dupliqué avec les prix et stocks actuels', () => S.projects.push(p)); go('project', p.id); };
+ACT.dupP = el => { const o = P(el.dataset.id), p = JSON.parse(JSON.stringify(o)); p.id = E.uid('pj'); p.name = o.name + ' (copie)'; p.status = 'prévu'; p.date = E.addDays(E.today(), 14); delete p.frozen; p.items.forEach(i => { i.id = E.uid('it'); i.done = false; delete i.prodId; }); (p.decor || []).forEach(d => d.done = false); p.tasks = (p.tasks || []).filter(t => !t.auto).map(t => Object.assign(t, { done: false })); applyPlan(p); commit('Projet dupliqué avec les prix et stocks actuels', () => S.projects.push(p)); go('project', p.id); };
 ACT.photoP = async el => { const fs = await pickFiles('image/*'); if (!fs[0]) return; try { toast('Compression de la photo…'); const h = await storeImage(fs[0], 'projet'); commit('Photo ajoutée (' + fmtB(S.imgs[h].size) + ')', () => { const p = P(el.dataset.id); p.photos = [h].concat(p.photos || []).slice(0, 3); }); } catch (e) { toast(e.message); } };
 ACT.task = el => commit('Tâche mise à jour', () => { const t = P(el.dataset.p).tasks.find(x => x.id === el.dataset.t); t.done = !t.done; }, false);
-ACT.addTask = el => { const t = val('ntT').trim(); if (!t) return toast('Décris la tâche.'); commit('Tâche ajoutée', () => P(el.dataset.id).tasks.push({ id: E.uid('tk'), day: val('ntD'), t, kind: 'tâche', done: false })); };
+ACT.addTask = el => { const t = val('ntT').trim(); if (!t) return toast('Décris la tâche.'); commit('Tâche ajoutée', () => P(el.dataset.id).tasks.push({ id: E.uid('tk'), day: val('ntD'), time: val('ntH') || '', t, kind: 'tâche', done: false })); };
 ACT.decor = el => commit('Décor mis à jour', () => { const d = P(el.dataset.id).decor[+el.dataset.i]; d.done = !d.done; }, false);
-ACT.planAll = () => sheet('Planning', () => { const all = []; for (const p of E.activeProjects(S)) for (const t of p.tasks) all.push({ p, t }); const days = [...new Set(all.map(x => x.t.day))].sort(); return days.map(d => `<div class="sec" style="margin-top:14px"><h2 style="font-size:16px">${fdd(d)}</h2><span class="muted sm">${rel(d)}</span></div><div class="list">${all.filter(x => x.t.day === d).map(x => taskRow(x.p, x.t, true)).join('')}</div>`).join('') || '<div class="empty">Aucune tâche.</div>'; });
+ACT.planAll = () => sheet('Planning', () => { const all = []; for (const p of E.activeProjects(S)) for (const t of p.tasks) all.push({ p, t }); all.sort((a, b) => taskSort(a.t, b.t)); const days = [...new Set(all.map(x => x.t.day))].sort(); return days.map(d => `<div class="sec" style="margin-top:14px"><h2 style="font-size:16px">${fdd(d)}</h2><span class="muted sm">${rel(d)}</span></div><div class="list">${all.filter(x => x.t.day === d).map(x => taskRow(x.p, x.t, true)).join('')}</div>`).join('') || '<div class="empty">Aucune tâche.</div>'; });
 ACT.addItem = el => { const p = P(el.dataset.id); recipePicker(rid => { const r = E.rec(S, rid); commit('Recette ajoutée au projet', () => p.items.push({ id: E.uid('it'), recipeId: rid, factor: r.portions && p.portions && !p.items.length ? E.r2(p.portions / r.portions * 1000) / 1000 : 1, done: false })); go('project', p.id, 'recettes'); }); };
 ACT.addItemGo = el => { commit('Recette ajoutée au projet', () => P(el.dataset.p).items.push({ id: E.uid('it'), recipeId: el.dataset.r, factor: 1, done: false })); closeSheet(); };
 ACT.rmItem = el => commit('Recette retirée', () => { const p = P(el.dataset.p); p.items = p.items.filter(i => i.id !== el.dataset.i); });
@@ -3942,7 +3948,7 @@ const fabSaved = () => { try { const o = JSON.parse(localStorage.getItem(FABK) |
 /* ---- étapes : titre, découpage en phrases, fusion ---- */
 function stepSplit(t) {
   t = String(t || '').trim(); const i = t.indexOf('\n'), l1 = i > 0 ? t.slice(0, i).trim() : '';
-  return l1 && l1.length <= 40 && !/[.!?:;]$/.test(l1) ? { head: l1, body: t.slice(i + 1).trim() } : { head: '', body: t };
+  return l1 && l1.length <= 60 && !/[.!?:;]$/.test(l1) ? { head: l1, body: t.slice(i + 1).trim() } : { head: '', body: t };
 }
 const sentences = t => String(t || '').replace(/([.!?])\s+(?=[A-ZÀÂÄÉÈÊËÎÏÔÖÛÜÇŒ0-9«(])/g, '$1\n').split(/\n+/).map(s => s.trim()).filter(Boolean);
 function partSteps(p, ni, part) {
@@ -4167,6 +4173,104 @@ function renderFab(top) {
   hydrate(el); el.scrollTop = top ? 0 : y; fabSave();
 }
 function tickTimers() { } // ancien minuteur du mode fabrication : remplacé par timer.js
+/* ===== Planning automatique d'un projet =====
+   Tu choisis la date et l'heure de livraison ; Graméo place les étapes de tes recettes à rebours :
+   - les étapes de toutes les recettes du projet sont regroupées comme dans « Faire une recette » ;
+   - elles forment des séances de travail, coupées par les temps de repos (pointage, apprêt, frigo, « réserver 12 h »…) ;
+   - « La veille », « Le jour même », « pour la nuit »… fixent le jour ;
+   - entre 21 h et 7 h, une séance est avancée à la veille au soir, sauf si un repos court la rend urgente (pâte qui pousse) :
+     elle reste alors à son heure, signalée « horaire de nuit ».
+   Les durées viennent du texte des étapes ; une étape sans durée compte 5 min (affiché « estimé »).
+   Une tâche déplacée à la main garde son heure quand on recalcule. */
+const PLAN = { start: 7, end: 21, dflt: 5, critical: 180 };
+const WAIT_RE = /(r[ée]serv|repos|refroidi|r[ée]frig[ée]r|frigo|au froid|cong[ée]l|pointage|appr[êe]t|d[ée]tente|laisser|au moins|cristallis|durcir|figer|ressuage|mac[ée]r|infuser|pousse|fermentation)/i;
+const ANCHORS = [[/avant-veille|j\s*-\s*2\b/i, -2], [/la veille|j\s*-\s*1\b|pour la nuit|le lendemain|toute la nuit/i, -1], [/le jour m[êe]me|jour j\b|le matin m[êe]me/i, 0]];
+const hm = ms => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+const dayOf = ms => { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const at = (day, h, m) => { const [y, mo, d] = day.split('-').map(Number); return new Date(y, mo - 1, d, h, m || 0).getTime(); };
+const projTime = p => /^\d{2}:\d{2}$/.test(p.time || '') ? p.time : '12:00';
+const planSig = p => JSON.stringify([p.date, projTime(p), p.items.map(i => [i.recipeId, i.factor])]);
+function groupTimes(g) {
+  let act = 0, wait = 0, est = true; const txt = g.items.map(x => (x.head ? x.head + '\n' : '') + x.body);
+  const per = txt.map(t => { let a = 0, w = 0, f = false; const head = (t.split('\n')[0] || '');
+    for (const s of sentences(t)) for (const d of stepDurations(s)) { f = true; const m = (d.sec2 || d.sec) / 60; if (WAIT_RE.test(s) || WAIT_RE.test(head) && !/cuire|cuisson|four/i.test(s)) w += m; else a += m; }
+    return { a, w, f }; });
+  for (const x of per) { act = Math.max(act, x.a); wait = Math.max(wait, x.w); if (x.f) est = false; }
+  if (!act) act = PLAN.dflt;
+  if (g.items.length > 1) act += 5 * (g.items.length - 1);
+  let anchor = null; for (const t of txt) for (const [re, a] of ANCHORS) if (re.test(t) && (anchor == null || a < anchor)) anchor = a;
+  return { act, wait, est, anchor };
+}
+function planProject(p) {
+  const old = (p.tasks || []).filter(t => t.auto), keep = (p.tasks || []).filter(t => !t.auto);
+  const parts = p.items.filter(it => E.rec(S, it.recipeId)).map(it => ({ kind: 'item', recipeId: it.recipeId, factor: it.factor, itemId: it.id }));
+  const T = at(p.date, ...projTime(p).split(':').map(Number));
+  if (!parts.length) return { tasks: keep, first: null };
+  const avail = E.prepAvail(S), per = parts.map(x => E.expand(S, x.recipeId, x.factor, null, { prepAvail: avail }));
+  const names = shortNames(parts.map(x => E.rec(S, x.recipeId).name));
+  let groups = mergeSteps(parts.map((x, i) => partSteps(x, per[i], i)));
+  // recette sans étapes : une séance « Préparer … » d'une heure, signalée comme estimée
+  parts.forEach((x, i) => { if (!groups.some(g => g.items.some(it => it.part === i))) groups.push({ key: 'prep|' + x.recipeId, head: 'Préparer ' + names[i], items: [{ part: i, head: '', body: '', min: 60 }], blocks: [] }); });
+  groups.forEach(g => Object.assign(g, groupTimes(g), g.head && g.head.startsWith('Préparer ') && !g.items[0].body ? { act: 60, est: true } : {}));
+  // séances : étapes enchaînées jusqu'au prochain temps de repos
+  const sess = []; let cur = null;
+  for (const g of groups) {
+    if (!cur || (cur.anchor != null && g.anchor != null && g.anchor !== cur.anchor)) { cur = { gs: [], act: 0, wait: 0, anchor: null, est: false }; sess.push(cur); }
+    cur.gs.push(g); cur.act += g.act; cur.est = cur.est || g.est; if (g.anchor != null) cur.anchor = cur.anchor == null ? g.anchor : Math.min(cur.anchor, g.anchor);
+    if (g.wait) { cur.wait = g.wait; cur = null; }
+  }
+  // à rebours depuis la livraison
+  // un long repos (frigo une nuit…) d'une séance datée n'empêche pas de continuer le même jour :
+  // il doit seulement être fini avant la séance d'un jour suivant (« La veille » → « Le jour même »)
+  let cursor = T; const out = [];
+  for (let i = sess.length - 1; i >= 0; i--) {
+    const s = sess[i], nx = sess[i + 1]; let end = cursor - s.wait * 60000;
+    if (s.wait >= 360 && s.anchor != null && nx && (nx.anchor == null || nx.anchor === s.anchor)) {
+      const tgt = sess.slice(i + 1).find(x => x.anchor != null && x.anchor > s.anchor);
+      if (tgt) end = Math.min(cursor, tgt.start - s.wait * 60000);
+    }
+    if (s.anchor != null) { const ad = E.addDays(p.date, s.anchor); end = Math.min(end, at(ad, PLAN.end)); }
+    let start = end - s.act * 60000, night = false;
+    const inNight = ms => { const h = new Date(ms).getHours() + new Date(ms).getMinutes() / 60; return h < PLAN.start || h > PLAN.end; };
+    if (inNight(start) || inNight(end)) {
+      if (s.wait && s.wait < PLAN.critical) night = true; // pâte qui pousse : on ne décale pas
+      else { const d = dayOf(new Date(end).getHours() < PLAN.start ? end - 86400000 : end); end = Math.min(end, at(d, PLAN.end)); start = end - s.act * 60000; if (inNight(start)) night = true; }
+    }
+    s.start = start; s.end = end; s.night = night; cursor = start; out.unshift(s);
+  }
+  const who = s => { const ps = [...new Set(s.gs.flatMap(g => g.items.map(x => x.part)))]; return ps.length === parts.length && parts.length > 1 ? 'toutes les recettes' : ps.map(i => names[i]).join(' + '); };
+  const title = s => { const hs = s.gs.map(g => g.head || stepHead(g.items[0].body)).filter(Boolean); const u = [...new Set(hs)]; const subs = [...new Set(s.gs.map(g => g.sub || ''))], pre = subs.length === 1 && subs[0] ? subs[0] + ' — ' : ''; return pre + (u.length > 3 ? u.slice(0, 2).join(' · ') + ' … ' + u[u.length - 1] : u.join(' · ') || 'Préparation'); };
+  const tasks = out.map(s => { const key = 'auto|' + s.gs.map(g => g.key).join('>'), o = old.find(x => x.key === key);
+    const t = { id: o ? o.id : E.uid('tk'), key, auto: true, kind: 'prod', day: dayOf(s.start), time: hm(s.start), endTime: hm(s.end), dur: Math.round(s.act), wait: Math.round(s.wait), est: s.est, night: s.night, t: title(s), who: who(s), parts: [...new Set(s.gs.flatMap(g => g.items.map(x => x.part)))].map(i => parts[i].itemId), done: o ? !!o.done : false };
+    if (o && o.moved) Object.assign(t, { day: o.day, time: o.time, endTime: o.endTime, moved: true, night: false });
+    return t; });
+  const first = tasks.length ? tasks.reduce((a, b) => (a.day + a.time < b.day + b.time ? a : b)) : null;
+  const shopDay = first ? E.addDays(first.day, -1) : E.addDays(p.date, -1), oc = old.find(x => x.key === 'auto|courses'), ol = old.find(x => x.key === 'auto|livraison');
+  tasks.unshift({ id: oc ? oc.id : E.uid('tk'), key: 'auto|courses', auto: true, kind: 'achats', day: oc && oc.moved ? oc.day : shopDay, time: oc && oc.moved ? oc.time : '10:00', moved: oc && oc.moved, t: 'Courses et vérification des prix', who: 'liste de courses du projet', done: oc ? !!oc.done : false });
+  tasks.push({ id: ol ? ol.id : E.uid('tk'), key: 'auto|livraison', auto: true, kind: 'livraison', day: p.date, time: projTime(p), t: (p.event === 'Marché' ? 'Marché' : 'Livraison') + ' · ' + p.name, who: '', done: ol ? !!ol.done : false });
+  return { tasks: keep.concat(tasks), first, parts, out };
+}
+/* applique le planning au projet : tâches, date de chaque préparation, date de fabrication */
+function applyPlan(p) {
+  const r = planProject(p); p.tasks = r.tasks; p.planSig = planSig(p);
+  for (const it of p.items) { const ts = r.tasks.filter(t => t.kind === 'prod' && (t.parts || []).includes(it.id)).map(t => t.day).sort(); if (ts.length && !it.done) it.date = ts[0] <= p.date ? ts[0] : p.date; }
+  const pd = p.items.map(it => it.date).filter(Boolean).sort()[0]; p.prodDate = pd && pd <= p.date ? pd : p.date;
+  return r;
+}
+const taskSort = (a, b) => (a.day + (a.time || '99:99')).localeCompare(b.day + (b.time || '99:99'));
+
+/* ---- écrans ---- */
+ACT.replan = el => { const p = P(el.dataset.id); commit('Planning recalculé', () => applyPlan(p)); };
+ACT.taskEdit = el => { const p = P(el.dataset.p), t = p.tasks.find(x => x.id === el.dataset.t); if (!t) return;
+  sheet('Modifier la tâche', () => `<label class="f"><span>Tâche</span><input class="i" id="teT" value="${esc(t.t)}"></label><div class="grid2"><label class="f"><span>Jour</span><input class="i" type="date" id="teD" value="${t.day}"></label><label class="f"><span>Heure</span><input class="i" type="time" id="teH" value="${t.time || ''}"></label></div>
+   ${t.auto ? '<p class="xs muted">Une tâche déplacée à la main garde son jour et son heure quand le planning est recalculé.</p>' : ''}
+   <div class="btns" style="margin-top:12px"><button class="btn p" id="teGo">Enregistrer</button>${t.auto ? '' : `<button class="btn" style="color:var(--rd)" id="teDel">Supprimer</button>`}</div>`,
+  { mount: b => { $('#teGo', b).onclick = () => { const d = val('teD'), h = val('teH'), nm = val('teT').trim(); if (!d) return toast('Choisis un jour.');
+      commit('Tâche mise à jour', () => { if (t.auto && (d !== t.day || h !== (t.time || ''))) { t.moved = true; t.night = false; if (t.endTime && t.time && h) { const dm = (at(d, ...h.split(':').map(Number)) - at(t.day, ...t.time.split(':').map(Number))); t.endTime = hm(at(t.day, ...t.endTime.split(':').map(Number)) + dm); } } t.day = d; t.time = h; if (nm) t.t = nm; }); closeSheet(); };
+    const del = $('#teDel', b); if (del) del.onclick = () => { commit('Tâche supprimée', () => { p.tasks = p.tasks.filter(x => x !== t); }); closeSheet(); }; } }); };
+
+/* recettes, quantités, date ou heure changées : le planning suit tout seul */
+function autoReplan() { for (const p of S.projects || []) if (p.planSig && ['prévu', 'réservé'].includes(p.status) && p.planSig !== planSig(p)) applyPlan(p); }
 /* ===== Minuteurs : réglage à molettes et sonnerie, comme l'horloge de l'iPhone =====
    - Les durées écrites dans les étapes (« Cuire 12 à 15 min », « 1 h 30 », « 12 h ») deviennent des boutons :
      un appui ouvre le minuteur déjà réglé, il ne reste qu'à démarrer.

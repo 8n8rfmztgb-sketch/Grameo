@@ -13,7 +13,7 @@ const fabSaved = () => { try { const o = JSON.parse(localStorage.getItem(FABK) |
 /* ---- étapes : titre, découpage en phrases, fusion ---- */
 function stepSplit(t) {
   t = String(t || '').trim(); const i = t.indexOf('\n'), l1 = i > 0 ? t.slice(0, i).trim() : '';
-  return l1 && l1.length <= 40 && !/[.!?:;]$/.test(l1) ? { head: l1, body: t.slice(i + 1).trim() } : { head: '', body: t };
+  return l1 && l1.length <= 60 && !/[.!?:;]$/.test(l1) ? { head: l1, body: t.slice(i + 1).trim() } : { head: '', body: t };
 }
 const sentences = t => String(t || '').replace(/([.!?])\s+(?=[A-ZÀÂÄÉÈÊËÎÏÔÖÛÜÇŒ0-9«(])/g, '$1\n').split(/\n+/).map(s => s.trim()).filter(Boolean);
 function partSteps(p, ni, part) {

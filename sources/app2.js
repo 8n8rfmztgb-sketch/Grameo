@@ -38,7 +38,7 @@ VIEWS.home = () => {
   const T = E.today(), np = E.activeProjects(S)[0], A = alerts();
   const fresh = !S.ings.length && !S.recipes.length && !S.projects.length;
   const tasks = []; for (const p of E.activeProjects(S)) for (const t of p.tasks) if (!t.done && t.day <= E.addDays(T, 1)) tasks.push({ p, t });
-  tasks.sort((a, b) => a.t.day.localeCompare(b.t.day));
+  tasks.sort((a, b) => taskSort(a.t, b.t));
   const hr = new Date().getHours(), hello = hr < 5 || hr >= 18 ? 'Bonsoir' : 'Bonjour';
   const month = T.slice(0, 7), spent = S.purchases.filter(p => p.date.slice(0, 7) === month).reduce((a, p) => a + p.total, 0);
   const preps = S.preps.filter(p => E.usable(p));
@@ -86,7 +86,9 @@ VIEWS.home = () => {
   ${preps.length ? `<div class="sec"><h2>Préparations prêtes</h2><button class="lnk" data-go="stocks" data-sub="preps">Tout voir</button></div><div class="list">${preps.map(p => `<button class="row" data-go="stocks" data-sub="preps"><span class="av">${ico(p.loc === 'Congélateur' ? 'snow' : 'jar')}</span><span class="t"><b>${esc(recName(p.recipeId))}</b><span>${esc(p.loc)} · limite ${fd(p.dlc)}</span></span><span class="v">${q(p.qty, 'g')}<small>${eur(p.qty * p.unitCost)}</small></span></button>`).join('')}</div>` : ''}`}`;
 };
 function taskRow(p, t, showProj) {
-  return `<div class="row ${t.done ? 'done' : ''}" data-act="task" data-p="${p.id}" data-t="${t.id}"><span class="ck ${t.done ? 'on' : ''}">${ico('check', 3)}</span><span class="t"><b>${esc(t.t)}</b><span>${showProj ? esc(p.name) + ' · ' : ''}${fdd(t.day)}${t.day < E.today() && !t.done ? ' · <span style="color:var(--rd)">en retard</span>' : ''}</span></span></div>`;
+  const late = (t.day < E.today() || (t.day === E.today() && t.time && t.time < new Date().toTimeString().slice(0, 5))) && !t.done;
+  const info = [showProj ? esc(p.name) : '', showProj ? fdd(t.day) : '', t.who ? esc(t.who) : '', t.dur ? fmtMin(t.dur) + (t.est ? ' (estimé)' : '') : '', t.wait ? 'puis repos ' + fmtMin(t.wait) : '', t.moved ? 'déplacée à la main' : ''].filter(Boolean).join(' · ');
+  return `<div class="row ${t.done ? 'done' : ''}" data-act="task" data-p="${p.id}" data-t="${t.id}"><span class="ck ${t.done ? 'on' : ''}">${ico('check', 3)}</span><span class="t"><b style="white-space:normal">${t.time ? `<span class="num" style="color:var(--ch)">${t.time}${t.endTime && t.endTime !== t.time ? '–' + t.endTime : ''}</span> ` : ''}${esc(t.t)}</b><span>${info}${t.night ? ' · <span style="color:var(--am)">horaire de nuit : ajuste si besoin</span>' : ''}${late ? ' · <span style="color:var(--rd)">en retard</span>' : ''}</span></span><button class="ib" data-act="taskEdit" data-p="${p.id}" data-t="${t.id}" aria-label="Changer le jour ou l’heure">${ico('edit')}</button></div>`;
 }
 
 /* ---- liste des projets ---- */
@@ -116,7 +118,7 @@ VIEWS.project = () => {
   const body = { synth: projSynth, recettes: projRecipes, courses: projCourses, planning: projPlanning, couts: projCosts, devis: projQuotes }[tab](p, f, b);
   return `<style>.ph{position:relative;margin:8px -16px 0;height:230px;overflow:hidden}.ph .ov{position:absolute;inset:auto 0 0 0;padding:80px 18px 16px;background:linear-gradient(rgb(25 14 8/0),rgb(25 14 8/.55) 40%,rgb(25 14 8/.85));color:#fff}.ph h1{font-size:clamp(32px,7vw,44px);color:#fff}.ph .bk{position:absolute;top:10px;left:10px;background:rgb(255 255 255/.85);color:#2a1c14}
   @media(min-width:820px){.ph{margin:8px 0 0;border-radius:22px}}</style>
-  <div class="ph">${projArt(p)}<button class="ib bk" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button><div class="ov"><span class="chip ${STATUS_CH[p.status]}">${esc(p.status)}</span> <span class="sm">Livraison ${fdd(p.date)} · ${n > 0 ? 'J−' + n : n === 0 ? 'Jour J' : rel(p.date)}${p.prodDate && p.prodDate !== p.date ? ' · fabrication ' + fdd(p.prodDate) : ''}</span><h1>${esc(p.name)}</h1></div></div>
+  <div class="ph">${projArt(p)}<button class="ib bk" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button><div class="ov"><span class="chip ${STATUS_CH[p.status]}">${esc(p.status)}</span> <span class="sm">Livraison ${fdd(p.date)} à ${projTime(p)} · ${n > 0 ? 'J−' + n : n === 0 ? 'Jour J' : rel(p.date)}${p.prodDate && p.prodDate !== p.date ? ' · fabrication ' + fdd(p.prodDate) : ''}</span><h1>${esc(p.name)}</h1></div></div>
   <div class="seg" style="margin:14px 0">${tabs.map(([k, l]) => `<button aria-pressed="${tab === k}" data-go="project" data-id="${p.id}" data-sub="${k}">${l}</button>`).join('')}</div>${body}`;
 };
 function projSynth(p, f, b) {
@@ -160,10 +162,14 @@ function projCourses(p) {
   return `<p class="muted sm">Calcul pour ce projet seul, stock pris à la date de chaque préparation. La <a class="lnk" data-go="courses">liste globale</a> regroupe tous les projets sans compter deux fois le stock.</p>${shopTable(rows, true)}`;
 }
 function projPlanning(p) {
-  const days = [...new Set(p.tasks.map(t => t.day))].sort();
-  return `${days.map(d => `<div class="sec"><h2 style="font-size:17px">${fdd(d)}</h2><span class="muted sm">${rel(d)}</span></div><div class="list">${p.tasks.filter(t => t.day === d).map(t => taskRow(p, t)).join('')}</div>`).join('') || '<div class="empty">Aucune tâche.</div>'}
-  <div class="panel" style="padding:14px;margin-top:14px"><div class="grid2"><label class="f"><span>Nouvelle tâche</span><input class="i" id="ntT" placeholder="Ex. tempérer le chocolat"></label><label class="f"><span>Jour</span><input class="i" type="date" id="ntD" value="${E.addDays(p.date, -1)}"></label></div><button class="btn w" style="margin-top:10px" data-act="addTask" data-id="${p.id}">${ico('plus')} Ajouter</button></div>
-  <p class="xs muted">Cocher une tâche ne déduit rien du stock : seule la validation d’une préparation en fabrication le fait.</p>`;
+  const tasks = [...p.tasks].sort(taskSort), days = [...new Set(tasks.map(t => t.day))].sort(), stale = p.items.length && p.planSig !== planSig(p);
+  return `<div class="panel" style="padding:14px 16px"><div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap"><span><span class="muted sm">${p.event === 'Marché' ? 'Marché' : 'Livraison'}</span><br><b style="font-size:18px">${fdd(p.date)} à ${projTime(p)}</b></span><span class="btns"><button class="btn" data-act="editProject" data-id="${p.id}">${ico('edit')} Date et heure</button>${p.items.length ? `<button class="btn" data-act="replan" data-id="${p.id}">${ico('clock')} Recalculer</button>` : ''}</span></div>
+   <p class="xs muted" style="margin:8px 0 0">Planning calculé à rebours depuis la livraison, d’après les étapes et les temps de repos de tes recettes. Touche le crayon d’une tâche pour la déplacer : elle gardera son heure.</p></div>
+  ${stale ? `<div class="note a" style="margin-top:10px;display:flex;justify-content:space-between;gap:10px;align-items:center">Recettes ou date changées.<button class="btn" data-act="replan" data-id="${p.id}">Recalculer</button></div>` : ''}
+  ${!p.items.length ? '<div class="note" style="margin-top:10px">Ajoute des recettes au projet : le planning se calcule tout seul.</div>' : ''}
+  ${days.map(d => `<div class="sec"><h2 style="font-size:17px">${fdd(d)}</h2><span class="muted sm">${rel(d)}</span></div><div class="list">${tasks.filter(t => t.day === d).map(t => taskRow(p, t)).join('')}</div>`).join('') || '<div class="empty">Aucune tâche.</div>'}
+  <div class="panel" style="padding:14px;margin-top:14px"><label class="f"><span>Nouvelle tâche</span><input class="i" id="ntT" placeholder="Ex. tempérer le chocolat"></label><div class="grid2"><label class="f"><span>Jour</span><input class="i" type="date" id="ntD" value="${E.addDays(p.date, -1)}"></label><label class="f"><span>Heure (facultatif)</span><input class="i" type="time" id="ntH"></label></div><button class="btn w" style="margin-top:10px" data-act="addTask" data-id="${p.id}">${ico('plus')} Ajouter</button></div>
+  <p class="xs muted">Cocher une tâche ne déduit rien du stock : seule la validation d’une préparation en fabrication le fait. Une étape sans durée écrite compte 5 min (« estimé »).</p>`;
 }
 function projCosts(p, f) {
   const st = S.settings, top = f.rows.filter(r => r.cost != null).sort((a, b) => b.cost - a.cost);

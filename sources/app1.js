@@ -41,7 +41,7 @@ let saveT;
 function save() { editVersion++; clearTimeout(saveT); saveT = setTimeout(() => { saveT = null; try { localStorage.setItem(KEY, JSON.stringify(S)); STORE_OK = true; if (typeof syncDirty === 'function') syncDirty(); } catch (e) { STORE_OK = false; toast('Sauvegarde locale impossible : exporte tes données (Réglages).'); } }, 150); }
 function commit(label, fn, undoable = true) {
   const prev = undoable ? JSON.stringify(S) : null;
-  try { fn(); } catch (e) { if (prev) S = JSON.parse(prev); toast(e.message || 'Action impossible'); return false; }
+  try { fn(); if (typeof autoReplan === 'function') autoReplan(); } catch (e) { if (prev) S = JSON.parse(prev); toast(e.message || 'Action impossible'); return false; }
   save(); render(); if (sheetOpen) refreshSheet(); if (typeof FAB !== 'undefined' && FAB) renderFab();
   toast(label, prev ? () => { S = JSON.parse(prev); save(); render(); if (sheetOpen) refreshSheet(); toast('Action annulée'); } : null);
   return true;

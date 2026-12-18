@@ -161,3 +161,13 @@ Nom d'un nouvel ingrédient : contenance retirée, type de farine gardé (« Far
 Quantité achetée : boutons − / + (au moins 1) sur la fiche d'un produit scanné et dans « Enregistrer un achat ».
 Prix d'un paquet prérempli (dernier prix), total = quantité × prix, modifiable (remise) ; paquets offerts en plus ;
 stock = (payés + offerts) × contenance, coût réel au kg affiché. Test : quantite-achat.py.
+
+PLANNING AUTOMATIQUE (plan.js)
+Le projet a une date ET une heure de livraison (choisies par l'utilisateur) ; la date de fabrication n'est plus saisie :
+elle est calculée. Étapes de toutes les recettes regroupées (comme « Faire une recette »), découpées en séances aux
+temps de repos, placées à rebours depuis la livraison. Jour fixé par « La veille », « Le jour même », « pour la nuit »…
+Repos long (≥ 6 h) d'une séance datée : peut chevaucher le travail du même jour, doit finir avant le jour suivant.
+Heures de travail 7 h – 21 h ; séance avant un repos court (< 3 h, pâte qui pousse) laissée à son heure et signalée.
+Étape sans durée : 5 min (« estimé »). Recalcul automatique quand recettes, quantités, date ou heure changent ;
+cases cochées et tâches déplacées à la main conservées. Tâches triées par jour et heure (projet, accueil, planning).
+Tests : planning-auto.py, smoke4 (création avec heure).
