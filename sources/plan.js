@@ -73,11 +73,11 @@ function planProject(p) {
   const T = at(p.date, ...projTime(p).split(':').map(Number));
   if (!parts.length) return { tasks: keep, first: null };
   const active=E.activeProjects(S), sim=E.simulate(S,active.some(a=>a.id===p.id)?active:[p]);
-  const per=parts.map(x=>sim.per[p.id].byItem?.[x.itemId]||E.expand(S,x.recipeId,x.factor));
+  const per=parts.map(x=>sim.per[p.id].byItem?.[x.itemId]||E.itemNeeds(S,p,x));
   const names = shortNames(parts.map(x => E.rec(S, x.recipeId).name));
   let groups = mergeSteps(parts.map((x, i) => partSteps(x, per[i], i)));
   // recette sans étapes : une séance « Préparer … » d'une heure, signalée comme estimée
-  parts.forEach((x, i) => { if (!groups.some(g => g.items.some(it => it.part === i))) groups.push({ key: 'prep|' + x.recipeId, head: 'Préparer ' + names[i], items: [{ part: i, head: '', body: '', min: 60 }], blocks: [] }); });
+  parts.forEach((x, i) => { if (!groups.some(g => g.items.some(it => it.part === i && !it.tint))) groups.push({ key: 'prep|' + x.recipeId, head: 'Préparer ' + names[i], items: [{ part: i, head: '', body: '', min: 60 }], blocks: [] }); });
   groups.forEach(g => Object.assign(g, groupTimes(g), g.head && g.head.startsWith('Préparer ') && !g.items[0].body ? { act: 60, est: true } : {}));
   adjustSessions(groups,parts);
   // séances : étapes enchaînées jusqu'au prochain temps de repos
@@ -110,9 +110,24 @@ function planProject(p) {
   }
   const who = s => { const ps = [...new Set(s.gs.flatMap(g => g.items.map(x => x.part)))]; return ps.length === parts.length && parts.length > 1 ? 'toutes les recettes' : ps.map(i => names[i]).join(' + '); };
   const title = s => { const hs = s.gs.map(g => g.head || stepHead(g.items[0].body)).filter(Boolean); const u = [...new Set(hs)]; const subs = [...new Set(s.gs.map(g => g.sub || ''))], pre = subs.length === 1 && subs[0] ? subs[0] + ' — ' : ''; return pre + (u.length > 3 ? u.slice(0, 2).join(' · ') + ' … ' + u[u.length - 1] : u.join(' · ') || 'Préparation'); };
-  const occurrences=new Map();
+  const occurrences=new Map(),claimed=new Set();
+  // Une séance existante peut avoir reçu des étapes de coloration ou des cuissons séparées.
+  function legacyKey(s){
+    const groups=[];
+    for(const g of s.gs){
+      if(g.items[0].tint)continue;
+      const key=g.key.replace(/\|four\d+$/,'');
+      const ids=g.items.map(v=>parts[v.part].itemId);
+      const last=groups[groups.length-1];
+      if(g.key!==key&&last?.[0]===key&&!last[1].some(id=>ids.includes(id)))last[1].push(...ids);
+      else groups.push([key,ids]);
+    }
+    return 'auto|'+JSON.stringify(groups);
+  }
   const tasks = out.map(s => { const base='auto|'+JSON.stringify(s.gs.map(g=>[g.key,g.items.map(v=>parts[v.part].itemId)])),occ=occurrences.get(base)||0;occurrences.set(base,occ+1);
-    const key=base+'#'+occ, o = old.find(x => x.key === key);
+    const key=base+'#'+occ, legacy=legacyKey(s)+'#'+occ;
+    const o = old.find(x=>x.key===key&&!claimed.has(x))||old.find(x=>x.key===legacy&&!claimed.has(x));
+    if(o)claimed.add(o);
     const t = { id: o ? o.id : E.uid('tk'), key, auto: true, kind: 'prod', day: dayOf(s.start), time: hm(s.start), endTime: hm(s.end), dur: Math.round(s.act), wait: Math.round(s.wait), est: s.est, night: s.night, t: title(s), who: who(s), parts: [...new Set(s.gs.flatMap(g => g.items.map(x => x.part)))].map(i => parts[i].itemId), done: o ? !!o.done : false };
     if (o && o.moved && o.time) Object.assign(t, { day: o.day, time: o.time, endTime: hm(at(o.day,...o.time.split(":").map(Number))+t.dur*60000), moved: true, night: false });
     return t; });

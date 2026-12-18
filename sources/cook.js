@@ -7,7 +7,7 @@
    La progression est gardée sur l'appareil : on peut fermer l'appli et reprendre. */
 let FAB = null, wake = null, tick = null;
 const FABK = spaceKey('grameo.fabrication'), FAB_COL = ['var(--go)', 'var(--sa)', 'var(--am)', 'var(--rd)', 'var(--nv)'];
-const fabSave = () => { try { if (!FAB) localStorage.removeItem(FABK); else localStorage.setItem(FABK, JSON.stringify({ parts: FAB.parts, phase: FAB.phase, step: FAB.step, done: FAB.done, sub: FAB.sub, ck: FAB.ck, actual: FAB.actual, started: FAB.started, splits:FAB.splits, signature:FAB.signature })); return true; } catch (e) { toast('Progression non sauvegardée. Garde cet écran ouvert.');return false; } };
+const fabSave = () => { try { if (!FAB) localStorage.removeItem(FABK); else localStorage.setItem(FABK, JSON.stringify({ parts: FAB.parts, doses:FAB.doses, phase: FAB.phase, step: FAB.step, done: FAB.done, sub: FAB.sub, ck: FAB.ck, actual: FAB.actual, started: FAB.started, splits:FAB.splits, signature:FAB.signature })); return true; } catch (e) { toast('Progression non sauvegardée. Garde cet écran ouvert.');return false; } };
 const fabSaved = () => { try { const o = JSON.parse(localStorage.getItem(FABK) || 'null'); return o && Array.isArray(o.parts) && o.parts.length ? o : null; } catch (e) { return null; } };
 
 /* ---- étapes : titre, découpage en phrases, fusion ---- */
@@ -18,7 +18,7 @@ function stepSplit(t) {
 const sentences = t => String(t || '').replace(/([.!?])\s+(?=[A-ZÀÂÄÉÈÊËÎÏÔÖÛÜÇŒ0-9«(])/g, '$1\n').split(/\n+/).map(s => s.trim()).filter(Boolean);
 // étapes de même titre = même étape ; les textes différents restent attribués à leur recette
 /* une recette d'un projet tient compte des remplacements choisis pour ce projet */
-function partNeeds(p, opt) { const n = E.expand(S, p.recipeId, p.factor, null, opt); return p.kind === 'item' && P(p.projectId) ? E.applySubs(S, P(p.projectId), n) : n; }
+function partNeeds(p, opt) { const n = E.expand(S, p.recipeId, p.factor, null, {...opt,raw:p.kind==="item"}); return p.kind === 'item' && P(p.projectId) ? E.applySubs(S, P(p.projectId), n) : n; }
 function subsNote(f) {
   const seen = new Map(); for (const ni of f.per || []) for (const x of ni.subbed || []) seen.set(x.from, x);
   if (!seen.size) return '';
@@ -33,8 +33,12 @@ function partSteps(p, ni, part) {
       remaining[l.id]=(remaining[l.id]||0)-take;
       if(need-take>1e-6)add(l.id,(need-take)/(E.effYield(E.rec(S,l.id))||E.rec(S,l.id).yield||1),depth+1);
     }
-    for (const s of x.steps || []) { const sp = stepSplit(s.t), sub = depth ? x.name : ''; out.push({ part, rid, sub, head: sp.head, body: sp.body, t: s.t, min: s.min || 0, img: s.img, key: E.norm(sub + '|' + (sp.head || sp.body)) }); }
+    for (const s of x.steps || []) { const sp = stepSplit(s.t), sub = depth ? x.name : ''; out.push({ part, rid, sub, head: sp.head, body: sp.body, t: s.t, min: s.min || 0, img: s.img, key: E.norm(sub + '|' + (sp.head || sp.body)) + (/cuisson|cuire|enfourner|\d\s*°/i.test(s.t)?'|four'+part:'') }); }
   };
+  for(const t of ni.tints||[]){
+    const head='Coloration · '+t.shade,body='Prélève '+Number(t.qty.toFixed(2))+' g de pâte à sucre blanche. Ajoute le colorant '+t.shade+' goutte à goutte et malaxe jusqu’à la teinte souhaitée.';
+    out.push({part,rid:p.recipeId,sub:'',head,body,t:head+'\n'+body,min:0,key:'coloration|'+part+'|'+t.from,tint:t.color});
+  }
   add(p.recipeId, p.factor, 0); return out;
 }
 function mergeSteps(lists) {
@@ -80,11 +84,14 @@ function fabSignature(f){
     for(const l of r.lines)if(l.type==='r')walk(l.id);
   }
   f.parts.forEach(p=>walk(p.recipeId));
-  return JSON.stringify([recipes,f.parts.map(p=>[p.recipeId,partFactor(p),p.kind==='item'?P(p.projectId)?.items.find(x=>x.id===p.itemId)?.done:null])]);
+  return JSON.stringify([recipes,f.parts.map(p=>[p.recipeId,partFactor(p),p.kind==='item'?P(p.projectId)?.items.find(x=>x.id===p.itemId)?.done:null,
+    p.kind==='item'?P(p.projectId)?.subs:null,
+    p.kind==='item'?P(p.projectId)?.items.find(x=>x.id===p.itemId)?.recipeId:null,
+    Object.entries(partNeeds(p,{}).ing).map(([id,v])=>[E.ing(S,id)?.ind?E.norm(E.ing(S,id).name):id,v])])]);
 }
 function resetWeights(){
-  if((Object.keys(FAB.actual).length||Object.values(FAB.ck).some(Boolean)||Object.keys(FAB.done).length)&&!confirm('Modifier la fabrication efface les pesées et les étapes cochées. Continuer ?'))return false;
-  Object.assign(FAB,{actual:{},splits:{},ck:{},done:{},sub:{},step:0,signature:null,phase:'prep'});return true;
+  if((Object.keys(FAB.doses||{}).length||Object.keys(FAB.actual).length||Object.values(FAB.ck).some(Boolean)||Object.keys(FAB.done).length)&&!confirm('Modifier la fabrication efface les pesées et les étapes cochées. Continuer ?'))return false;
+  Object.assign(FAB,{actual:{},doses:{},splits:{},ck:{},done:{},sub:{},step:0,signature:null,phase:'prep'});return true;
 }
 function fabCalc() {
   const f = FAB, avail = E.prepAvail(S), n = { ing: {}, preps: {}, errors: [] }; f.per = [];
@@ -94,7 +101,10 @@ function fabCalc() {
     for (const k in ni.ing) n.ing[k] = (n.ing[k] || 0) + ni.ing[k]; for (const k in ni.preps) n.preps[k] = (n.preps[k] || 0) + ni.preps[k]; n.errors.push(...ni.errors); f.per.push(ni); });
   f.n = n; f.r = E.rec(S, f.parts[0].recipeId); f.factor = f.parts[0].factor; f.kind = f.parts.length === 1 ? f.parts[0].kind : 'mix';
   f.recipeId = f.parts[0].recipeId; f.projectId = f.parts[0].projectId; f.itemId = f.parts[0].itemId;
-  const cs = f.parts.map(p => E.knownRecipeCost(S, p.recipeId, p.factor)); f.est = cs.some(c => c == null) ? null : cs.reduce((a, b) => a + b, 0);
+  const c=E.costOf(S,Object.fromEntries(Object.entries(n.ing).filter(([id,v])=>v||!E.ing(S,id)?.ind)));
+  const pc=Object.entries(n.preps).map(([id,v])=>{const u=E.prepCostInStock(S,id,E.today(),v);return u==null?null:u*v;});
+  f.est=n.errors.length||c.missing.length||pc.includes(null)?null:pc.reduce((a,b)=>a+b,c.total);
+  f.doses ||= {};
   f.names = shortNames(f.parts.map(p => E.rec(S, p.recipeId).name));
   f.steps = mergeSteps(f.parts.map((p, i) => partSteps(p, f.per[i], i)));
   f.step = Math.max(0, Math.min(f.step || 0, Math.max(0, f.steps.length - 1)));
@@ -180,6 +190,7 @@ function runFab(f, provisional) {
   const available=E.prepAvail(S);
   for(const [i,p] of f.parts.entries()){
     const n=partNeeds(p,p.kind==='base'?{}:{prepAvail:available});
+    if(JSON.stringify(n.ing)!==JSON.stringify(f.per[i].ing))throw Error('Ingrédients modifiés. Reprends les pesées.');
     if(JSON.stringify(n.preps)!==JSON.stringify(f.per[i].preps))throw Error('Stock de préparations modifié. Revois les pesées.');
   }
   const total = f.n.ing, prev = JSON.stringify(S), out = [];
@@ -187,7 +198,10 @@ function runFab(f, provisional) {
     for (let i = 0; i < f.parts.length; i++) {
       const p = f.parts[i], need = f.per[i].ing, actual = {};
       for (const id in f.actual) if (need[id] > 0 && total[id] > 0) actual[id] = f.splits?.[id]?.[i] ?? (f.actual[id] * need[id] / total[id]);
-      const opt = { actual, provisional };
+      const doses=f.doses?.[i]||{};
+      if(p.kind==='item'&&P(p.projectId)?.items.find(it=>it.id===p.itemId)?.recipeId!==p.recipeId)throw Error('Recette du projet modifiée. Relance depuis le projet.');
+      for(const id in need)if(!need[id]&&E.ing(S,id)?.ind&&doses[id]===undefined)throw Error('Précise les gouttes ou choisis « Je n’ai pas compté » · '+E.ing(S,id).name);
+      const opt = { actual, provisional, doses };
       if (p.kind === 'item') out.push(E.produceItem(S, p.projectId, p.itemId, opt));
       else if (p.kind === 'base') { E.produceBase(S, p.recipeId, p.factor, Object.assign(opt, { produced: numv('fbQ'), dlc: val('fbD'), loc: val('fbL') })); out.push(S.productions[S.productions.length - 1]); }
       else out.push(E.produceFree(S, p.recipeId, p.factor, opt));
@@ -202,9 +216,9 @@ function doFab(provisional) {
   try { res = runFab(f, provisional); } catch (e) { if (e.check) return shortSheet(f, e.check); return toast(e.message); }
   f.parts.forEach(p => { const r = E.rec(S, p.recipeId); if (r) r.used = E.today(); }); save(); if(!flushLocal()){S=JSON.parse(before);return toast('Stockage saturé. Fabrication non validée.');} syncDirty(); closeSheet();
   FAB = null; fabSave(); try { wake && wake.release(); } catch (e) { } wake = null; renderFab(); render();
-  sheet(res.status === 'à régulariser' ? 'Fabrication à régulariser' : 'Fabrication validée', () => `<div class="kpis"><div class="kpi"><b>${eur(f.est)}</b><span>Coût prévu</span></div><div class="kpi"><b>${res.costKnown ? eur(res.cost) : '—'}</b><span>${res.costKnown ? 'Coût réel (lots)' : 'Coût non définitif'}</span></div></div>
+  sheet(res.status === 'à régulariser' ? 'Fabrication à régulariser' : 'Fabrication validée', () => `<div class="kpis"><div class="kpi"><b>${eur(f.est)}</b><span>${f.per.some(n=>Object.keys(n.ing).some(id=>E.ing(S,id)?.ind))?'Prévu hors gouttes':'Coût prévu'}</span></div><div class="kpi"><b>${res.costKnown ? eur(res.cost) : '—'}</b><span>${res.costKnown ? (f.per.some(n=>Object.keys(n.ing).some(id=>E.ing(S,id)?.ind))?'Coût des lots · gouttes estimées':'Coût réel (lots)') : 'Coût non définitif'}</span></div></div>
    ${f.parts.length > 1 ? `<div class="note g" style="margin-top:10px">${f.parts.length} recettes enregistrées, chacune avec ses propres lots.</div>` : ''}
-   ${res.status === 'à régulariser' ? `<div class="note a" style="margin-top:10px">Statut « À régulariser ». ${res.pending.length ? 'Manque conservé : ' + res.pending.map(pendLabel).join(', ') + '. ' : ''}${!res.costKnown && !res.pending.length ? 'Un prix de lot est inconnu. ' : ''}Aucun stock négatif n’a été créé.</div>` : ''}
+   ${res.status === 'à régulariser' ? `<div class="note a" style="margin-top:10px">Statut « À régulariser ». ${res.pending.length ? 'Manque conservé : ' + res.pending.map(pendLabel).join(', ') + '. ' : ''}${!res.costKnown && !res.pending.length ? 'Prix ou quantité à compléter. ' : ''}Aucun stock négatif n’a été créé.</div>` : ''}
    ${f.kind === 'base' ? '<div class="note g" style="margin-top:10px">Préparation ajoutée à ton stock (Stocks › Préparations).</div>' : ''}
    <div class="btns" style="margin-top:14px"><button class="btn" ${res.ids ? 'data-go="prods"' : `data-act="prod" data-id="${res.id}"`}>Voir ${res.ids ? 'les fabrications' : 'la fabrication'}</button><button class="btn p" data-act="sclose">Terminer</button></div>`);
 }
@@ -222,6 +236,63 @@ const FAB_CSS = `<style>#fabv{position:fixed;inset:0;z-index:40;background:var(-
 .fck{width:34px;height:34px;border-radius:50%;border:2px solid var(--ln);background:var(--sf);display:grid;place-items:center;cursor:pointer}.fck.on{background:var(--sa);border-color:var(--sa);color:#fff}.fck svg{width:18px;height:18px}
 .fdone{min-height:60px;font-size:18px}.fall{padding:10px 14px;display:flex;gap:10px;align-items:center;width:100%;text-align:left;border:0;background:none;font:inherit;color:inherit;cursor:pointer}.fall+.fall{border-top:1px solid var(--ln)}.fall.cur{background:var(--fl2)}
 .fall .n{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font:600 13px system-ui;background:var(--fl);flex:none}.fall.ok .n{background:var(--sa);color:#fff}</style>`;
+function dosePanel(f){
+  const rows=[];
+  f.per.forEach((ni,i)=>{
+    for(const id in ni.ing){
+      if(ni.ing[id]||!E.ing(S,id)?.ind)continue;
+      const d=f.doses[i]?.[id],lot=E.orderLots(S,id)[0],r=lot&&E.ref(S,lot.refId);
+      const old=S.productions.slice().reverse().find(p=>p.recipeId===f.parts[i].recipeId&&p.doses?.[id]?.drops);
+      const tint=(ni.tints||[]).filter(t=>t.color===id).reduce((a,t)=>a+t.qty,0);
+      rows.push(`<section class="panel" style="padding:14px;margin-top:12px" data-dose="${esc(id)}" data-index="${i}">
+      <b>${esc(ingName(id))}${tint?' · '+q(tint,'g')+' de pâte blanche':''}</b>
+      <div class="xs muted">${esc(f.names[i])} · ${lot?esc(r?.name||'Flacon')+(lot.lotNo?' · lot '+esc(lot.lotNo):''):'Absent ou périmé'}</div>
+      ${r?.bottleMl?`<div class="sm">${r.calibrated?'':'≈ '}${nf(r.dropsMl||20,2)} gouttes/ml${r.calibrated?'':' · estimation'}</div>`:''}
+      ${old?`<div class="xs muted">Dernière dose · ${nf(old.doses[id].drops,0)} gouttes pour × ${nf(old.factor,2)}</div>`:''}
+      ${lot?`<label class="f">Gouttes ajoutées<input class="i" inputmode="numeric" value="${esc(d??'')}" placeholder="Nombre de gouttes"></label>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin:6px 0">${[-1,-5,-10,-15,1,5,10,15].map(x=>`<button class="btn" style="padding:6px;min-height:44px" data-delta="${x}">${x>0?'+':''}${x}</button>`).join('')}</div>
+      <button class="btn w" data-delta="qs">Je n’ai pas compté</button>`:''}
+      ${!lot?'<button class="btn w" data-act="colorants">Ajouter les flacons</button>':r?`<button class="lnk" style="padding:10px 0" data-act="calBottle" data-id="${esc(r.id)}">Régler le flacon</button>`:''}
+      <div class="note sm" aria-live="polite" style="margin-top:8px"></div></section>`);
+    }
+  });
+  return rows.join('');
+}
+function bindDoses(){
+  const f=FAB,rows=Array.from($('#doseBox').querySelectorAll('[data-dose]'));
+  function update(){
+    const sim={...S,lots:S.lots.map(l=>({...l})),moves:[]};
+    let total=f.est;
+    for(const el of rows){
+      const id=el.dataset.dose,d=f.doses[el.dataset.index]?.[id],out=el.querySelector('.note');
+      if(d==null){
+        total=null;out.textContent=d===null?'Dose non comptée · lot conservé, stock à vérifier, coût incomplet.':'Ajoute progressivement jusqu’à la teinte souhaitée.';continue;
+      }
+      try{
+        const v=E.dose(sim,id,d);
+        E.consume(sim,id,v.qty);
+        out.textContent='≈ '+nf(v.ml,3)+' ml · '+(v.cost==null?'Prix inconnu':nf(v.cost,4)+' €')+(v.remaining==null?'':' · reste ≈ '+nf(v.remaining,3)+' ml')+(E.stock(sim,id)<=0.2?' · Stock bas':'');
+        total=v.cost==null||total==null?null:total+v.cost;
+      }catch(e){total=null;out.textContent=e.message;}
+    }
+    const box=$('#doseTotal');if(box)box.textContent=total==null?'—':eur(total);
+  }
+  for(const el of rows){
+    const field=el.querySelector('input');if(!field)continue;
+    const i=el.dataset.index,id=el.dataset.dose;
+    function set(d){
+      f.doses[i]||={};
+      if(d===undefined)delete f.doses[i][id];else f.doses[i][id]=d;
+      update();fabSave();
+    }
+    field.oninput=()=>set(/^\d+$/.test(field.value)&&Number.isSafeInteger(+field.value)&&+field.value>0?+field.value:undefined);
+    for(const btn of el.querySelectorAll('[data-delta]'))btn.onclick=()=>{
+      if(btn.dataset.delta==='qs'){field.value='';set(null);return;}
+      field.value=String(Math.max(0,(Number(field.value)||0)+Number(btn.dataset.delta)));field.oninput();
+    };
+  }
+  update();
+}
 function renderFab(top) {
   const el = $('#fabv'); if (!FAB) { el && el.remove(); return; }
   const sig=fabSignature(FAB);
@@ -237,7 +308,7 @@ function renderFab(top) {
    ${N ? `<div class="fbar" aria-hidden="true"><i style="width:${N ? nd / N * 100 : 0}%"></i></div><p class="xs muted" style="margin:0">Étapes faites : ${nd} sur ${N}</p>` : ''}`;
   let body = '';
   if (f.phase === 'prep') {
-    const ids = Object.keys(f.n.ing), done = ids.filter(id => f.ck[id]).length, common = f.steps.filter(g => g.items.length > 1).length;
+    const ids = Object.keys(f.n.ing).filter(id=>f.n.ing[id]||!E.ing(S,id)?.ind), done = ids.filter(id => f.ck[id]).length, common = f.steps.filter(g => g.items.length > 1).length;
     const sh = ids.filter(id => E.stock(S, id) + 1e-9 < (f.actual[id] ?? f.n.ing[id]));
     body = `<div class="sec"><h2>${mix ? 'Recettes mélangées' : 'Quantité'}</h2></div>
     <div class="panel">${f.parts.map((p, i) => { const r = E.rec(S, p.recipeId), pr = p.kind === 'item' ? P(p.projectId) : null; return `<div class="fpart"><span class="av">${recArt(r)}</span><span style="min-width:0"><b>${dot(i)}${esc(r.name)}</b><span class="sm muted" style="display:block">${r.portions ? nf(r.portions * p.factor, 1) + ' ' + PU(r) + ' · ' : ''}× ${nf(p.factor, 3)} · ${q(E.effYield(r) * p.factor, 'g')}${pr ? ' · projet ' + esc(pr.name) : ''}</span>
@@ -271,13 +342,13 @@ function renderFab(top) {
   } else {
     body = `<div class="sec" style="margin-top:14px"><h2>${nd<N ? 'Attention · '+(N-nd)+' étape(s) non cochée(s)' : N ? 'Toutes les étapes sont faites' : 'Valider'}</h2></div>
     ${f.kind === 'base' ? `<div class="grid2"><label class="f"><span>Quantité obtenue (g)</span><input class="i" inputmode="decimal" id="fbQ" value="${E.r2(E.effYield(f.r) * f.factor)}"></label><label class="f"><span>Date limite (renseignée par toi)</span><input class="i" type="date" id="fbD"></label><label class="f"><span>Emplacement</span><select class="i" id="fbL"><option>Réfrigérateur</option><option>Congélateur</option></select></label></div>` : ''}
-    <div class="panel" style="padding:16px;margin-top:12px"><div style="display:flex;justify-content:space-between"><span class="muted">Coût estimé</span><b class="num">${eur(f.est)}</b></div>
+    <div class="panel" style="padding:16px;margin-top:12px"><div style="display:flex;justify-content:space-between"><span class="muted">Coût estimé</span><b class="num" id="doseTotal">${eur(f.est)}</b></div>
     <button class="btn s w fdone" style="margin-top:12px" data-act="fabOk">${ico('check')} Valider et déduire le stock</button><p class="xs muted" style="margin-bottom:0">Le stock est déduit une seule fois${mix ? ', recette par recette' : ''}, par lots, avec les quantités réelles. Si un stock ou un prix manque, Graméo te propose de corriger avant d’enregistrer.</p></div>
     <div class="btns" style="margin-top:12px"><button class="btn" data-act="fabSteps">Revoir les étapes</button><button class="btn" data-act="fabPrep">Quantités et pesées</button></div>
     <button class="btn w" style="margin-top:12px" data-act="fabDrop">Terminer sans déduire le stock</button>`;
   }
   const y = el.scrollTop;
-  el.innerHTML = FAB_CSS + `<div class="w">${head}${body}</div>`;
-  hydrate(el); el.scrollTop = top ? 0 : y; fabSave();
+  el.innerHTML = FAB_CSS + `<div class="w">${head}<div id="doseBox">${dosePanel(f)}</div>${body}</div>`;
+  bindDoses(); hydrate(el); el.scrollTop = top ? 0 : y; fabSave();
 }
 function tickTimers() { } // ancien minuteur du mode fabrication : remplacé par timer.js

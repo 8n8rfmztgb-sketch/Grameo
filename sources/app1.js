@@ -28,7 +28,15 @@ const nf = (x, d = 0) => x == null || isNaN(x) ? '—' : x.toLocaleString('fr-FR
 const pct = (x, d = 0) => x == null || !isFinite(x) ? '—' : (x > 0 ? '+' : '') + (x * 100).toLocaleString('fr-FR', { maximumFractionDigits: d }) + ' %';
 const U = { g: 'g', ml: 'ml', pc: 'pièce' };
 /* stock en pots (colorants) et équivalences : pièces et paquets d'après la fiche produit */
-function qst(v, ing) { return ing && ing.ind ? nf(v, 1) + (Math.abs(v) >= 2 ? ' pots' : ' pot') : q(v, ing && ing.unit); }
+function qst(v, ing) {
+  if(ing?.ind&&v>0&&Math.abs(v-E.stock(S,ing.id))<1e-8){
+    const ls=E.orderLots(S,ing.id);
+    if(ls.every(l=>E.ref(S,l.refId)?.bottleMl)){
+      const ml=ls.reduce((a,l)=>a+l.qty*E.ref(S,l.refId).bottleMl,0);
+      return '≈ '+nf(ml,3)+' ml'+(v<=0.2?' · stock bas':'');
+    }
+  }
+  return ing && ing.ind ? nf(v, 4) + (Math.abs(v) >= 2 ? ' pots' : ' pot') : q(v, ing && ing.unit); }
 function stockAlt(ing, v) {
   if (!ing || ing.ind || !(v > 0)) return '';
   const out = [];

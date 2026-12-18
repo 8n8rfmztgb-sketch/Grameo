@@ -17,7 +17,7 @@ const E = (() => {
   ];
 
   /* ---- accès ---- */
-  E.ing = (S, id) => S.ings.find(x => x.id === id);
+  E.ing = (S, id) => S.ings.find(x => x.id === id) || virtualTint(id);
   E.ref = (S, id) => S.refs.find(x => x.id === id);
   E.rec = (S, id) => S.recipes.find(x => x.id === id);
   E.proj = (S, id) => S.projects.find(x => x.id === id);
@@ -161,6 +161,58 @@ const E = (() => {
     return final.some(l=>E.isCarry(r,l))?final.reduce((a,l)=>a+(+l.qty||0),0):r.yield;
   };
   E.effYield = r => r && r.yield > 0 ? E.batchYield(r) * (1 - Math.min(90, Math.max(0, r.loss || 0)) / 100) : (r ? r.yield : 0);
+  // Projection à la lecture. Aucun ajout au catalogue ou au stock.
+  const shades='jaune noir rouge bleu vert orange rose violet marron dore argente gris brun turquoise beige mauve fuchsia'.split(' ');
+  function virtualTint(id){
+    if(id==='qs_white')return {id,name:'Pâte à sucre blanche',unit:'g',virtual:true,alg:{}};
+    const c=String(id).slice(3);
+    if(String(id).startsWith('qs_')&&shades.includes(c))return {id,name:'Colorant '+c,ind:true,virtual:true,unit:'pc',alg:{}};
+  }
+  E.colorize=(S,n)=>{
+    for(const [from,qty] of Object.entries(n.ing)){
+      const src=E.ing(S,from),m=E.norm(src?.name).match(/^pate a sucre (?:couleur )?([a-z]+)$/);
+      if(!m||src.unit!=='g'||!(qty>0))continue;
+      const shade=m[1].replace(/^(noir|vert|bleu|gris|brun|dore|argente)e$/,'$1').replace(/^violette$/,'violet');
+      if(!shades.includes(shade))continue;
+      const white=S.ings.find(x=>x.unit==='g'&&E.norm(x.name)==='pate a sucre blanche')?.id||'qs_white';
+      const color=S.ings.find(x=>x.ind&&x.unit==='pc'&&E.norm(x.name)==='colorant '+shade)?.id||'qs_'+shade;
+      delete n.ing[from]; n.ing[white]=(n.ing[white]||0)+qty; n.ing[color]??=0;
+      (n.tints||=[]).push({from,white,color,qty,shade});
+    }
+    return n;
+  };
+  // Le stock reste en fractions de flacon. Le volume et le compte-gouttes dépendent de la référence.
+  E.dose=(S,id,drops)=>{
+    if(!Number.isSafeInteger(drops)||drops<=0)throw Error('Indique un nombre entier positif de gouttes.');
+    let left=drops,qty=0,ml=0,cost=0,known=true,remaining=0,estimate=false;
+    const lots=[];
+    for(const l of E.orderLots(S,id)){
+      const r=E.ref(S,l.refId),vol=r?.bottleMl,rate=r?.dropsMl||20;
+      if(!(Number.isFinite(vol)&&vol>0&&Number.isFinite(rate)&&rate>0&&Number.isFinite(vol*rate)&&vol*rate>0)){
+        if(left>1e-8)throw Error('Renseigne le volume du flacon dans Colorants.');
+        remaining=null;continue;
+      }
+      const d=Math.min(left,l.qty*vol*rate),take=d/(vol*rate);
+      if(remaining!==null)remaining+=(l.qty-take)*vol;
+      if(d<=0)continue;
+      estimate ||= !r.calibrated;
+      lots.push({lotId:l.id,drops:d,vol,rate});
+      qty+=take;ml+=d/rate;left-=d;
+      if(Number.isFinite(l.unitCost))cost+=take*l.unitCost;else known=false;
+    }
+    if(left>1e-8)throw Error('Colorant insuffisant · '+E.ing(S,id).name);
+    if(!(Number.isFinite(qty)&&qty>1e-9&&Number.isFinite(ml)&&Number.isFinite(cost)))throw Error('Vérifie le réglage du flacon.');
+    return {drops,qty,ml,cost:known?cost:null,remaining,estimate,lots};
+  };
+  function withDoses(S,n,opt){
+    const actual={...opt.actual}; n.doses={};
+    for(const id in n.ing)if(E.ing(S,id)?.ind&&n.ing[id]===0){
+      const d=opt.doses?.[id];
+      if(d!=null){const v=E.dose(S,id,d);n.doses[id]=v;actual[id]=v.qty;}
+      else if(!actual[id]){n.doses[id]={drops:null};if(!E.orderLots(S,id).length)throw Error('Colorant absent ou périmé · '+E.ing(S,id).name);}
+    }
+    return actual;
+  }
   E.expand = (S, recipeId, factor, out, opt = {}, stack = []) => {
     out = out || { ing: {}, preps: {}, errors: [] };
     if (stack.includes(recipeId)) { out.errors.push('Cycle détecté : ' + stack.concat(recipeId).map(i => (E.rec(S, i) || {}).name).join(' → ')); return out; }
@@ -183,7 +235,7 @@ const E = (() => {
         }
       } else out.ing[ln.id] = (out.ing[ln.id] || 0) + q;
     }
-    return out;
+    return stack.length || opt.raw ? out : E.colorize(S,out);
   };
   E.wouldCycle = (S, recipeId, subId) => { if (recipeId === subId) return true; const s = E.rec(S, subId); return !!s && s.lines.some(l => l.type === 'r' && E.wouldCycle(S, recipeId, l.id)); };
   E.costOf = (S, ingMap) => {
@@ -238,15 +290,22 @@ const E = (() => {
   /* remplacements propres à un projet (p.subs) : { from, to:[{ id, per }] } ; per = quantité du remplaçant pour 1 unité de l'ingrédient d'origine.
      Un remplaçant à per 0 (colorant « quelques gouttes ») doit être présent mais n'est pas déduit. */
   E.applySubs = (S, p, n) => {
-    for (const s of (p && p.subs) || []) {
-      if (!Object.prototype.hasOwnProperty.call(n.ing, s.from)) continue;
+    const rules=(p && p.subs)||[];
+    const apply=s=>{
+      if (!Object.prototype.hasOwnProperty.call(n.ing, s.from)) return;
       const v = n.ing[s.from]; delete n.ing[s.from];
       for (const t of s.to || []) n.ing[t.id] = (n.ing[t.id] || 0) + v * (+t.per || 0);
       (n.subbed ||= []).push(s);
-    }
+    };
+    if(!rules.length)return E.colorize(S,n);
+    const generated=new Set(E.colorize(S,{ing:{...n.ing}}).tints?.flatMap(t=>[t.white,t.color])||[]);
+    rules.filter(s=>!generated.has(s.from)).forEach(apply);
+    E.colorize(S,n);
+    rules.filter(s=>generated.has(s.from)).forEach(apply);
+    if(n.tints)n.tints=n.tints.filter(t=>t.white in n.ing&&t.color in n.ing);
     return n;
   };
-  E.itemNeeds = (S, p, it, opt = {}, factor = it.factor) => E.applySubs(S, p, E.expand(S, it.recipeId, factor, null, opt));
+  E.itemNeeds = (S, p, it, opt = {}, factor = it.factor) => E.applySubs(S, p, E.expand(S, it.recipeId, factor, null, {...opt,raw:true}));
   E.projectNeeds = (S, p, opt = {}) => {
     const out = { ing: {}, preps: {}, errors: [] };
     for (const it of p.items) if (!it.done) { const n = E.itemNeeds(S, p, it, opt); for (const k in n.ing) out.ing[k] = (out.ing[k] || 0) + n.ing[k]; for (const k in n.preps) out.preps[k] = (out.preps[k] || 0) + n.preps[k]; out.errors.push(...n.errors); }
@@ -273,6 +332,7 @@ const E = (() => {
       for (const [k, v] of Object.entries(n.preps)) { const c = E.consumePrep(sim, k, v, { today: e.d }); P.taken.push(...c.taken); P.preps[k] = (P.preps[k] || 0) + v; P.prepCost += c.cost; if (c.unknown && !P.prepUnknown.includes(k)) P.prepUnknown.push(k); }
       for (const [k, v] of Object.entries(n.ing)) {
         ing[k] = (ing[k] || 0) + v; P.ing[k] = (P.ing[k] || 0) + v; if (!first[k]) first[k] = e.d;
+        if(E.ing(S,k)?.ind&&!E.stock(sim,k,e.d))shortage[k]=1;
         const use=E.consume(sim,k,v,{today:e.d}); P.taken.push(...use.taken); shortage[k]=(shortage[k]||0)+use.short;
       }
     }
@@ -296,7 +356,7 @@ const E = (() => {
     const { ing, per, shortage, remaining, first } = E.allNeeds(S, projects), rows = [];
     for (const id in ing) {
       if (E.untracked(S, id)) continue;
-      const ind = !!(E.ing(S, id) || {}).ind, stock = E.stock(S, id), need = ind ? 0 : ing[id], missing = ind ? (stock > 1e-9 ? 0 : 1) : shortage[id] || 0, ref = E.favRef(S, id);
+      const ind = !!(E.ing(S, id) || {}).ind, stock = E.stock(S, id), need = ind ? 0 : ing[id], missing = ind ? (shortage[id] ? 1 : 0) : shortage[id] || 0, ref = E.favRef(S, id);
       let packs = 0, spend = 0, after = remaining[id];
       if (missing > 1e-9) {
         if (ref && ref.size > 0) { packs = Math.ceil(missing / ref.size - 1e-9); const lp = E.lastPrice(ref); spend = lp ? packs * (lp.normalPrice ?? lp.price) : null; after = remaining[id] + packs * ref.size - missing; }
@@ -336,6 +396,7 @@ const E = (() => {
       const need = actual[id] ?? v;
       if (!Number.isFinite(need) || need < 0) { invalid.push(id); continue; }
       if (E.untracked(S, id)) continue;
+      if(!need && E.ing(S,id)?.ind && !E.stock(S,id))short.push({ingId:id,need:1,avail:0,missing:1});
       let left = need;
       for (const lot of E.orderLots(S, id)) { if (left <= 1e-9) break; if (!Number.isFinite(lot.unitCost)) { if (!unknown.includes(id)) unknown.push(id); } left -= lot.qty; }
       if (left > 1e-9) short.push({ ingId: id, need, avail: need - left, missing: left });
@@ -356,16 +417,34 @@ const E = (() => {
   /* déduit une fois ; en mode provisoire, déduit seulement le disponible et garde le manque « à régulariser » */
   function runBatch(S, n, actual, prod) {
     for (const rid in n.preps) { const c = E.consumePrep(S, rid, n.preps[rid], { projectId: prod.projectId, prodId: prod.id }); prod.taken.push(...c.taken); if (c.short) prod.pending.push({ kind: 'prep', id: rid, qty: c.short }); }
-    for (const id in n.ing) { const c = E.consume(S, id, actual[id] ?? n.ing[id], { projectId: prod.projectId, prodId: prod.id, note: prod.label }); prod.taken.push(...c.taken); if (c.short) prod.pending.push({ kind: 'ing', id, qty: c.short }); }
+    prod.doses=n.doses;
+    for (const id in n.ing) {
+      if(n.doses[id]?.drops===null){
+        const l=E.orderLots(S,id)[0],a=E.lotAlg(S,l);
+        prod.taken.push({ingId:id,lotId:l.id,refId:l.refId,lotNo:l.lotNo,qty:0,qs:true,alg:a.alg,algDoc:a.doc});
+        continue;
+      }
+      const c = E.consume(S, id, actual[id] ?? n.ing[id], { projectId: prod.projectId, prodId: prod.id, note: prod.label }); prod.taken.push(...c.taken); if (c.short) prod.pending.push({ kind: 'ing', id, qty: c.short }); }
     E.refreshProd(S, prod);
   }
+  E.completeDose=(S,p,id,drops)=>{
+    const t=p.taken.find(t=>t.ingId===id&&t.qs);
+    if(!t||p.doses?.[id]?.drops!==null)throw Error('Dose déjà enregistrée.');
+    const lot=S.lots.find(l=>l.id===t.lotId);
+    if(!lot)throw Error('Lot initial introuvable.');
+    const single={...S,lots:[lot]},v=E.dose(single,id,drops);
+    E.consume(single,id,v.qty,{type:'régularisation',prodId:p.id,projectId:p.projectId});
+    t.qty=v.qty;delete t.qs;p.doses[id]=v;
+    (p.regs||=[]).push({date:E.today(),mode:'Gouttes précisées',note:E.ing(S,id).name+' · '+drops+' gouttes'});
+    E.refreshProd(S,p);
+  };
   E.prodCost = (S, prod) => {
     let cost = 0, known = true;
     for (const t of prod.taken) {
       if (t.lotId) { const l = S.lots.find(x => x.id === t.lotId); if (!l || !Number.isFinite(l.unitCost)) known = false; else cost += t.qty * l.unitCost; }
       else if (t.prepId) { const p = S.preps.find(x => x.id === t.prepId); if (!p || !Number.isFinite(p.unitCost)) known = false; else cost += t.qty * p.unitCost; }
     }
-    return { cost, known: known && !prod.pending.length };
+    return { cost, known: known && !prod.pending.length && !prod.taken.some(t=>t.qs) };
   };
   /* recalcul sans aucune déduction : coût, statut, coût unitaire de la préparation produite, puis fabrications dépendantes */
   E.dependents = (S, prod) => prod.prepId ? S.productions.filter(x => x.id !== prod.id && (x.taken || []).some(t => t.prepId === prod.prepId)) : [];
@@ -383,7 +462,7 @@ const E = (() => {
     if (!it) throw new Error('Élément introuvable');
     if (it.done) throw new Error('Préparation déjà validée : aucune nouvelle déduction.');
     if (p.status === 'annulé') throw new Error('Projet annulé');
-    const n = E.itemNeeds(S, p, it, { prepAvail: E.prepAvail(S) }), actual = opt.actual || {};
+    const n = E.itemNeeds(S, p, it, { prepAvail: E.prepAvail(S) }), actual = withDoses(S,n,opt);
     if (opt.provisional) { const c = E.checkBatch(S, n, actual); if (c.errors.length || c.invalid.length) E.validateBatch(S, n, actual); } else E.validateBatch(S, n, actual);
     const prod = { id: E.uid('pr'), date: E.today(), projectId, itemId, recipeId: it.recipeId, factor: it.factor, label: (E.rec(S, it.recipeId) || {}).name || '', taken: [], pending: [], regs: [], provisional: !!opt.provisional, cost: 0, costKnown: true, status: 'validée' };
     runBatch(S, n, actual, prod);
@@ -393,7 +472,7 @@ const E = (() => {
   };
   /* fabriquer une préparation de base en lot (ex. 1 200 g de crème) -> stock préparation, rendement constaté mémorisé */
   E.produceBase = (S, recipeId, factor, opt = {}) => {
-    const r = E.rec(S, recipeId), n = E.expand(S, recipeId, factor, null, {}), actual = opt.actual || {};
+    const r = E.rec(S, recipeId), n = E.expand(S, recipeId, factor, null, {}), actual = withDoses(S,n,opt);
     if (opt.provisional) { const c = E.checkBatch(S, n, actual); if (c.errors.length || c.invalid.length) E.validateBatch(S, n, actual); } else E.validateBatch(S, n, actual);
     const qty = opt.produced != null ? opt.produced : E.effYield(r) * factor;
     if (!(qty > 0)) throw Error('Indique le poids produit');
@@ -406,7 +485,7 @@ const E = (() => {
   };
   /* fabrication hors projet (produit fini) */
   E.produceFree = (S, recipeId, factor, opt = {}) => {
-    const r = E.rec(S, recipeId), n = E.expand(S, recipeId, factor, null, { prepAvail: E.prepAvail(S) }), actual = opt.actual || {};
+    const r = E.rec(S, recipeId), n = E.expand(S, recipeId, factor, null, { prepAvail: E.prepAvail(S) }), actual = withDoses(S,n,opt);
     if (opt.provisional) { const c = E.checkBatch(S, n, actual); if (c.errors.length || c.invalid.length) E.validateBatch(S, n, actual); } else E.validateBatch(S, n, actual);
     const prod = { id: E.uid('pr'), date: E.today(), projectId: '', recipeId, factor, label: r.name, taken: [], pending: [], regs: [], provisional: !!opt.provisional, cost: 0, costKnown: true, status: 'validée' };
     runBatch(S, n, actual, prod); S.productions.push(prod); return prod;

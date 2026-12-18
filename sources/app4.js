@@ -376,7 +376,13 @@ function readProductForm() {
 const GML = ['g', 'ml'];
 function unitTarget(d, ingId) { if (ingId && ingId !== 'new' && ingId !== 'all') return E.ing(S, ingId); const r = matchRef(d); return r ? E.ing(S, r.ingId) : null; }
 function alignUnit(d, ing) {
-  if (ing && d.unit !== ing.unit && GML.includes(d.unit) && GML.includes(ing.unit)) { d.fromUnit = d.unit; d.unit = ing.unit; }
+  if (ing && d.unit !== ing.unit && GML.includes(d.unit) && GML.includes(ing.unit)) {
+    const rho=Number(ing.density);
+    if(!(rho>0&&Number.isFinite(rho)))throw Error('Densité inconnue. Saisis la quantité en '+ing.unit+' ou renseigne la densité sur la fiche.');
+    const size=d.unit==='ml'?d.size*rho:d.size/rho;
+    if(!(size>0&&Number.isFinite(size)))throw Error('Vérifie la quantité.');
+    d.size=size;d.fromUnit=d.unit;d.unit=ing.unit;
+  }
   else if (ing && ing.unit === 'pc' && GML.includes(d.unit) && d.pcs > 0) { d.pieceW = d.size / d.pcs; d.fromUnit = d.unit; d.unit = 'pc'; d.size = d.pcs; }
   return d;
 }
@@ -386,7 +392,7 @@ function pdUnitNote() {
   if (!ing || ing.unit === u) { o.innerHTML = ''; return; }
   const nm = '« ' + esc(ing.name) + ' »', pcs = x => x === 'pc' ? 'en pièces' : 'en ' + x;
   o.innerHTML = GML.includes(u) && GML.includes(ing.unit)
-    ? `<div class="note a" style="margin-top:8px">${nm} se compte ${pcs(ing.unit)} : ${sz > 0 ? `<b>${q(sz, u)}</b> seront comptés comme <b>${q(sz, ing.unit)}</b>` : `1 ${u} sera compté comme 1 ${ing.unit}`}. Juste pour la crème, le lait ou l’eau ; pour l’huile ou le miel, mets plutôt le poids indiqué sur l’emballage.</div>`
+    ? `<div class="note a" style="margin-top:8px">${nm} se compte ${pcs(ing.unit)}. ${Number(ing.density)>0 && sz>0 ? q(sz,u)+' → '+q(u==='ml'?sz*ing.density:sz/ing.density,ing.unit)+' · '+nf(ing.density,4)+' g/ml' : 'Indique la quantité dans cette unité ou renseigne la densité sur la fiche.'}</div>`
     : ing.unit === 'pc' && GML.includes(u) && numv('pdPc') > 0 ? `<div class="note a" style="margin-top:8px">${nm} se compte en pièces : l’article sera compté <b>${q(numv('pdPc'), 'pc')}</b>${sz > 0 ? ` (${q(sz, u)})` : ''}.</div>`
     : `<div class="note r" style="margin-top:8px">${nm} se compte ${pcs(ing.unit)} : choisis l’unité ${esc(ing.unit)}${ing.unit === 'pc' ? ', ou indique le nombre de pièces dans l’article' : ''}, ou un autre ingrédient.</div>`;
 }
