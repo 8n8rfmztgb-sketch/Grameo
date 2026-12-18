@@ -11,7 +11,7 @@ async () => {
  await T('fab shortage sheet',()=>{startFab({kind:'free',recipeId:fr.id,factor:1});const before=JSON.stringify(S.lots);ACT.fabOk();if(!/Achat oublié/.test(document.querySelector('#shB').innerText)||!/Corriger le stock/.test(document.querySelector('#shB').innerText)||!/Quantité réellement utilisée/.test(document.querySelector('#shB').innerText)||!/Valider provisoirement/.test(document.querySelector('#shB').innerText))throw Error('options');if(JSON.stringify(S.lots)!==before)throw Error('déduction avant choix');});
  await T('option corriger stock',()=>{ACT.weigh(d({id:S.ings.find(i=>i.name==='Fraises').id}));document.querySelector('#wgQ').value='600';document.querySelector('#wgGo').click();if(E.stock(S,S.ings.find(i=>i.name==='Fraises').id)!==600)throw Error('correction')});
  await T('option quantité réelle',()=>{const id=S.ings.find(i=>i.name==='Gousses de vanille').id;ACT.fadj(d({id}));document.querySelector('#faQ').value='0';document.querySelector('#faGo').click();if(FAB.actual[id]!==0)throw Error('qty')});
- await T('option achat oublié',()=>{const id=S.ings.find(i=>i.name==='Mascarpone').id;ACT.fxBuy(d({id}));document.querySelector('#byT').value='4.78';document.querySelector('#byN').value='LOT-M42';document.querySelector('#byP').value='2';document.querySelector('#byQ').value='2';document.querySelector('#byGo').click();});
+ await T('option achat oublié',()=>{const id=S.ings.find(i=>i.name==='Mascarpone').id;ACT.fxBuy(d({id}));document.querySelector('#byT').value='4.78';document.querySelector('#byN').value='LOT-M42';document.querySelector('#byP').value='2';document.querySelector('#byF').value='0';document.querySelector('#byGo').click();});
  await wait(200);
  let pr;
  await T('provisoire',()=>{const neg0=S.lots.some(l=>l.qty<0);ACT.fabOk();ACT.fabProv();pr=S.productions[S.productions.length-1];if(pr.status!=='à régulariser'||!pr.pending.length)throw Error('statut '+pr.status);if(S.lots.some(l=>l.qty<-1e-9))throw Error('négatif');log.push('  manque conservé : '+pr.pending.map(pendLabel).join(', ')+' · coût connu '+pr.costKnown);});
@@ -35,10 +35,10 @@ async () => {
 }"""
 async def main():
     async with async_playwright() as p:
-        b=await p.chromium.launch(args=['--no-sandbox'])
+        b=await p.chromium.launch(executable_path='/usr/bin/google-chrome',args=['--no-sandbox'])
         pg=await b.new_page(viewport={'width':390,'height':844},device_scale_factor=2); errs=[]
         pg.on('pageerror',lambda e:errs.append(str(e)[:300]))
-        await pg.goto(''+__import__('pathlib').Path(__file__).resolve().parent.parent.joinpath("public","index.html").as_uri()+''); await pg.wait_for_timeout(700)
+        await pg.goto('file:///home/claude/gramme/index.html'); await pg.wait_for_timeout(700)
         print(await pg.evaluate(JS)); await pg.wait_for_timeout(300)
         for name,js in [('n_home',"go('home')"),('n_prod',"go('prods');ACT.prod({dataset:{id:S.productions[0].id}})"),('n_short',"closeSheet();startFab({kind:'free',recipeId:S.recipes.find(r=>r.fromAI==='ai_number').id,factor:1});ACT.fabOk()"),('n_mk',"closeSheet();ACT.fabClose();go('marketday',S.markets[0].id)")]:
             await pg.evaluate(js); await pg.wait_for_timeout(500); await pg.screenshot(path=f'shots/{name}.png')

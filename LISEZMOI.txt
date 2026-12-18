@@ -158,3 +158,6 @@ Ingrédient générique : seulement la même famille (même premier mot, ex. « 
 triée A→Z, le bon déjà choisi (produit connu, autre marque déjà rangée, ou correspondance évidente) ; sinon
 choix obligatoire pour éviter les doublons ; « Afficher tous les ingrédients (A→Z) » et « + Nouvel ingrédient ».
 Nom d'un nouvel ingrédient : contenance retirée, type de farine gardé (« Farine de blé T45 »). Test : fiche-produit.py.
+Quantité achetée : boutons − / + (au moins 1) sur la fiche d'un produit scanné et dans « Enregistrer un achat ».
+Prix d'un paquet prérempli (dernier prix), total = quantité × prix, modifiable (remise) ; paquets offerts en plus ;
+stock = (payés + offerts) × contenance, coût réel au kg affiché. Test : quantite-achat.py.

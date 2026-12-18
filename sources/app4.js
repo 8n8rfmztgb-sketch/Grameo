@@ -288,6 +288,7 @@ function productReview() {
   <label class="f"><span>Ingrédient générique</span><select class="i" id="pdI" data-fam="${esc(pk.fam)}" data-new="${esc(pk.newName)}">${pickOptions(pk.related, pk.pre, pk.fam, pk.newName)}</select></label>
   ${!pk.pre && pk.related.length ? `<p class="xs muted" style="margin:4px 0 0">Choisis parmi tes ${esc(pk.fam)}s pour éviter un doublon, ou crée un nouvel ingrédient s’il n’y est pas.</p>` : ''}
   ${ref ? `<div class="note g" style="margin-top:10px">Produit connu : <b>${esc(ref.name)}</b>. Sa fiche sera mise à jour, sans doublon.</div>` : '<div class="note" style="margin-top:10px">Nouvelle référence : elle sera créée sous l’ingrédient choisi.</div>'}
+  <div class="f" style="margin-top:12px"><span>Quantité achetée (pour « Acheté »)</span>${qtyStepper('pdX', 1)}</div><div id="pdXc" class="xs muted" style="margin-top:4px">${pdXHTML(d.price, d.size, d.unit, 1)}</div>
   <div class="btns" style="margin-top:14px"><button class="btn" data-act="pdSave" data-k="price">Enregistrer le prix seulement</button><button class="btn" data-act="pdSave" data-k="list">Ajouter aux courses</button><button class="btn s" data-act="pdSave" data-k="buy">Acheté : ajouter au stock</button></div>
   <p class="xs muted">Une photo en rayon n’est jamais un achat : seul le dernier bouton crée une entrée en stock.</p>`;
 }
@@ -298,7 +299,9 @@ function pdKcHTML(price, size, unit, shown) {
   if (shown > 0 && Math.abs(c - shown) / shown > .03) return `<div class="note r" style="margin-top:10px">Incohérence : ${eur(price)} pour ${q(size, unit)} donne ${eur(c)}${per}, l’étiquette indique ${eur(shown)}${per}. Vérifie le poids ou le prix.</div>`;
   return `<div class="note g" style="margin-top:10px">${shown > 0 ? 'Cohérent avec l’étiquette : ' : 'Prix calculé : '}<b>${eur(c)}${per}</b> (${eur(price)} pour ${q(size, unit)}).</div>`;
 }
+function pdXHTML(price, size, unit, n) { if (!(size > 0)) return ''; return `${n} × ${q(size, unit)} = <b>${q(size * n, unit)}</b> en stock${price > 0 ? ` · ${n} × ${eur(price)} = <b>${eur(E.r2(price * n))}</b>` : ''}`; }
 function pdCalc() {
+  const x = $('#pdXc'); if (x) x.innerHTML = pdXHTML(numv('pdP'), numv('pdQ'), val('pdU'), Math.max(1, Math.round(numv('pdX') || 1)));
   const k = $('#pdK'), o = $('#pdKc'); if (!k || !o) return;
   const p = numv('pdP'), sz = numv('pdQ'), u = val('pdU'), c = p > 0 && sz > 0 ? p / sz * (u === 'pc' ? 1 : 1000) : null;
   if (!k.dataset.manual) k.value = c != null ? String(E.r2(c)).replace('.', ',') : '';
@@ -333,7 +336,8 @@ function pickOptions(list, pre, fam, newName, all) {
    <option value="new" ${!pre && !list.length ? 'selected' : ''}>+ Nouvel ingrédient${newName ? ' « ' + esc(newName) + ' »' : ''}</option>
    ${all ? '' : '<option value="all">Afficher tous les ingrédients (A→Z)…</option>'}`;
 }
-document.addEventListener('input', e => { const t = e.target; if (!t || !t.id) return; if (t.id === 'pdK') t.dataset.manual = t.value.trim() ? '1' : ''; if (['pdP', 'pdQ', 'pdK'].includes(t.id)) pdCalc(); });
+document.addEventListener('input', e => { const t = e.target; if (!t || !t.id) return; if (t.id === 'pdK') t.dataset.manual = t.value.trim() ? '1' : ''; if (['pdP', 'pdQ', 'pdK', 'pdX'].includes(t.id)) pdCalc(); });
+document.addEventListener('click', e => { const x = e.target.closest && e.target.closest('[data-for="pdX"]'); if (!x) return; const i = $('#pdX'); if (i) { i.value = Math.max(1, Math.round(numv('pdX') || 1) + +x.dataset.step); pdCalc(); } });
 document.addEventListener('change', e => { const t = e.target; if (!t || !t.id) return; if (t.id === 'pdU') pdCalc();
   if (t.id === 'pdI' && t.value === 'all') { t.innerHTML = pickOptions([...S.ings].sort(byFr), '', t.dataset.fam, t.dataset.new, true); t.value = ''; } });
 function readProductForm() {
