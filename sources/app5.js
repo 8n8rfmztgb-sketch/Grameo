@@ -14,7 +14,9 @@ ACT.phSim = el => { PH.sim = true; PH.res = PH.mode === 'ticket' ? SIM_TICKET() 
 ACT.demoScan = el => { addScan(DEMO[el.dataset.k], { sim: true }); render(); };
 ACT.pdSave = el => {
   let d; try { d = readProductForm(); } catch (e) { return toast(e.message); }
-  const k = el.dataset.k, ingSel = val('pdI'), isShop = PH.mode === 'shop', photo = PH.imgs[0] ? PH.imgs[0].url : '';
+  const k = el.dataset.k, ingSel0 = val('pdI'), isShop = PH.mode === 'shop', photo = PH.imgs[0] ? PH.imgs[0].url : '';
+  if (!matchRef(d) && (!ingSel0 || ingSel0 === 'all')) { const s = $('#pdI'); if (s) s.focus(); return toast('Choisis l’ingrédient générique, ou « + Nouvel ingrédient ».'); }
+  const ingSel = ingSel0 === 'new' ? '' : ingSel0;
   if (isShop && k !== 'buy') { // en rayon : on affiche la carte magasin avec l’analyse
     const prevRef = matchRef(d); addScan(d, { sim: PH.sim, ai: !PH.sim, photo });
     commit(k === 'price' ? 'Prix relevé' : 'Ajouté à ta liste', () => { const ref = prevRef || saveProduct(d, ingSel); E.recordPrice(S, ref.id, d.price, 'relevé', { store: d.store, src: PH.sim ? 'simulation' : 'photo' }); SCANS[SCANS.length - 1].refId = ref.id; SCANS[SCANS.length - 1].done = k === 'price' ? 'Prix enregistré, stock inchangé' : 'Ajouté aux courses'; if (k === 'list') S.shop[ref.ingId] = { checked: false, manual: true }; });

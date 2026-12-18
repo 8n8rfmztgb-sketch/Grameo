@@ -151,3 +151,10 @@ FAIRE UNE RECETTE (cook.js, remplace l'ancien mode fabrication)
 Mélange : étapes de même titre regroupées en gardant l'ordre de chaque recette (alignement LCS) ; dans une étape
 commune, phrases identiques une seule fois, différences attribuées à leur recette (couleur). Les poids écrits dans
 le texte des étapes ne sont pas recalculés (signalé quand une recette est adaptée). Test : faire-une-recette.py.
+
+FICHE PRODUIT (scan, photo, saisie)
+Prix au kg/L calculé en direct (prix ÷ contenance), modifiable ; s'il vient de l'étiquette, il sert de contrôle.
+Ingrédient générique : seulement la même famille (même premier mot, ex. « Sucre glace », « Sucre semoule »),
+triée A→Z, le bon déjà choisi (produit connu, autre marque déjà rangée, ou correspondance évidente) ; sinon
+choix obligatoire pour éviter les doublons ; « Afficher tous les ingrédients (A→Z) » et « + Nouvel ingrédient ».
+Nom d'un nouvel ingrédient : contenance retirée, type de farine gardé (« Farine de blé T45 »). Test : fiche-produit.py.

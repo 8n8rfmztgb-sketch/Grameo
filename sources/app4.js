@@ -274,31 +274,77 @@ function normalizeRes(v) {
 function productReview() {
   const d = PH.res, uns = k => d.unsure.includes(k) || d[k] == null ? 'unc' : '';
   const calcKg = d.price && d.size ? d.price / d.size * (d.unit === 'pc' ? 1 : 1000) : null, incoherent = calcKg && d.kgShown && Math.abs(calcKg - d.kgShown) / d.kgShown > .03;
-  const ref = matchRef(d), ing = ref ? E.ing(S, ref.ingId) : E.findIng(S, d.name || '')[0];
+  const ref = matchRef(d), pk = ingPick(d, ref);
   return `${PH.src === 'off' ? '<div class="note a"><b>Open Food Facts</b> : fiche collaborative trouvée par le code-barres, à vérifier sur l’emballage. Le prix et le magasin n’y figurent pas : complète-les.</div>' : PH.src === 'manual' ? '<div class="note">Saisie à la main : le code-barres lu est déjà rempli.</div>' : PH.sim ? '<div class="note a"><b>Simulation</b> : réponse prédéfinie, ta photo n’a pas été analysée.</div>' : (PH.src === 'cloud' ? '<div class="note g">Lu par l’IA Gemini. Vérifie les champs surlignés avant d’enregistrer.</div>' : '<div class="note g">Analysé par Claude. Vérifie les champs surlignés.</div>')}
   ${PH.imgs.length ? `<div style="display:flex;gap:8px;margin-top:10px">${PH.imgs.map(im => `<img src="${im.url}" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:10px">`).join('')}</div>` : ''}
   <label class="f"><span>Nom</span><input class="i ${uns('name')}" id="pdN" value="${esc(d.name || '')}" placeholder="non visible"></label>
   <div class="grid2"><label class="f"><span>Marque</span><input class="i ${uns('brand')}" id="pdB" value="${esc(d.brand || '')}" placeholder="non visible"></label><label class="f"><span>Magasin</span><input class="i ${uns('store')}" id="pdS" value="${esc(d.store || '')}" placeholder="non identifié"></label>
   <label class="f"><span>Contenance</span><input class="i ${uns('size')}" inputmode="decimal" id="pdQ" value="${d.size ?? ''}"></label><label class="f"><span>Unité</span><select class="i" id="pdU">${['g', 'ml', 'pc'].map(u => `<option ${d.unit === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label>
-  <label class="f"><span>Prix affiché (€)</span><input class="i ${uns('price')}" inputmode="decimal" id="pdP" value="${d.price ?? ''}"></label><label class="f"><span>Prix au kg/L affiché</span><input class="i ${uns('kgShown')}" inputmode="decimal" id="pdK" value="${d.kgShown ?? ''}"></label>
+  <label class="f"><span>Prix affiché (€)</span><input class="i ${uns('price')}" inputmode="decimal" id="pdP" value="${d.price ?? ''}"></label><label class="f"><span>Prix au kg/L ${d.kgShown != null ? '(étiquette)' : '(calculé)'}</span><input class="i ${d.kgShown != null ? uns('kgShown') : ''}" inputmode="decimal" id="pdK" ${d.kgShown != null ? 'data-manual="1"' : ''} value="${d.kgShown != null ? d.kgShown : calcKg != null ? String(E.r2(calcKg)).replace('.', ',') : ''}"></label>
   <label class="f"><span>Code-barres</span><input class="i ${uns('barcode')}" inputmode="numeric" id="pdC" value="${esc(d.barcode || '')}" placeholder="non visible"></label><label class="f"><span>Promotion</span><input class="i" id="pdPr" value="${esc(d.promo || '')}" placeholder="aucune visible"></label></div>
   <label class="f"><span>Composition</span><textarea class="i ${uns('composition')}" id="pdCo" placeholder="non visible">${esc(d.composition || '')}</textarea></label>
   <div class="sm" style="margin-top:8px">Allergènes : ${d.allergens.length ? d.allergens.map(a => `<span class="chip r">${esc(a)}</span>`).join(' ') : '<span class="muted">aucun lu</span>'} · Traces : ${d.traces.length ? d.traces.map(a => `<span class="chip a">${esc(a)}</span>`).join(' ') : '<span class="muted">aucune lue</span>'}</div>
-  ${incoherent ? `<div class="note r" style="margin-top:10px">Incohérence : ${eur(d.price)} pour ${q(d.size, d.unit)} donne ${eur(calcKg)}/kg, l’étiquette indique ${eur(d.kgShown)}/kg. Vérifie le poids ou le prix.</div>` : calcKg ? `<div class="note g" style="margin-top:10px">Cohérence prix / poids / prix au kg vérifiée : ${eur(calcKg)}${d.unit === 'pc' ? '/pièce' : d.unit === 'g' ? '/kg' : '/L'}.</div>` : ''}
-  <label class="f"><span>Ingrédient générique</span><select class="i" id="pdI"><option value="">+ Nouvel ingrédient</option>${S.ings.map(i => `<option value="${i.id}" ${ing && ing.id === i.id ? 'selected' : ''}>${esc(i.name)}</option>`).join('')}</select></label>
+  <div id="pdKc">${pdKcHTML(d.price, d.size, d.unit, d.kgShown)}</div>
+  <label class="f"><span>Ingrédient générique</span><select class="i" id="pdI" data-fam="${esc(pk.fam)}" data-new="${esc(pk.newName)}">${pickOptions(pk.related, pk.pre, pk.fam, pk.newName)}</select></label>
+  ${!pk.pre && pk.related.length ? `<p class="xs muted" style="margin:4px 0 0">Choisis parmi tes ${esc(pk.fam)}s pour éviter un doublon, ou crée un nouvel ingrédient s’il n’y est pas.</p>` : ''}
   ${ref ? `<div class="note g" style="margin-top:10px">Produit connu : <b>${esc(ref.name)}</b>. Sa fiche sera mise à jour, sans doublon.</div>` : '<div class="note" style="margin-top:10px">Nouvelle référence : elle sera créée sous l’ingrédient choisi.</div>'}
   <div class="btns" style="margin-top:14px"><button class="btn" data-act="pdSave" data-k="price">Enregistrer le prix seulement</button><button class="btn" data-act="pdSave" data-k="list">Ajouter aux courses</button><button class="btn s" data-act="pdSave" data-k="buy">Acheté : ajouter au stock</button></div>
   <p class="xs muted">Une photo en rayon n’est jamais un achat : seul le dernier bouton crée une entrée en stock.</p>`;
 }
+/* prix au kg calculé en direct, et contrôle avec l'étiquette si elle a été saisie */
+function pdKcHTML(price, size, unit, shown) {
+  const c = price > 0 && size > 0 ? price / size * (unit === 'pc' ? 1 : 1000) : null, per = unit === 'pc' ? '/pièce' : unit === 'ml' ? '/L' : '/kg';
+  if (c == null) return '';
+  if (shown > 0 && Math.abs(c - shown) / shown > .03) return `<div class="note r" style="margin-top:10px">Incohérence : ${eur(price)} pour ${q(size, unit)} donne ${eur(c)}${per}, l’étiquette indique ${eur(shown)}${per}. Vérifie le poids ou le prix.</div>`;
+  return `<div class="note g" style="margin-top:10px">${shown > 0 ? 'Cohérent avec l’étiquette : ' : 'Prix calculé : '}<b>${eur(c)}${per}</b> (${eur(price)} pour ${q(size, unit)}).</div>`;
+}
+function pdCalc() {
+  const k = $('#pdK'), o = $('#pdKc'); if (!k || !o) return;
+  const p = numv('pdP'), sz = numv('pdQ'), u = val('pdU'), c = p > 0 && sz > 0 ? p / sz * (u === 'pc' ? 1 : 1000) : null;
+  if (!k.dataset.manual) k.value = c != null ? String(E.r2(c)).replace('.', ',') : '';
+  o.innerHTML = pdKcHTML(p, sz, u, k.dataset.manual ? numv('pdK') : null);
+}
+/* ingrédient générique : seulement les ingrédients de la même famille, triés A→Z, le bon déjà choisi */
+const PK_STOP = new Set(['le', 'la', 'les', 'de', 'du', 'des', 'd', 'l', 'en', 'au', 'aux', 'a', 'et', 'pour', 'avec', 'sans', 'bio', 'un', 'une', 'paquet', 'sachet', 'boite', 'pot', 'kg', 'g', 'ml', 'cl', 'l', 'lot', 'pack']);
+const pkStem = w => w.length > 3 ? w.replace(/(s|x)$/, '') : w;
+const ingFamily = name => (E.norm(name).split(' ').filter(x => x.length > 1 && !PK_STOP.has(x) && !/\d/.test(x))[0] || '');
+// nom sans la contenance : « Farine de blé T45 1 kg » → « Farine de blé T45 »
+const prodBaseName = n => (String(n || '').replace(/\s*[-–,]?\s*\d+(?:[.,]\d+)?\s*(?:kg|g|gr|ml|cl|l)\b.*$/i, '').replace(/\s*[x×]\s*\d+.*$/i, '').trim() || String(n || '').trim());
+const byFr = (a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' });
+function ingPick(d, ref) {
+  const name = d.name || '', fam = ingFamily(name), fs = pkStem(fam), rel = new Map();
+  const fi = name ? E.findIng(S, name) : [];
+  fi.forEach(i => rel.set(i.id, i));
+  // même famille = même premier mot (« Sucre glace », « Sucre semoule »), pas « Cacao non sucré »
+  if (fs) S.ings.forEach(i => { if (pkStem(ingFamily(i.name)) === fs || (i.syn || []).some(x => pkStem(ingFamily(x)) === fs)) rel.set(i.id, i); });
+  // produits déjà rangés : un autre « sucre en poudre » va sous le même ingrédient
+  const byRef = S.refs.map(r => ({ r, s: E.match(name, r.name) })).filter(x => x.s > 0 && ingFamily(x.r.name) === fam).sort((a, b) => b.s - a.s).map(x => x.r.ingId).filter(id => E.ing(S, id));
+  byRef.forEach(id => rel.set(id, E.ing(S, id)));
+  if (ref && E.ing(S, ref.ingId)) rel.set(ref.ingId, E.ing(S, ref.ingId));
+  const related = [...rel.values()].sort(byFr);
+  const pre = ref ? ref.ingId : byRef[0] || (fi[0] && fi[0].id) || (related.length === 1 ? related[0].id : '');
+  const newName = prodBaseName(name).slice(0, 60);
+  return { fam, related, pre, newName };
+}
+function pickOptions(list, pre, fam, newName, all) {
+  const opt = i => `<option value="${i.id}" ${i.id === pre ? 'selected' : ''}>${esc(i.name)}</option>`;
+  return `${!pre ? `<option value="" disabled ${list.length ? 'selected' : ''}>— Choisis l’ingrédient —</option>` : ''}
+   ${list.length ? `<optgroup label="${all ? 'Tous les ingrédients (A→Z)' : 'Proches de « ' + esc(fam) + ' » (A→Z)'}">${list.map(opt).join('')}</optgroup>` : ''}
+   <option value="new" ${!pre && !list.length ? 'selected' : ''}>+ Nouvel ingrédient${newName ? ' « ' + esc(newName) + ' »' : ''}</option>
+   ${all ? '' : '<option value="all">Afficher tous les ingrédients (A→Z)…</option>'}`;
+}
+document.addEventListener('input', e => { const t = e.target; if (!t || !t.id) return; if (t.id === 'pdK') t.dataset.manual = t.value.trim() ? '1' : ''; if (['pdP', 'pdQ', 'pdK'].includes(t.id)) pdCalc(); });
+document.addEventListener('change', e => { const t = e.target; if (!t || !t.id) return; if (t.id === 'pdU') pdCalc();
+  if (t.id === 'pdI' && t.value === 'all') { t.innerHTML = pickOptions([...S.ings].sort(byFr), '', t.dataset.fam, t.dataset.new, true); t.value = ''; } });
 function readProductForm() {
-  const d = Object.assign({}, PH.res, { name: val('pdN').trim(), brand: val('pdB').trim(), store: val('pdS').trim(), size: numv('pdQ'), unit: val('pdU'), price: numv('pdP'), kgShown: numv('pdK'), barcode: val('pdC').trim() || null, promo: val('pdPr').trim(), composition: val('pdCo').trim() });
+  const d = Object.assign({}, PH.res, { name: val('pdN').trim(), brand: val('pdB').trim(), store: val('pdS').trim(), size: numv('pdQ'), unit: val('pdU'), price: numv('pdP'), kgShown: $('#pdK') && $('#pdK').dataset.manual ? numv('pdK') : null, barcode: val('pdC').trim() || null, promo: val('pdPr').trim(), composition: val('pdCo').trim() });
   if (!d.name || !(d.size > 0) || !(d.price >= 0)) throw new Error('Nom, contenance et prix sont nécessaires.');
   return d;
 }
 function saveProduct(d, ingId) {
   let ref = matchRef(d);
   if (!ref) {
-    if (!ingId) { const ni = ensureIng(d.name.replace(/\s*\d.*$/, '').replace(/\s*×.*$/, '') || d.name, d.unit); ingId = ni.id; for (const a of d.allergens) ni.alg[a] = 'P'; for (const a of d.traces) if (!ni.alg[a]) ni.alg[a] = 'T'; if (d.composition) ni.algDoc = true; }
+    if (!ingId) { const ni = ensureIng(prodBaseName(d.name), d.unit); ingId = ni.id; for (const a of d.allergens) ni.alg[a] = 'P'; for (const a of d.traces) if (!ni.alg[a]) ni.alg[a] = 'T'; if (d.composition) ni.algDoc = true; }
     ref = { id: E.uid('r'), ingId, name: d.name, brand: d.brand || '', store: d.store || '', size: d.size, unit: E.ing(S, ingId).unit, barcode: d.barcode || '', tag: '', prices: [], confirmedAt: '', composition: d.composition || '', promo: d.promo || '' };
     S.refs.push(ref); const ing = E.ing(S, ingId); if (!ing.fav) ing.fav = ref.id;
   } else { if (d.barcode && !ref.barcode) ref.barcode = d.barcode; if (d.composition) ref.composition = d.composition; }
