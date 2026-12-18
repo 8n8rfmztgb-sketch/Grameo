@@ -9,7 +9,7 @@ load('cook','function stepSplit','function openFab');
 load('cook','function runFab','function doFab');
 load('plan','const PLAN');
 load('app4','function matchRef','function addScan');
-load('app4','function saveProduct','/* ---- ticket');
+load('app4','/* g ↔ ml','/* ---- ticket');
 for(const [text,secs] of [['1/2 heure',[1800]],['1 h 30',[5400]],['1h30',[5400]],['à 9 h 30',[]],['12 à 15 min',[900]],['1 h à 2 h',[7200]],['1h30 à 2h',[7200]],['24 h',[86400]],['20 min puis 20 min',[1200,1200]],['100 g à 180 °C',[]]]){
  a.deepEqual(Array.from(ctx.stepDurations(text),x=>x.sec2||x.sec),secs,text);
 }
