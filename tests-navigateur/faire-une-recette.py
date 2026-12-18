@@ -1,5 +1,5 @@
 import asyncio, subprocess, sys, time, json
-sys.path.insert(0, '/home/claude/gramme')
+sys.path.insert(0, '/home/claude/gramme2')
 from playwright.async_api import async_playwright
 from smoke6 import SRV, srv, MOCK
 st = json.load(open('/tmp/theo_state8.json'))

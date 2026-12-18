@@ -1,3 +1,4 @@
+import json
 """Synchronisation Supabase : serveur simulé (mêmes règles que la base réelle : révision, historique, dossier photo par utilisateur)."""
 import asyncio, json, base64, time, pathlib
 from playwright.async_api import async_playwright
@@ -38,9 +39,9 @@ MOCK = r"""
   auth: {
    onAuthStateChange: cb => { cbs.push(cb); setTimeout(() => cb('INITIAL_SESSION', sess()), 0); return { data: { subscription: { unsubscribe() {} } } }; },
    getSession: async () => ({ data: { session: sess() } }),
-   signInWithPassword: async ({ email, password }) => { if (password !== 'motdepasse1') return { error: { message: 'Invalid login credentials' } }; localStorage.setItem('mock.sess', '1'); cbs.forEach(c => c('SIGNED_IN', sess())); return { data: { session: sess() }, error: null }; },
-   signUp: async () => { localStorage.setItem('mock.sess', '1'); cbs.forEach(c => c('SIGNED_IN', sess())); return { data: { session: sess() }, error: null }; },
-   signOut: async () => { localStorage.removeItem('mock.sess'); cbs.forEach(c => c('SIGNED_OUT', null)); return { error: null }; },
+   signInWithPassword: async ({ email, password }) => { if (password !== 'motdepasse1') return { error: { message: 'Invalid login credentials' } }; localStorage.setItem('mock.sess', '1'); localStorage.setItem('sb-rhxioidmeffcqzazsxlv-auth-token', JSON.stringify({ user: USER })); cbs.forEach(c => c('SIGNED_IN', sess())); return { data: { session: sess() }, error: null }; },
+   signUp: async () => { localStorage.setItem('mock.sess', '1'); localStorage.setItem('sb-rhxioidmeffcqzazsxlv-auth-token', JSON.stringify({ user: USER })); cbs.forEach(c => c('SIGNED_IN', sess())); return { data: { session: sess() }, error: null }; },
+   signOut: async () => { localStorage.removeItem('mock.sess'); localStorage.removeItem('sb-rhxioidmeffcqzazsxlv-auth-token'); cbs.forEach(c => c('SIGNED_OUT', null)); return { error: null }; },
    resetPasswordForEmail: async () => ({ error: null }), updateUser: async () => ({ error: null }) },
   rpc: async (fn, p) => { try { const r = await call('save', { uid: USER.id, data: p.p_data, base: p.p_base, device: p.p_device }); return { data: [r], error: null }; } catch (e) { return { data: null, error: e }; } },
   from: t => { const q = { _t: t, _id: null, select() { return q; }, eq() { return q; }, order() { return q; }, limit() { return q.then ? q : q; },
@@ -102,8 +103,9 @@ async def main():
         stc, msg = await pc.evaluate("[SY.status, SY.msg]"); chk(log, stc == 'error' and 'photo' in msg, 'C : photo altérée détectée et signalée (%s)' % msg)
         await pc.evaluate("() => go('settings')"); chk(log, 'Erreur de synchronisation' in await pc.inner_text('#syncLine'), 'C : erreur visible dans Réglages')
         # déconnexion
-        await pa.evaluate("() => { go('settings'); ACT.syncLogout(); }"); await pa.click('#askOk'); await pa.wait_for_timeout(300)
-        chk(log, await pa.evaluate("SY.user === null && S.recipes.length > 0"), 'déconnexion : données conservées sur l’appareil')
+        await pa.evaluate("() => { go('settings'); ACT.syncLogout(); }"); await pa.click('#askOk'); await pa.wait_for_timeout(2500)
+        r = await pa.evaluate("({key: KEY, n: S.recipes.length, kept: JSON.parse(localStorage.getItem('grameo.v1') || '{}').recipes?.length || 0})")
+        chk(log, r['key'] == 'grameo.v2.local' and r['n'] == 0 and r['kept'] > 0, 'déconnexion : données masquées mais conservées sur l’appareil (%s)' % json.dumps(r))
         log.append('ERRS ' + str(ea + eb + ec)); await br.close()
     print('\n'.join(log))
 if __name__ == '__main__': asyncio.run(main())

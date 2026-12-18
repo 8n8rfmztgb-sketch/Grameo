@@ -6,7 +6,25 @@
 const SB_URL = 'https://rhxioidmeffcqzazsxlv.supabase.co';
 const SB_KEY = 'sb_publishable_xE6k5-S7vd3xEim3hiSHQw_c8Vj1UuO'; // clé publique (accès limité par les règles de la base)
 const SB_LIB = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js';
-const SYNC_KEY = 'grameo.sync';
+const SYNC_KEY = spaceKey('grameo.sync');
+/* changement de compte : on recharge dans l'espace du nouveau compte (jamais de mélange entre comptes) */
+let leaving = false;
+const sameOwner = () => !leaving && !!OWNER && !!SY.user && SY.user.id === OWNER;
+function switchWorkspace(id) {
+  if (leaving) return;
+  if (id !== undefined && spaceKeyFor(id) === KEY) { OWNER = id; return false; } // même espace (première connexion sur cet appareil) : pas de rechargement
+  leaving = true;
+  try { clearTimeout(SY.timer); if (saveT) flushLocal(); } catch (e) { }
+  // garde-fou : jamais plus de 3 rechargements en 20 s
+  let n = []; try { n = JSON.parse(sessionStorage.getItem('grameo.switch') || '[]').filter(t => Date.now() - t < 20000); } catch (e) { }
+  if (n.length >= 3) { leaving = false; return setSync('error', 'Compte et espace local incohérents : déconnecte-toi puis reconnecte-toi.'); }
+  n.push(Date.now()); try { sessionStorage.setItem('grameo.switch', JSON.stringify(n)); } catch (e) { }
+  document.body.textContent = 'Changement de compte…'; location.reload();
+}
+if (typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', e => { if ((!e.key || e.key === AUTH_SLOT) && cachedOwner() !== OWNER) switchWorkspace(cachedOwner()); });
+  window.addEventListener('pagehide', () => { try { if (saveT && flushLocal()) { SYM.dirty = true; symSave(); } } catch (e) { } });
+}
 const SY = { sb: null, user: null, status: 'off', msg: '', timer: null, busy: false, again: false, conflict: null, lib: 'loading' };
 let SYM = { uid: null, rev: 0, dirty: false, last: null, up: {} };
 try { const m = JSON.parse(localStorage.getItem(SYNC_KEY) || 'null'); if (m) SYM = Object.assign(SYM, m); } catch (e) { }
@@ -31,16 +49,20 @@ async function syncInit() {
   const ok = await loadLib();
   if (!ok) { SY.lib = 'absent'; setSync('unavailable', 'Bibliothèque de connexion non chargée (réseau ou environnement).'); return; }
   SY.lib = 'ok';
-  try { SY.sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }); }
+  try { SY.sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { storageKey: AUTH_SLOT, persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }); }
   catch (e) { SY.lib = 'absent'; setSync('unavailable', e.message); return; }
   SY.sb.auth.onAuthStateChange((ev, session) => {
     if (ev === 'INITIAL_SESSION') return;
     const u = session && session.user;
-    if (ev === 'PASSWORD_RECOVERY') setTimeout(() => ACT.syncNewPwd(), 300);
+    if (ev === 'PASSWORD_RECOVERY') try { sessionStorage.setItem('grameo.recovery', '1'); } catch (e) { }
+    if ((u ? u.id : '') !== OWNER && switchWorkspace(u ? u.id : '') !== false) return;
+    if (ev === 'PASSWORD_RECOVERY') { try { sessionStorage.removeItem('grameo.recovery'); } catch (e) { } setTimeout(() => ACT.syncNewPwd(), 300); }
     if (u && (!SY.user || SY.user.id !== u.id)) { SY.user = u; setTimeout(() => syncPull('login'), 0); }
     if (!u && ev === 'SIGNED_OUT') { SY.user = null; setSync('off'); if (R.v === 'settings') render(); }
   });
-  try { const { data } = await SY.sb.auth.getSession(); if (data && data.session) { SY.user = data.session.user; await syncPull('start'); } else setSync('off'); }
+  try { const { data } = await SY.sb.auth.getSession(); const sid = (data && data.session && data.session.user.id) || ''; if (sid !== OWNER && switchWorkspace(sid) !== false) return;
+    try { sessionStorage.removeItem('grameo.switch'); if (sessionStorage.getItem('grameo.recovery')) { sessionStorage.removeItem('grameo.recovery'); setTimeout(() => ACT.syncNewPwd(), 300); } } catch (e) { }
+    if (data && data.session) { SY.user = data.session.user; await syncPull('start'); } else setSync('off'); }
   catch (e) { setSync('error', 'Session illisible : reconnecte-toi.'); }
   addEventListener('online', () => SY.user && syncPush());
   addEventListener('offline', () => SY.user && setSync('offline'));
@@ -89,7 +111,7 @@ async function downloadPhotos(st) {
 
 /* ---- envoi ---- */
 async function syncPush(force) {
-  if (!SY.user || !SY.sb) return;
+  if (!sameOwner() || !SY.sb) return;
   if (SY.status === 'conflict' && !force) return;
   if (SY.busy) { SY.again = true; return; }
   if (navigator.onLine === false) return setSync('offline');
@@ -99,6 +121,7 @@ async function syncPush(force) {
     // copie figée : une saisie faite pendant l’envoi reste en attente au lieu d’être perdue
     const version = editVersion, snapshot = JSON.parse(JSON.stringify(S));
     const ph = await uploadPhotos();
+    if (!sameOwner()) return;
     const { data, error } = await SY.sb.rpc('grameo_save', { p_data: snapshot, p_base: force != null ? force : (SYM.uid === SY.user.id ? SYM.rev : 0), p_device: deviceName() });
     if (error) throw error;
     const r = Array.isArray(data) ? data[0] : data;
@@ -118,7 +141,7 @@ async function syncPush(force) {
 }
 /* ---- réception ---- */
 async function syncPull(why) {
-  if (!SY.user || !SY.sb) return;
+  if (!sameOwner() || !SY.sb) return;
   if (SY.busy) { SY.again = true; return; }
   if (navigator.onLine === false) return setSync('offline');
   SY.busy = true; setSync('syncing');
@@ -128,6 +151,7 @@ async function syncPull(why) {
     if (error) throw error; row = data;
   } catch (e) { SY.busy = false; return setSync(/fetch|network|Failed/i.test(e.message || '') ? 'offline' : 'error', e.message); }
   SY.busy = false;
+  if (!sameOwner()) return;
   if (started !== editVersion || saveT) { SYM.dirty = true; symSave(); } // saisie pendant la lecture : ne pas l’écraser
   const sameAcc = SYM.uid === SY.user.id;
   if (!row) {
@@ -143,7 +167,7 @@ async function syncPull(why) {
 }
 async function adoptServer(row, why) {
   const prev = JSON.stringify(S);
-  try { localStorage.setItem('grameo.v1.avant-synchro', prev); } catch (e) { }
+  try { if (!localEmpty(JSON.parse(prev))) localStorage.setItem(KEY + '.avant-synchro', prev); } catch (e) { }
   S = row.data; normalizeState(); if (!localEmpty(S)) S.settings.onboarded = true; flushLocal();
   SYM.uid = SY.user.id; SYM.rev = row.rev; SYM.dirty = false; SYM.last = Date.now(); symSave(); SY.conflict = null;
   closeOnboard(); render();
@@ -174,9 +198,10 @@ function conflictSheet(row, sameAcc) {
 }
 
 /* ---- écrans ---- */
+const hiddenOwnerNote = () => !LEGACY && SPACE === 'local' ? `<div class="note a" style="margin-bottom:10px">Tu es déconnecté : les données de ton compte restent sur cet appareil mais ne s’affichent qu’une fois connecté.</div>` : '';
 function syncPanel() {
   if (SY.lib === 'absent') return `<div class="note a">Synchronisation en ligne indisponible ici : les données restent sur cet appareil. Elle fonctionne sur le site Graméo en ligne.</div>`;
-  if (!SY.user) return `<p class="sm muted">Connecte-toi pour retrouver tes recettes, stocks et photos sur tous tes appareils. Sans compte, tout reste sur cet appareil.</p>
+  if (!SY.user) return hiddenOwnerNote() + `<p class="sm muted">Connecte-toi pour retrouver tes recettes, stocks et photos sur tous tes appareils. Sans compte, tout reste sur cet appareil.</p>
    <div class="btns"><button class="btn p" data-act="syncLogin">Se connecter</button><button class="btn" data-act="syncSignup">Créer un compte</button></div><div id="syncLine" style="margin-top:8px">${syncLineHTML()}</div>`;
   return `<p class="sm" style="margin:0 0 6px"><b>${esc(SY.user.email || '')}</b> · ${esc(deviceName())}</p><div id="syncLine">${syncLineHTML()}</div>
    <div class="btns" style="margin-top:10px"><button class="btn" data-act="syncNow">Synchroniser maintenant</button><button class="btn" data-act="syncHistory">Versions précédentes</button><button class="btn" data-act="syncLogout">Se déconnecter</button></div>`;
@@ -196,7 +221,7 @@ ACT.syncLogin = () => { if (!needSb()) return; closeOnboard();
         const { error } = await SY.sb.auth.resetPasswordForEmail(e, { redirectTo: location.origin + location.pathname }); authMsg(error ? error.message : 'Si un compte existe, un e-mail de réinitialisation vient d’être envoyé.', !error); };
     } }); };
 ACT.syncSignup = () => { if (!needSb()) return; closeOnboard();
-  sheet('Créer un compte', () => `${authForm('up')}<p class="xs muted">Tes données actuelles seront envoyées dans ce compte à la première connexion.</p><div class="btns" style="margin-top:12px"><button class="btn" data-act="sclose">Annuler</button><button class="btn p" id="auGo">Créer le compte</button></div>`,
+  sheet('Créer un compte', () => `${authForm('up')}<p class="xs muted">${LEGACY && !LEGACY_OWNER ? 'Tes données actuelles seront envoyées dans ce compte à la première connexion.' : 'Chaque compte a son propre espace sur cet appareil.'}</p><div class="btns" style="margin-top:12px"><button class="btn" data-act="sclose">Annuler</button><button class="btn p" id="auGo">Créer le compte</button></div>`,
     { mount: b => $('#auGo', b).onclick = async () => { const e = val('auE').trim(), p = val('auP'); if (!/^\S+@\S+\.\S+$/.test(e)) return authMsg('Adresse e-mail invalide.'); if (p.length < 8) return authMsg('8 caractères minimum.');
       $('#auGo', b).disabled = true; const { data, error } = await SY.sb.auth.signUp({ email: e, password: p, options: { emailRedirectTo: location.origin + location.pathname } }); $('#auGo', b).disabled = false;
       if (error) return authMsg(/already/i.test(error.message) ? 'Un compte existe déjà avec cet e-mail : connecte-toi.' : error.message);
@@ -225,7 +250,7 @@ ACT.syncRestore = el => ask('Restaurer cette version ?', 'Tes données actuelles
    converties en photos locales puis envoyées dans le dossier privé du compte. */
 let IMPORTING = false;
 async function importPacks() {
-  if (IMPORTING || !SY.user || window.claude) return; IMPORTING = true;
+  if (IMPORTING || !sameOwner() || window.claude) return; IMPORTING = true;
   try {
     const res = await fetch('imports/index.json', { cache: 'no-store' }); if (!res.ok) return;
     const idx = await res.json(); S.settings.imports = S.settings.imports || {};
@@ -295,3 +320,6 @@ async function cloudChat(hist, tools) {
   }
   throw new Error('L’IA n’a pas terminé sa réponse.');
 }
+
+/* accueil : déconnecté alors que les données appartiennent à un compte */
+if (typeof VIEWS !== 'undefined' && VIEWS.home) { const homeS = VIEWS.home; VIEWS.home = () => (!LEGACY && SPACE === 'local' ? `<div class="panel" style="padding:14px 16px;margin-bottom:14px;border-color:var(--go)"><b>Tu es déconnecté</b><div class="sm muted" style="margin:2px 0 10px">Tes recettes, stocks et projets sont gardés sur cet appareil et en ligne : connecte-toi pour les retrouver.</div><button class="btn p" data-act="syncLogin">Se connecter</button></div>` : '') + homeS(); }

@@ -18,15 +18,16 @@ ACT.pdSave = el => {
   if (!matchRef(d) && (!ingSel0 || ingSel0 === 'all')) { const s = $('#pdI'); if (s) s.focus(); return toast('Choisis l’ingrédient générique, ou « + Nouvel ingrédient ».'); }
   const ingSel = ingSel0 === 'new' ? '' : ingSel0;
   if (isShop && k !== 'buy') { // en rayon : on affiche la carte magasin avec l’analyse
-    const prevRef = matchRef(d); addScan(d, { sim: PH.sim, ai: !PH.sim, photo });
-    commit(k === 'price' ? 'Prix relevé' : 'Ajouté à ta liste', () => { const ref = prevRef || saveProduct(d, ingSel); E.recordPrice(S, ref.id, d.price, 'relevé', { store: d.store, src: PH.sim ? 'simulation' : 'photo' }); SCANS[SCANS.length - 1].refId = ref.id; SCANS[SCANS.length - 1].done = k === 'price' ? 'Prix enregistré, stock inchangé' : 'Ajouté aux courses'; if (k === 'list') S.shop[ref.ingId] = { checked: false, manual: true }; });
+    
+    if(!commit(k === 'price' ? 'Prix relevé' : 'Ajouté à ta liste', () => { const ref = saveProduct(d, ingSel); addScan(d,{sim:PH.sim,ai:!PH.sim,photo}); E.recordPrice(S, ref.id, d.price, 'relevé', { store: d.store, src: PH.sim ? 'simulation' : 'photo' }); SCANS[SCANS.length - 1].refId = ref.id; SCANS[SCANS.length - 1].done = k === 'price' ? 'Prix enregistré, stock inchangé' : 'Ajouté aux courses'; if (k === 'list') S.shop[ref.ingId] = { checked: false, manual: true }; }))return;
     closeSheet(); return;
   }
-  commit(k === 'buy' ? 'Achat ajouté au stock' : k === 'list' ? 'Ajouté à tes courses' : 'Prix enregistré, stock inchangé', () => {
+  if(k==='buy'&&!/^[1-9][0-9]*$/.test(val('pdX').trim()))return toast('Nombre entier de paquets requis.');
+  if(!commit(k === 'buy' ? 'Achat ajouté au stock' : k === 'list' ? 'Ajouté à tes courses' : 'Prix enregistré, stock inchangé', () => {
     const ref = saveProduct(d, ingSel);
     if (k === 'buy') { const n = Math.max(1, Math.round(numv('pdX') || 1)); E.buy(S, ref.id, { packs: n, total: E.r2(d.price * n), store: d.store }); S.purchases.push({ id: E.uid('p'), date: E.today(), store: d.store || '', total: E.r2(d.price * n), key: '', lines: [{ refId: ref.id, packs: n, total: E.r2(d.price * n) }] }); } else E.recordPrice(S, ref.id, d.price, 'relevé', { store: d.store, src: PH.sim ? 'simulation' : 'photo' });
     if (k === 'list') S.shop[ref.ingId] = { checked: false, manual: true };
-  });
+  }))return;
   if (PH.imgs[0] && S.settings.keepShopPhotos) { const b = PH.imgs[0].blob, rid = (matchRef(d) || {}).id; storeImage(b, 'produit').then(h => { const r = E.ref(S, rid); if (r && !r.photo) { r.photo = h; save(); } }).catch(() => { }); }
   closeSheet();
 };
@@ -34,7 +35,7 @@ ACT.scanDo = el => {
   const s = SCANS[+el.dataset.i], k = el.dataset.k;
   if (k === 'cmp') { s.cmp = !s.cmp; return render(); }
   if (!s.refId) { const d = s.data; commit('Produit créé', () => { s.refId = saveProduct(d, '').id; }, false); }
-  const ref = E.ref(S, s.refId);
+  const ref = E.ref(S, s.refId); if(!ref)return toast('Vérifie la référence.');
   if (k === 'price') commit('Prix enregistré, stock inchangé', () => { E.recordPrice(S, ref.id, s.price, 'relevé', { store: s.store, src: s.sim ? 'simulation' : 'photo' }); s.done = 'Prix enregistré'; });
   if (k === 'list') commit('Ajouté aux courses', () => { S.shop[ref.ingId] = { checked: false, manual: true }; s.done = 'Dans ta liste'; });
   if (k === 'buy') buySheet(ref.id, 1, s.price, () => { s.done = 'Acheté et ajouté au stock'; });
@@ -45,6 +46,17 @@ ACT.scanDo = el => {
 ACT.tkConfirm = async () => {
   const t = PH.res; t.store = val('tkS').trim(); t.date = val('tkD'); t.total = numv('tkT');
   if (!t.store || !t.date || t.total == null) return toast('Magasin, date et total sont nécessaires.');
+  if(t.total<0||!Number.isFinite(t.total)||!/^\d+(?:[.,]\d{1,2})?$/.test(val('tkT').trim()))return toast('Vérifie le montant du ticket.');
+  for(const [i,l] of t.lines.entries()){
+    if(l.sel==='skip')continue;
+    const raw=k=>val('tl'+i+k).trim();
+    if(!['p','q'].every(k=>/^[1-9]\d*$/.test(raw(k)))||+raw('q')<+raw('p')||!/^\d+(?:[.,]\d{1,2})?$/.test(raw('t'))||!/^\d+(?:[.,]\d+)?$/.test(raw('z'))||!(l.size>0))return toast('Vérifie les quantités et le prix de la ligne '+(i+1));
+    Object.assign(l,{qty:+raw('p'),received:+raw('q'),total:numv('tl'+i+'t')});
+    const r=E.ref(S,l.sel);
+    if(r&&(r.size!==l.size||r.unit!==l.unit))return toast('Format différent. Choisis une autre référence pour la ligne '+(i+1));
+  }
+  if(!t.lines.some(l=>l.sel!=='skip'))return toast('Sélectionne au moins une ligne.');
+  if(Math.abs(t.lines.reduce((a,l)=>a+(Number(l.total)||0),0)-t.total)>.011&&!confirm('Le total des lignes diffère du ticket. Confirmer les montants vérifiés ?'))return;
   const source=PH.imgs[0]?.blob;
   const photoHash=source?await hashBlob(source).catch(()=>null):null;
   if(PH?.res!==t||t.importing)return;
@@ -59,7 +71,8 @@ ACT.tkConfirm = async () => {
       if (l.sel === 'new' || l.sel === 'newing') {
         let ingId = l.ingId;
         if (l.sel === 'newing') ingId = ensureIng(l.newName || l.label.toLowerCase().replace(/\b\d\S*|\bx\d+/g, '').trim(), l.unit || 'pc').id;
-        const ref = { id: E.uid('r'), ingId, name: l.label.toLowerCase().replace(/^./, c => c.toUpperCase()), brand: '', store: t.store, size: +l.size || 1, unit: E.ing(S, ingId).unit, barcode: '', tag: '', prices: [], confirmedAt: '' };
+        if(E.ing(S,ingId)?.unit!==l.unit)throw Error('Unité à vérifier pour '+l.label);
+        const ref = { id: E.uid('r'), ingId, alg:{...E.ing(S,ingId).alg}, algDoc:false, name: l.label.toLowerCase().replace(/^./, c => c.toUpperCase()), brand: '', store: t.store, size: +l.size || 1, unit: E.ing(S, ingId).unit, barcode: '', tag: '', prices: [], confirmedAt: '' };
         S.refs.push(ref); refId = ref.id; if (!E.ing(S, ingId).fav) E.ing(S, ingId).fav = ref.id;
       }
       lines.push({ refId, packs: +l.qty || 1, received: +(l.received || l.qty) || 1, total: +l.total });
@@ -130,11 +143,11 @@ ACT.newProject = () => {
 };
 ACT.priceCheck = el => {
   const p = P(el.dataset.id);
-  sheet('Vérification des prix', () => { const rs = staleRefs(p); return rs.length ? `<p class="muted sm">Prix utilisés pour « ${esc(p.name)} ». Confirme, corrige ou change de référence.</p><div class="list">${rs.map(r => `<div class="row" style="cursor:default;flex-wrap:wrap"><span class="t"><b>${esc(ingName(r.ingId))}</b><span>${esc(r.name)} · ${esc(r.store)} · relevé ${fd(E.lastPrice(r).date)}</span></span><input class="i" style="width:96px" inputmode="decimal" id="pc_${r.id}" value="${E.lastPrice(r).price}"><button class="btn" style="min-height:40px" data-act="pcOk" data-id="${r.id}">Inchangé</button></div>`).join('')}</div>
+  sheet('Vérification des prix', () => { const rs = staleRefs(p); return rs.length ? `<p class="muted sm">Prix utilisés pour « ${esc(p.name)} ». Confirme, corrige ou change de référence.</p><div class="list">${rs.map(r => `<div class="row" style="cursor:default;flex-wrap:wrap"><span class="t"><b>${esc(ingName(r.ingId))}</b><span>${esc(r.name)} · ${esc(r.store)} · relevé ${fd(E.lastPrice(r).date)}</span></span><input class="i" style="width:96px" inputmode="decimal" id="pc_${r.id}" value="${(E.lastPrice(r).normalPrice??E.lastPrice(r).price)}"><button class="btn" style="min-height:40px" data-act="pcOk" data-id="${r.id}">Inchangé</button></div>`).join('')}</div>
    <button class="btn p w" style="margin-top:12px" data-act="pcAll" data-p="${p.id}">Tous les prix sont corrects</button><p class="xs muted">Un prix modifié devient la référence des futures estimations. Fréquence réglable dans Réglages.</p>` : '<div class="note g">Tous les prix sont confirmés.</div>'; });
 };
-ACT.pcOk = el => { const r = E.ref(S, el.dataset.id), v = numv('pc_' + r.id); commit('Prix confirmé', () => { if (v != null && Math.abs(v - E.lastPrice(r).price) > 1e-9) E.recordPrice(S, r.id, v, 'relevé', { src: 'vérification' }); else r.confirmedAt = E.today(); }); };
-ACT.pcAll = el => { const p = P(el.dataset.p); commit('Prix confirmés pour aujourd’hui', () => { for (const r of staleRefs(p)) { const v = numv('pc_' + r.id); if (v != null && Math.abs(v - E.lastPrice(r).price) > 1e-9) E.recordPrice(S, r.id, v, 'relevé', { src: 'vérification' }); else r.confirmedAt = E.today(); } }); closeSheet(); };
+ACT.pcOk = el => { const r = E.ref(S, el.dataset.id), v = numv('pc_' + r.id); commit('Prix confirmé', () => { if (v != null && Math.abs(v - (E.lastPrice(r).normalPrice??E.lastPrice(r).price)) > 1e-9) E.recordPrice(S, r.id, v, 'relevé', { src: 'vérification' }); else r.confirmedAt = E.today(); }); };
+ACT.pcAll = el => { const p = P(el.dataset.p); commit('Prix confirmés pour aujourd’hui', () => { for (const r of staleRefs(p)) { const v = numv('pc_' + r.id); if (v != null && Math.abs(v - (E.lastPrice(r).normalPrice??E.lastPrice(r).price)) > 1e-9) E.recordPrice(S, r.id, v, 'relevé', { src: 'vérification' }); else r.confirmedAt = E.today(); } }); closeSheet(); };
 ACT.editProject = el => { const p = P(el.dataset.id); sheet('Modifier le projet', () => `<label class="f"><span>Nom</span><input class="i" id="epN" value="${esc(p.name)}"></label><div class="grid2"><label class="f"><span>Livraison</span><input class="i" type="date" id="epD" value="${p.date}"></label><label class="f"><span>Heure</span><input class="i" type="time" id="epT" value="${projTime(p)}"></label><label class="f"><span>Personnes</span><input class="i" inputmode="numeric" id="epP" value="${p.portions}"></label><label class="f"><span>Budget (€)</span><input class="i" inputmode="decimal" id="epB" value="${p.budget || ''}"></label><label class="f"><span>Sans allergène</span><select class="i" id="epF"><option value="">Aucune</option>${E.ALG.map(([k, l]) => `<option value="${k}" ${(p.free || []).includes(k) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div><label class="f"><span>Notes</span><textarea class="i" id="epNo">${esc(p.notes)}</textarea></label><button class="btn p w" style="margin-top:12px" id="epGo">Enregistrer</button>`, { mount: b => $('#epGo', b).onclick = () => { const nd = val('epD'); commit('Projet mis à jour', () => { const shift = E.daysBetween(p.date, nd); p.name = val('epN'); p.date = nd; p.time = val('epT') || projTime(p); if (!p.planSig && p.items.length) applyPlan(p); p.portions = numv('epP') || 0; p.budget = numv('epB') || 0; p.free = val('epF') ? [val('epF')] : []; p.notes = val('epNo'); if (shift) p.tasks.forEach(t => { if (!t.auto || t.moved) t.day = E.addDays(t.day, shift); }); }); closeSheet(); } }); };
 ACT.scope = el => commit('Périmètre du budget : ' + SCOPE_L[el.dataset.k], () => { P(el.dataset.id).budgetScope = el.dataset.k; }, false);
 ACT.pstatus = el => commit(el.dataset.k === 'réservé' ? 'Matières réservées pour ce projet' : 'Réservation libérée', () => { P(el.dataset.id).status = el.dataset.k; });
@@ -250,20 +263,21 @@ function buySheet(refId, packs, price, after) {
    <div id="byI" class="note g" style="margin-top:10px"></div><button class="btn s w" style="margin-top:12px" id="byGo">Ajouter au stock</button>`,
   { mount: b => {
     const T = $('#byT', b), U = $('#byU', b);
-    const setU = () => { const lp = E.lastPrice(E.ref(S, val('byR'))); if (!U.dataset.touched) U.value = price != null && val('byR') === refId ? frNum(price) : lp ? frNum(lp.price) : ''; };
+    const setU = () => { const lp = E.lastPrice(E.ref(S, val('byR'))); if (!U.dataset.touched) U.value = price != null && val('byR') === refId ? frNum(price) : lp ? frNum(lp.normalPrice ?? lp.price) : ''; };
     const upd = () => {
-      const r = E.ref(S, val('byR')), lp = E.lastPrice(r), p = Math.max(1, Math.round(numv('byP') || 1)), u = numv('byU'), off = Math.max(0, Math.round(numv('byF') || 0));
+      const r = E.ref(S, val('byR')), lp = E.lastPrice(r), p = Number(val('byP')), u = numv('byU'), off = Number(val('byF'));
       if (!T.dataset.touched) T.value = u != null ? frNum(E.r2(u * p)) : '';
       const t = numv('byT'), qn = (p + off) * r.size, per = perUnitLabel(r.unit);
-      $('#byI', b).innerHTML = `<b>${p + off} × ${q(r.size, r.unit)} = ${q(qn, r.unit)}</b> entrent en stock${off ? ` (dont ${off} offert${off > 1 ? 's' : ''})` : ''}.<br>${u != null && !T.dataset.touched ? `${p} × ${eur(u)} = <b>${eur(E.r2(u * p))}</b>` : t != null ? `Total payé <b>${eur(t)}</b>` : 'Indique le prix.'}${t != null && qn ? ` · coût réel ${eur(t / qn * (r.unit === 'pc' ? 1 : 1000))}${per}` : ''}${lp ? `<br><span class="xs muted">Dernier prix ${eur(lp.price)} le ${fd(lp.date)}</span>` : ''}`;
+      $('#byI', b).innerHTML = `<b>${p + off} × ${q(r.size, r.unit)} = ${q(qn, r.unit)}</b> entrent en stock${off ? ` (dont ${off} offert${off > 1 ? 's' : ''})` : ''}.<br>${u != null && !T.dataset.touched ? `${p} × ${eur(u)} = <b>${eur(E.r2(u * p))}</b>` : t != null ? `Total manuel fixe <b>${eur(t)}</b>` : 'Indique le prix.'}${t != null && qn ? ` · coût réel ${eur(t / qn * (r.unit === 'pc' ? 1 : 1000))}${per}` : ''}${lp ? `<br><span class="xs muted">Dernier prix ${eur(lp.price)} le ${fd(lp.date)}</span>` : ''}`;
     };
+    T.insertAdjacentHTML('afterend','<button type="button" class="btn" id="byReset">Recalculer le total</button>'); $('#byReset',b).onclick=()=>{T.dataset.touched='';upd()};
     T.oninput = e => { e.target.dataset.touched = e.target.value.trim() ? 1 : ''; upd(); };
     U.oninput = e => { e.target.dataset.touched = 1; T.dataset.touched = ''; upd(); };
     $('#byR', b).onchange = () => { U.dataset.touched = ''; T.dataset.touched = ''; setU(); upd(); };
     ['byP', 'byF'].forEach(i => $('#' + i, b).oninput = upd);
     stepperWire(b, 'byP', upd); setU(); upd();
-    $('#byGo', b).onclick = () => { const t = numv('byT'), p = Math.max(1, Math.round(numv('byP') || 1)), off = Math.max(0, Math.round(numv('byF') || 0)); if (t == null) return toast('Indique le prix d’un paquet ou le total payé.');
-      commit('Achat enregistré, stock mis à jour', () => { const ref = E.ref(S, val('byR')); E.buy(S, ref.id, { packs: p, received: p + off, total: t, date: val('byD'), dlc: val('byL'), loc: val('byE'), store: ref.store, lotNo: val('byN').trim() }); S.purchases.push({ id: E.uid('p'), date: val('byD'), store: ref.store, total: t, key: '', lines: [{ refId: ref.id, packs: p, total: t }] }); if (S.shop[ref.ingId]) delete S.shop[ref.ingId]; after && after(); }); closeSheet(); };
+    $('#byGo', b).onclick = () => { const t = numv('byT'), p = Number(val('byP')), off = Number(val('byF')); if((!T.dataset.touched&&!/^\d+(?:[.,]\d+)?$/.test(val('byU').trim()))||!val('byD')||!Number.isSafeInteger(p)||p<1||!Number.isSafeInteger(off)||off<0||!/^\d+(?:[.,]\d{1,2})?$/.test(val('byT').trim())||t<0)return toast('Vérifie la date, les paquets entiers et le total payé.'); if (t == null) return toast('Indique le prix d’un paquet ou le total payé.');
+      if(commit('Achat enregistré, stock mis à jour', () => { const ref = E.ref(S, val('byR')); E.buy(S, ref.id, { packs: p, received: p + off, total: t, date: val('byD'), dlc: val('byL'), loc: val('byE'), store: ref.store, lotNo: val('byN').trim() }); S.purchases.push({ id: E.uid('p'), date: val('byD'), store: ref.store, total: t, key: '', lines: [{ refId: ref.id, packs: p, received:p+off, total: t }] }); if (S.shop[ref.ingId]) delete S.shop[ref.ingId]; after && after(); })) closeSheet(); };
   } });
 }
 /* quantité avec − et + (au moins 1) */
@@ -295,11 +309,13 @@ function refEditor(ingId, r0) {
   const i = E.ing(S, ingId), r = r0 || { name: '', brand: '', store: '', size: 1000, barcode: '', tag: '', link: '', notes: '' };
   sheet(r0 ? 'Référence' : 'Nouvelle référence · ' + i.name, () => `<label class="f"><span>Désignation</span><input class="i" id="rfN" value="${esc(r.name)}"></label><div class="grid2"><label class="f"><span>Marque</span><input class="i" id="rfB" value="${esc(r.brand)}"></label><label class="f"><span>Magasin / fournisseur</span><input class="i" id="rfS" value="${esc(r.store)}"></label><label class="f"><span>Conditionnement (${i.unit})</span><input class="i" inputmode="decimal" id="rfZ" value="${r.size}"></label>${r0 ? '' : '<label class="f"><span>Prix (€)</span><input class="i" inputmode="decimal" id="rfP"></label>'}<label class="f"><span>Code-barres</span><input class="i" inputmode="numeric" id="rfC" value="${esc(r.barcode)}"></label><label class="f"><span>Usage</span><select class="i" id="rfT">${['', 'favori', 'économique', 'premium', 'remplacement'].map(x => `<option ${x === r.tag ? 'selected' : ''} value="${x}">${x || '—'}</option>`).join('')}</select></label></div><label class="f"><span>Lien</span><input class="i" id="rfL" value="${esc(r.link || '')}" inputmode="url"></label><details style="margin-top:12px" ${r.alg ? 'open' : ''}><summary class="chip" style="cursor:pointer">Allergènes de cette référence${r.alg ? (r.algDoc ? ' · vérifiés' : ' · à vérifier') : ' · reprend l’ingrédient'}</summary><label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="rfAd" ${r.algDoc ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--ca)"><span style="margin:0">Vérifiés sur l’emballage de cette référence</span></label><div class="grid2">${E.ALG.map(([k, l]) => `<label class="f" style="margin-top:6px"><span>${esc(l)}</span><select class="i" id="rfa_${k}" style="min-height:40px"><option value="">—</option><option value="P" ${(r.alg || {})[k] === 'P' ? 'selected' : ''}>Présent</option><option value="T" ${(r.alg || {})[k] === 'T' ? 'selected' : ''}>Traces</option></select></label>`).join('')}</div></details><label class="f"><span>Notes, qualité</span><textarea class="i" id="rfNo">${esc(r.notes || '')}</textarea></label>${r.link && /^https:\/\//.test(r.link) ? `<p class="sm"><a href="${esc(r.link)}" target="_blank" rel="noopener">Ouvrir le lien</a></p>` : ''}<div class="btns" style="margin-top:12px"><button class="btn p" id="rfGo">Enregistrer</button>${r0 ? '<button class="btn d" id="rfX">Archiver</button>' : ''}</div>`,
   { mount: b => { $('#rfGo', b).onclick = () => { const z = numv('rfZ'); if (!val('rfN').trim() || !(z > 0)) return toast('Désignation et conditionnement requis.');
-    commit('Référence enregistrée', () => { const t = r0 || { id: E.uid('r'), ingId, unit: i.unit, prices: [], confirmedAt: '' }; Object.assign(t, { name: val('rfN'), brand: val('rfB'), store: val('rfS'), size: z, barcode: val('rfC'), tag: val('rfT'), link: val('rfL'), notes: val('rfNo') }); { const a = {}; for (const [k] of E.ALG) { const v = val('rfa_' + k); if (v) a[k] = v; } const doc = $('#rfAd') && $('#rfAd').checked; if (Object.keys(a).length || doc) { t.alg = a; t.algDoc = doc; } else { delete t.alg; delete t.algDoc; } } if (!r0) { S.refs.push(t); const p = numv('rfP'); if (p != null) E.recordPrice(S, t.id, p, 'relevé'); if (!i.fav) i.fav = t.id; } }); closeSheet(); };
+    if(r0 && z!==r0.size && r0.prices.length)return toast('Crée une référence pour ce nouveau format afin de conserver les prix passés.');
+    if(val('rfC').trim()&&S.refs.some(x=>x!==r0&&x.barcode===val('rfC').trim()))return toast('Code-barres déjà attribué.');
+    commit('Référence enregistrée', () => { const t = r0 || { id: E.uid('r'), ingId, unit: i.unit, prices: [], confirmedAt: '' }; Object.assign(t, { name: val('rfN'), brand: val('rfB'), store: val('rfS'), size: z, barcode: val('rfC'), tag: val('rfT'), link: val('rfL'), notes: val('rfNo') }); { const a = {}; for (const [k] of E.ALG) { const v = val('rfa_' + k); if (v) a[k] = v; } const doc = $('#rfAd') && $('#rfAd').checked; if (Object.keys(a).length || doc || t.labelHistory || t.composition || t.alg) { t.alg = a; t.algDoc = doc; } else { delete t.alg; delete t.algDoc; } } if (!r0) { S.refs.push(t); const p = numv('rfP'); if (p != null) E.recordPrice(S, t.id, p, 'relevé'); if (!i.fav) i.fav = t.id; } }); closeSheet(); };
     if (r0) $('#rfX', b).onclick = () => commit('Référence archivée (historique conservé)', () => { r0.archived = true; if (i.fav === r0.id) i.fav = (E.refsOf(S, i.id)[0] || {}).id || ''; }) && closeSheet(); } });
 }
 ACT.setFav = el => commit('Référence favorite', () => { const r = E.ref(S, el.dataset.id); E.ing(S, r.ingId).fav = r.id; });
-ACT.recPrice = el => { const r = E.ref(S, el.dataset.id); sheet('Nouveau relevé · ' + r.name, () => `<div class="grid2"><label class="f"><span>Prix (€)</span><input class="i" inputmode="decimal" id="rpP" value="${E.lastPrice(r).price}"></label><label class="f"><span>Type</span><select class="i" id="rpK"><option value="relevé">Relevé en magasin</option><option value="payé">Prix réellement payé</option></select></label><label class="f"><span>Date</span><input class="i" type="date" id="rpD" value="${E.today()}"></label><label class="f"><span>Magasin</span><input class="i" id="rpS" value="${esc(r.store)}"></label></div><button class="btn p w" style="margin-top:12px" id="rpGo">Enregistrer</button><p class="xs muted">Un relevé ne change pas la quantité en stock.</p>`, { mount: b => $('#rpGo', b).onclick = () => { const p = numv('rpP'); if (p == null) return; commit('Prix enregistré', () => E.recordPrice(S, r.id, p, val('rpK'), { date: val('rpD'), store: val('rpS') })); closeSheet(); } }); };
+ACT.recPrice = el => { const r = E.ref(S, el.dataset.id); sheet('Nouveau relevé · ' + r.name, () => `<div class="grid2"><label class="f"><span>Prix (€)</span><input class="i" inputmode="decimal" id="rpP" value="${(E.lastPrice(r).normalPrice??E.lastPrice(r).price)}"></label><label class="f"><span>Type</span><select class="i" id="rpK"><option value="relevé">Relevé en magasin</option><option value="payé">Prix réellement payé</option></select></label><label class="f"><span>Date</span><input class="i" type="date" id="rpD" value="${E.today()}"></label><label class="f"><span>Magasin</span><input class="i" id="rpS" value="${esc(r.store)}"></label></div><button class="btn p w" style="margin-top:12px" id="rpGo">Enregistrer</button><p class="xs muted">Un relevé ne change pas la quantité en stock.</p>`, { mount: b => $('#rpGo', b).onclick = () => { const p = numv('rpP'); if (p == null) return; commit('Prix enregistré', () => E.recordPrice(S, r.id, p, val('rpK'), { date: val('rpD'), store: val('rpS') })); closeSheet(); } }); };
 ACT.editIng = el => { const i = E.ing(S, el.dataset.id); sheet('Fiche · ' + i.name, () => `<label class="f"><span>Nom</span><input class="i" id="eiN" value="${esc(i.name)}"></label><label class="f"><span>Synonymes (séparés par des virgules)</span><input class="i" id="eiS" value="${esc((i.syn || []).join(', '))}"></label>
  <div class="grid2"><label class="f"><span>Périssable (FEFO)</span><select class="i" id="eiP"><option value="0">Non</option><option value="1" ${i.perish ? 'selected' : ''}>Oui</option></select></label><label class="f"><span>Densité (g/ml)</span><input class="i" inputmode="decimal" id="eiD" value="${i.density || ''}"></label>${i.unit === 'pc' ? `<label class="f"><span>Poids moyen par pièce (g)</span><input class="i" inputmode="decimal" id="eiW" value="${i.pieceW || ''}"></label>` : ''}</div>
  <label class="f"><span>Caractéristiques (clé : valeur, une par ligne)</span><textarea class="i" id="eiT">${esc(Object.entries(i.tech || {}).map(([k, v]) => k + ' : ' + v).join('\n'))}</textarea></label>
@@ -316,7 +332,14 @@ ACT.copyList = () => { const rows = E.shopping(S).filter(r => r.missing > 0); co
 ACT.fabBase = () => sheet('Fabriquer une préparation', () => `<div class="list">${S.recipes.filter(r => r.base && !r.archived).map(r => `<button class="row" data-act="fabRecipe" data-id="${r.id}"><span class="t"><b>${esc(r.name)}</b><span>Lot de ${q(r.yield, 'g')}</span></span></button>`).join('')}</div>`);
 ACT.startProd = () => sheet('Commencer une production', () => { const its = []; for (const p of E.activeProjects(S)) for (const it of p.items) if (!it.done) its.push({ p, it }); return `<div class="list">${its.map(({ p, it }) => `<button class="row" data-act="fab" data-p="${p.id}" data-i="${it.id}"><span class="av">${ico('play')}</span><span class="t"><b>${esc(recName(it.recipeId))}</b><span>${esc(p.name)} · ${fdd(p.date)}</span></span></button>`).join('') || '<div class="empty">Aucune préparation en attente.</div>'}</div><button class="btn p w" style="margin-top:12px" data-act="fabChoose">${ico('play')} Une ou plusieurs recettes</button><button class="btn w" style="margin-top:8px" data-act="fabBase">Préparation de base pour le stock</button>`; });
 /* fabrication guidée : voir cook.js */
-ACT.fadj = el => { const id = el.dataset.id, ing = E.ing(S, id); sheet('Quantité réelle · ' + ing.name, () => `<label class="f"><span>Quantité utilisée (${ing.unit})</span><input class="i" inputmode="decimal" id="faQ" value="${E.r2(FAB.actual[id] ?? FAB.n.ing[id])}"></label><button class="btn p w" style="margin-top:12px" id="faGo">Valider</button>`, { mount: b => $('#faGo', b).onclick = () => { const v = numv('faQ'); if (v != null && v >= 0) FAB.actual[id] = v; closeSheet(); renderFab(); } }); };
+ACT.fadj=el=>{
+ const id=el.dataset.id,ing=E.ing(S,id), rows=FAB.per.map((n,i)=>({i,v:n.ing[id]})).filter(x=>x.v>0);
+ sheet('Pesées réelles · '+ing.name,()=>rows.map(({i,v})=>`<label class="f"><span>${esc(FAB.names[i])} (${ing.unit})</span><input class="i" inputmode="decimal" id="faQ${i}" value="${FAB.splits?.[id]?.[i]??(FAB.actual[id]??E.r2(v))* (rows.length===1?1:FAB.actual[id]!=null?v/FAB.n.ing[id]:1)}"></label>`).join('')+'<button class="btn p w" id="faGo">Valider les pesées</button>',{mount:b=>$('#faGo',b).onclick=()=>{
+ const weights={};let sum=0;
+ for(const {i} of rows){const raw=val('faQ'+i).trim(),v=Number(raw.replace(',','.'));if(!raw||!Number.isFinite(v)||v<0)return toast('Vérifie chaque quantité.');weights[i]=v;sum+=v;}
+ (FAB.splits ||= {})[id]=weights;FAB.actual[id]=sum;fabSave();closeSheet();renderFab();
+ }});
+};
 /* recherche universelle */
 ACT.search = () => sheet('Rechercher', () => `<input class="i" id="sr" placeholder="Produit, recette, projet, matériel…" autocomplete="off"><div id="srO" style="margin-top:12px"></div>`, { mount: b => { const i = $('#sr', b); setTimeout(() => i.focus(), 200); i.oninput = () => {
   const t = i.value.trim(), o = $('#srO', b); if (!t) { o.innerHTML = ''; return; }
@@ -411,7 +434,7 @@ ACT.importJson = async () => {
       { mount: m => $('#rsUndo', m).onclick = () => { S = JSON.parse(prev); save(); render(); closeSheet(); toast('Données précédentes rétablies'); } });
   } });
 };
-ACT.exportCsv = () => download('grameo-stocks-' + E.today() + '.csv', 'Produit;Catégorie;Stock;Unité;Réservé;Prix référence;Magasin\n' + S.ings.filter(i => i.id !== 'eau').map(i => { const r = E.favRef(S, i.id); return [i.name, i.cat, E.r2(E.stock(S, i.id)), i.unit, E.r2(E.reserved(S, i.id)), r && E.lastPrice(r) ? String(E.lastPrice(r).price).replace('.', ',') : '', r ? r.store : ''].join(';'); }).join('\n'), 'Stocks exportés');
+ACT.exportCsv = () => download('grameo-stocks-' + E.today() + '.csv', 'Produit;Catégorie;Stock;Unité;Réservé;Prix référence;Magasin\n' + S.ings.filter(i => i.id !== 'eau').map(i => { const r = E.favRef(S, i.id); return [i.name, i.cat, E.r2(E.stock(S, i.id)), i.unit, E.r2(E.reserved(S, i.id)), r && E.lastPrice(r) ? String((E.lastPrice(r).normalPrice??E.lastPrice(r).price)).replace('.', ',') : '', r ? r.store : ''].join(';'); }).join('\n'), 'Stocks exportés');
 ACT.resetDemo = () => ask('Tout effacer ?', 'Produits, recettes, projets et achats de ce navigateur seront supprimés. Exporte d’abord si tu veux les garder.', 'Tout effacer', () => { const keep = { name: S.settings.name, mode: S.settings.mode, onboarded: true }; deleteImages(Object.keys(S.imgs || {})).catch(() => { }); S = seedState(); Object.assign(S.settings, keep); save(); SCANS.length = 0; go('home'); toast('Graméo est vide'); }, true);
 
 /* ---- évènements ---- */
@@ -427,7 +450,7 @@ document.addEventListener('input', e => {
   if (d.sim) updSim(d.sim);
   if (d.calc) ({ q: updQuant, e: updEnergy, b: updBread, c: updConv, t: updTour, ch: updChoc })[d.calc]();
   if (d.pat) updPattern();
-  if (d.tl != null) { const l = PH.res.lines[+d.tl]; l[d.k] = d.k === 'sel' || d.k === 'newName' ? t.value : numv(t.id); if (d.k === 'sel') refreshSheet(); }
+  if (d.tl != null) { const l = PH.res.lines[+d.tl]; l[d.k] = d.k === 'sel' || d.k === 'unit' || d.k === 'newName' ? t.value : numv(t.id); if (d.k === 'sel'){const r=E.ref(S,t.value);if(r){l.unit=r.unit;l.size=r.size;}refreshSheet();} }
 });
 document.addEventListener('change', e => {
   const t = e.target, d = t.dataset;
@@ -455,7 +478,7 @@ $('#sheet').addEventListener('touchend', e => { if (sy0 != null && e.changedTouc
 const hot = window.claude && window.claude.hot;
 const start = d => { if (d && d.R) R = d.R; render(); };
 if (hot && hot.ready) { hot.ready(start); hot.snapshot && hot.snapshot(() => ({ R: { v: R.v, id: R.id, sub: R.sub } })); } else start(hot && hot.data || {});
-if (!S.settings.onboarded && !(S.recipes.length || S.ings.length || S.projects.length)) showOnboard();
+if (!S.settings.onboarded && !(S.recipes.length || S.ings.length || S.projects.length) && !(typeof LEGACY !== 'undefined' && !LEGACY && SPACE === 'local')) showOnboard(); // déconnecté d'un compte existant : pas d'accueil « première fois »
 ACT.replayOnb = () => showOnboard();
 (async () => {
   try { await migrateDataUrls(); const lim = S.settings.ticketMonths; if (lim) { const old = S.purchases.filter(p => p.photo && E.daysBetween(p.date, E.today()) > lim * 30.5); if (old.length) { const hs = old.map(p => p.photo); old.forEach(p => delete p.photo); await deleteImages(hs.filter(h => !usedImgRefs().includes(h))); save(); } } } catch (e) { }

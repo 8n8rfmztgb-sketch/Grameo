@@ -26,7 +26,7 @@ const E = (() => {
   /* ---- prix ---- */
   E.lastPrice = ref => ref && ref.prices.length ? ref.prices[ref.prices.length - 1] : null;
   E.lastPaid = ref => { for (let i = ref.prices.length - 1; i >= 0; i--) if (ref.prices[i].kind === 'payé') return ref.prices[i]; return null; };
-  E.unitPrice = ref => { const p = E.lastPrice(ref); return p && ref.size > 0 ? p.price / ref.size : null; };
+  E.unitPrice = ref => { const p = E.lastPrice(ref); return p && ref.size > 0 ? (p.normalPrice ?? p.price) / ref.size : null; };
   E.favRef = (S, ingId) => { const i = E.ing(S, ingId); const rs = E.refsOf(S, ingId); return rs.find(r => r.id === (i && i.fav)) || rs[0] || null; };
   E.ingUnitPrice = (S, ingId) => E.unitPrice(E.favRef(S, ingId));
   E.perKg = (ref, price) => ref.size > 0 ? price / ref.size * (ref.unit === 'pc' ? 1 : 1000) : null;
@@ -41,7 +41,7 @@ const E = (() => {
     };
   };
   E.recordPrice = (S, refId, price, kind = 'relevé', meta = {}) => {
-    const ref = E.ref(S, refId); if (!ref || !(price >= 0)) throw new Error('Prix invalide');
+    const ref = E.ref(S, refId); if (!ref || !Number.isFinite(price) || price < 0) throw new Error('Prix invalide');
     const e = { date: meta.date || E.today(), price: +price, kind, store: meta.store || ref.store || '', src: meta.src || 'saisie' };
     ref.prices.push(e); ref.confirmedAt = E.today(); return e;
   };
@@ -65,7 +65,7 @@ const E = (() => {
   };
   /* consommation FIFO (FEFO si périssable), jamais en négatif ; lots utilisés tracés */
   /* allergènes d’un lot au moment de sa consommation : référence du lot si renseignée, sinon ingrédient */
-  E.lotAlg = (S, l) => { const r = E.ref(S, l.refId), i = E.ing(S, l.ingId) || {}; return r && r.alg ? { alg: Object.assign({}, r.alg), doc: !!r.algDoc } : { alg: Object.assign({}, i.alg || {}), doc: !!i.algDoc }; };
+  E.lotAlg = (S, l) => { if(l.labelSnapshot)return l.labelSnapshot; const r = E.ref(S, l.refId), i = E.ing(S, l.ingId) || {}; return r && r.alg ? { alg: Object.assign({}, r.alg), doc: !!r.algDoc } : { alg: Object.assign({}, i.alg || {}), doc: !!i.algDoc }; };
   E.untracked = (S, ingId) => !!(E.ing(S, ingId) || {}).untracked; // ex. eau du robinet : jamais en stock, jamais manquante
   E.consume = (S, ingId, qty, meta = {}) => {
     if (E.untracked(S, ingId)) { const up = E.ingUnitPrice(S, ingId); return { taken: [], cost: up == null ? 0 : up * qty, short: 0, unknown: false }; }
@@ -90,11 +90,12 @@ const E = (() => {
   };
 
   /* ---- achats ---- */
-  E.buy = (S, refId, { packs = 1, total, date, store, dlc, loc, purchaseId, kind = 'payé', received, lotNo } = {}) => {
+  E.buy = (S, refId, { packs = 1, total, date, store, dlc, loc, purchaseId, kind = 'payé', received, lotNo, bulk=false } = {}) => {
     const ref = E.ref(S, refId); if (!ref) throw new Error('Référence inconnue');
-    const recv = received || packs; // ex. 2 achetés + 1 offert => packs 2, received 3
+    const recv = received ?? packs;
+    if((bulk ? !(Number.isFinite(packs)&&packs>0&&recv===packs) : !Number.isSafeInteger(packs)||packs<1||!Number.isSafeInteger(recv)||recv<packs)||!Number.isFinite(total)||total<0||!Number.isFinite(ref.size)||ref.size<=0||ref.unit!==E.ing(S,ref.ingId)?.unit) throw Error('Vérifie les paquets, le total et l’unité du produit.'); // ex. 2 achetés + 1 offert => packs 2, received 3
     const qty = recv * ref.size, unitCost = total / qty;
-    E.recordPrice(S, refId, total / recv, kind, { date, store, src: purchaseId ? 'ticket' : 'achat' });
+    E.recordPrice(S, refId, total / recv, kind, { date, store, src: purchaseId ? 'ticket' : 'achat' }).normalPrice = total / packs;
     const lot = E.addLot(S, { ingId: ref.ingId, refId, qty, unitCost, date, dlc, loc, purchaseId, lotNo });
     E.move(S, { type: 'achat', ingId: ref.ingId, qty, cost: total, note: ref.name, date: date || E.today(), lotId: lot.id });
     return lot;
@@ -113,7 +114,7 @@ const E = (() => {
     for (const ln of t.lines) {
       if (!ln.refId) continue;
       E.buy(S, ln.refId, { packs: ln.packs, received: ln.received, total: ln.total, date: t.date, store: t.store, purchaseId: p.id, dlc: ln.dlc, lotNo: ln.lotNo });
-      p.lines.push({ refId: ln.refId, packs: ln.packs, total: ln.total });
+      p.lines.push({ refId: ln.refId, packs: ln.packs, received:ln.received??ln.packs, total: ln.total });
     }
     S.purchases.push(p); return p;
   };
@@ -215,7 +216,7 @@ const E = (() => {
     let last = T;
     for (const e of list) {
       last = e.d; const n = e.x ? { ing: { [e.x.ingId]: e.x.qty }, preps: {}, errors: [] } : E.expand(sim, e.it.recipeId, e.it.factor, null, { prepAvail: E.prepAvail(sim, e.d) });
-      const P = per[e.p.id]; P.errors.push(...n.errors);
+      const P = per[e.p.id]; if(e.it) (P.byItem ||= {})[e.it.id]=n; P.errors.push(...n.errors);
       for (const [k, v] of Object.entries(n.preps)) { const c = E.consumePrep(sim, k, v, { today: e.d }); P.taken.push(...c.taken); P.preps[k] = (P.preps[k] || 0) + v; P.prepCost += c.cost; if (c.unknown && !P.prepUnknown.includes(k)) P.prepUnknown.push(k); }
       for (const [k, v] of Object.entries(n.ing)) {
         ing[k] = (ing[k] || 0) + v; P.ing[k] = (P.ing[k] || 0) + v; if (!first[k]) first[k] = e.d;
@@ -234,7 +235,7 @@ const E = (() => {
       const need = ing[id], missing = shortage[id] || 0, stock = E.stock(S, id), ref = E.favRef(S, id);
       let packs = 0, spend = 0, after = remaining[id];
       if (missing > 1e-9) {
-        if (ref && ref.size > 0) { packs = Math.ceil(missing / ref.size - 1e-9); const lp = E.lastPrice(ref); spend = lp ? packs * lp.price : null; after = remaining[id] + packs * ref.size - missing; }
+        if (ref && ref.size > 0) { packs = Math.ceil(missing / ref.size - 1e-9); const lp = E.lastPrice(ref); spend = lp ? packs * (lp.normalPrice ?? lp.price) : null; after = remaining[id] + packs * ref.size - missing; }
         else { spend = null; after = null; }
       }
       rows.push({ ingId: id, need, stock, covered: need - missing, missing, ref, packs, spend, after, date: first[id], by: Object.keys(per).filter(pid => per[pid].ing[id]) });

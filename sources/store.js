@@ -2,7 +2,7 @@
 const IMG = { db: null, url: new Map(), fmt: null };
 function idb() {
   return IMG.db || (IMG.db = new Promise((res, rej) => {
-    try { const r = indexedDB.open('grameo-img', 1); r.onupgradeneeded = () => r.result.createObjectStore('b'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); }
+    try { const r = indexedDB.open(LEGACY ? 'grameo-img' : 'grameo-img.v2.' + SPACE, 1); r.onupgradeneeded = () => r.result.createObjectStore('b'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); }
   }));
 }
 const idbDo = (mode, fn) => idb().then(db => new Promise((res, rej) => { const t = db.transaction('b', mode), st = t.objectStore('b'); const r = fn(st); t.oncomplete = () => res(r && 'result' in r ? r.result : undefined); t.onerror = () => rej(t.error); }));

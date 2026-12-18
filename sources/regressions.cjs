@@ -36,17 +36,31 @@ function calc(values){
 calc({});a.ok(out.innerHTML);for(const v of [{loss:100},{loss:18,lev:200},{lev:0,n:1.2}]){out.textContent='';calc(v);a.match(out.textContent,/Vérifie/);}
 console.log('OK · lots, lait, étiquette, réservations, QS, tickets, marchés et pain');
 async function sync(){
- let saved=[],db=new Map();
- const storage={getItem:k=>db.get(k),setItem:(k,v)=>db.set(k,v)};
+ // 1. saisie pendant un envoi : gardée puis renvoyée
+ let saved=[],db=new Map(),uid='A';
+ const storage={getItem:k=>k.startsWith('sb-')?(uid?JSON.stringify({user:{id:uid}}):null):db.get(k),setItem:(k,v)=>db.set(k,v),removeItem:k=>db.delete(k)};
  const src=read('sync.js').replace('\nsyncInit();','');
  const sb={rpc:async(_,q)=>{saved.push(q.p_data);if(saved.length===1)vm.runInContext("S.recipes.push('seconde');editVersion++",ctx);return {data:{ok:true,rev:saved.length}}}};
- const ctx=vm.createContext({window:{supabase:{createClient:()=>sb}},navigator:{onLine:true,userAgent:'test'},clearTimeout(){},setTimeout(){},ACT:{},localStorage:storage,console,S:{imgs:{},recipes:['première']},$:()=>null});
- vm.runInContext("const KEY='grameo.v1';let saveT,STORE_OK,editVersion=0;function setTimeout(f){} function uploadPhotos(){return {failed:0,missing:0}}"+';'+src.replace(/async function uploadPhotos[\s\S]*?\n}\n/,''),ctx);
+ const boot=read('app1.js').split('let S =')[0];
+ const ctx=vm.createContext({window:{supabase:{createClient:()=>sb}},navigator:{onLine:true,userAgent:'test'},clearTimeout(){},setTimeout(){},ACT:{},localStorage:storage,sessionStorage:storage,console,S:{imgs:{},recipes:['première']},$:()=>null,document:{body:{}},location:{reload(){}}});
+ vm.runInContext(boot+";let saveT,STORE_OK,editVersion=0;function setTimeout(f){} function uploadPhotos(){return {failed:0,missing:0}}"+';'+src.replace(/async function uploadPhotos[\s\S]*?\n}\n/,''),ctx);
  const run=code=>vm.runInContext(code,ctx);
+ a.equal(run('KEY'),'grameo.v1');
  await run("SY.user={id:'A'};SYM.uid='A';SY.sb=window.supabase.createClient();syncPush()");
  a.equal(run('SYM.dirty'),true);a.equal(saved[0].recipes.length,1);a.equal(run('SY.status'),'pending');
  await run('syncPush()');a.equal(saved[1].recipes.length,2);a.equal(run('SYM.dirty'),false);a.equal(run('SY.status'),'idle');
- console.log('OK · saisie pendant un envoi : gardée puis renvoyée');
+ // 2. autre compte sans rechargement : rien n'est envoyé dans son compte
+ await run("SY.user={id:'B'};syncPush()");a.equal(saved.length,2);
+ // 3. espaces au démarrage : A garde les clés d'origine, B et « déconnecté » ont les leurs
+ db.set('grameo.v1','{"donnees":"A"}');
+ const keyFor=u=>{uid=u;return JSON.parse(vm.runInNewContext(boot+';JSON.stringify([KEY,LEGACY])',{localStorage:storage}));};
+ a.deepEqual(keyFor('A'),['grameo.v1',true]);
+ a.deepEqual(keyFor('B'),['grameo.v2.B',false]);
+ a.deepEqual(keyFor(''),['grameo.v2.local',false]);
+ a.equal(db.get('grameo.v1'),'{"donnees":"A"}');
+ // 4. appareil jamais connecté : l'espace d'origine revient au premier compte (données envoyées à la première connexion)
+ db.delete('grameo.sync');a.deepEqual(keyFor(''),['grameo.v1',true]);a.deepEqual(keyFor('C'),['grameo.v1',true]);
+ console.log('OK · saisie pendant un envoi, espaces par compte sans migration, autre compte bloqué');
 }
 async function edge(){
  let handler,allowed=false,calls=0;

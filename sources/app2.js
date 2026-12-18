@@ -165,6 +165,9 @@ function projPlanning(p) {
   const tasks = [...p.tasks].sort(taskSort), days = [...new Set(tasks.map(t => t.day))].sort(), stale = p.items.length && p.planSig !== planSig(p);
   return `<div class="panel" style="padding:14px 16px"><div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap"><span><span class="muted sm">${p.event === 'Marché' ? 'Marché' : 'Livraison'}</span><br><b style="font-size:18px">${fdd(p.date)} à ${projTime(p)}</b></span><span class="btns"><button class="btn" data-act="editProject" data-id="${p.id}">${ico('edit')} Date et heure</button>${p.items.length ? `<button class="btn" data-act="replan" data-id="${p.id}">${ico('clock')} Recalculer</button>` : ''}</span></div>
    <p class="xs muted" style="margin:8px 0 0">Planning calculé à rebours depuis la livraison, d’après les étapes et les temps de repos de tes recettes. Touche le crayon d’une tâche pour la déplacer : elle gardera son heure.</p></div>
+  <button class="btn" data-act="planOven">Capacité du four</button>
+  <p class="xs muted">Horaires estimatifs. Vérifie les repos, les fournées et les horaires de nuit avant de démarrer.</p>
+  ${planWarnings(p).map(n=>`<div class="note a">${esc(n)}</div>`).join('')}
   ${stale ? `<div class="note a" style="margin-top:10px;display:flex;justify-content:space-between;gap:10px;align-items:center">Recettes ou date changées.<button class="btn" data-act="replan" data-id="${p.id}">Recalculer</button></div>` : ''}
   ${!p.items.length ? '<div class="note" style="margin-top:10px">Ajoute des recettes au projet : le planning se calcule tout seul.</div>' : ''}
   ${days.map(d => `<div class="sec"><h2 style="font-size:17px">${fdd(d)}</h2><span class="muted sm">${rel(d)}</span></div><div class="list">${tasks.filter(t => t.day === d).map(t => taskRow(p, t)).join('')}</div>`).join('') || '<div class="empty">Aucune tâche.</div>'}

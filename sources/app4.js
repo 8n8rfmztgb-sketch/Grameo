@@ -75,7 +75,7 @@ function localAssistant(t) {
     const rs = E.refsOf(S, ing.id).map(r => [r, perKgOf(r)]).sort((a, b) => a[1] - b[1]);
     return `${ing.name}, d’après tes relevés :\n` + rs.map(([r, k]) => `• ${r.store} · ${r.name} : ${eur(k)}${perUnitLabel(ing.unit)} (relevé ${fd(E.lastPrice(r).date)})`).join('\n') + '\nCe ne sont pas des prix en direct.';
   }
-  if (/courses/.test(n)) { const rows = E.shopping(S).filter(r => r.missing > 0); return rows.length ? `À acheter pour tes projets (${eur(rows.reduce((a, r) => a + (r.spend || 0), 0))}) :\n` + rows.map(r => `• ${r.packs} × ${r.ref.name} (${r.ref.store})`).join('\n') + '\nLa liste interactive est dans Projets › Courses.' : 'Tes stocks couvrent tous tes projets.'; }
+  if (/courses/.test(n)) { const rows = E.shopping(S).filter(r => r.missing > 0); return rows.length ? `À acheter pour tes projets (${eur(rows.some(r=>r.spend==null)?null:rows.reduce((a,r)=>a+r.spend,0))}) :\n` + rows.map(r => `• ${r.packs} × ${r.ref.name} (${r.ref.store})`).join('\n') + '\nLa liste interactive est dans Projets › Courses.' : 'Tes stocks couvrent tous tes projets.'; }
   if (/demain|organise|aujourd/.test(n)) {
     const d = /aujourd/.test(n) ? E.today() : E.addDays(E.today(), 1); const ts = []; for (const p of E.activeProjects(S)) for (const t of p.tasks) if (t.day === d && !t.done) ts.push(`• ${t.t} (${p.name})`);
     return ts.length ? `${fdl(d)} :\n${ts.join('\n')}` : `Rien de prévu ${/aujourd/.test(n) ? 'aujourd’hui' : 'demain'}. Le prochain projet est « ${(E.activeProjects(S)[0] || {}).name || '—'} ».`;
@@ -85,7 +85,7 @@ function localAssistant(t) {
 }
 function applyAct(a, k) {
   if (k === 'no') { a.status = 'annulé'; return; }
-  if (a.kind === 'buy') { const ref = E.ref(S, a.refId), ing = E.ing(S, ref.ingId); const total = k === 'unit' ? a.price * a.qty / (ing.unit === 'pc' ? 1 : 1000) : a.price; E.buy(S, a.refId, { packs: a.qty / ref.size, total }); }
+  if (a.kind === 'buy') { const ref = E.ref(S, a.refId), ing = E.ing(S, ref.ingId); const total = k === 'unit' ? a.price * a.qty / (ing.unit === 'pc' ? 1 : 1000) : a.price; E.buy(S, a.refId, { packs: a.qty / ref.size, bulk:ing.unit!=="pc", total }); }
   if (a.kind === 'zero') E.correct(S, a.ingId, 0, 'produit terminé');
   if (a.kind === 'use') { const c = E.consume(S, a.ingId, a.qty, { type: 'utilisation perso' }); if (c.short) toast('Stock insuffisant : ' + q(c.short, E.ing(S, a.ingId).unit) + ' signalés comme manquants.'); }
   if (a.kind === 'set') E.correct(S, a.ingId, a.qty, 'déclaration assistant');
@@ -175,9 +175,9 @@ const DEMO = {
   vanille: { name: 'Gousses de vanille Bourbon ×2', brand: 'Vahiné', size: 2, unit: 'pc', price: 4.95, kgShown: null, store: 'E.Leclerc', barcode: null, promo: '−20 % sur le 2e', composition: null, allergens: [], traces: [], unsure: ['barcode', 'composition', 'kgShown'] }
 };
 function matchRef(d) {
-  if (d.barcode) { const r = S.refs.find(x => x.barcode && x.barcode === d.barcode); if (r) return r; }
-  const ing = E.findIng(S, d.name)[0]; if (!ing) return null;
-  return E.refsOf(S, ing.id).find(r => E.norm(r.store) === E.norm(d.store) && Math.abs(r.size - d.size) < 1e-6) || null;
+  const matches=S.refs.filter(r=>!r.archived && (d.barcode ? String(r.barcode||'')===String(d.barcode) :
+    d.name && E.norm(r.name)===E.norm(d.name) && E.norm(r.brand||'')===E.norm(d.brand||'') && E.norm(r.store||'')===E.norm(d.store||'') && r.unit===d.unit && r.size===d.size));
+  return matches.length===1 ? matches[0] : null;
 }
 function addScan(d, flags) {
   const ref = matchRef(d), prev = ref ? E.lastPrice(ref) : null;
@@ -342,16 +342,34 @@ document.addEventListener('change', e => { const t = e.target; if (!t || !t.id) 
   if (t.id === 'pdI' && t.value === 'all') { t.innerHTML = pickOptions([...S.ings].sort(byFr), '', t.dataset.fam, t.dataset.new, true); t.value = ''; } });
 function readProductForm() {
   const d = Object.assign({}, PH.res, { name: val('pdN').trim(), brand: val('pdB').trim(), store: val('pdS').trim(), size: numv('pdQ'), unit: val('pdU'), price: numv('pdP'), kgShown: $('#pdK') && $('#pdK').dataset.manual ? numv('pdK') : null, barcode: val('pdC').trim() || null, promo: val('pdPr').trim(), composition: val('pdCo').trim() });
-  if (!d.name || !(d.size > 0) || !(d.price >= 0)) throw new Error('Nom, contenance et prix sont nécessaires.');
+  if (!/^\d+(?:[.,]\d{1,2})?$/.test(val('pdP').trim()) || !/^\d+(?:[.,]\d+)?$/.test(val('pdQ').trim()) || !d.name || !(d.size > 0) || !Number.isFinite(d.price) || d.price < 0 || !Number.isFinite(d.size)) throw new Error('Nom, contenance et prix sont nécessaires.');
   return d;
 }
 function saveProduct(d, ingId) {
   let ref = matchRef(d);
+  if(!ref && d.barcode && S.refs.some(x=>x.barcode===d.barcode))throw Error('Code-barres déjà utilisé. Vérifie les références archivées ou en double.');
+  if(ref && (ref.unit!==d.unit || ref.size!==d.size)) throw Error('Conditionnement différent pour ce code-barres. Vérifie la fiche.');
+  const fresh=!ref, before=ref?.composition||'';
   if (!ref) {
-    if (!ingId) { const ni = ensureIng(prodBaseName(d.name), d.unit); ingId = ni.id; for (const a of d.allergens) ni.alg[a] = 'P'; for (const a of d.traces) if (!ni.alg[a]) ni.alg[a] = 'T'; if (d.composition) ni.algDoc = true; }
+    if (!ingId) { const ni = ensureIng(prodBaseName(d.name), d.unit); ingId = ni.id; }
     ref = { id: E.uid('r'), ingId, name: d.name, brand: d.brand || '', store: d.store || '', size: d.size, unit: E.ing(S, ingId).unit, barcode: d.barcode || '', tag: '', prices: [], confirmedAt: '', composition: d.composition || '', promo: d.promo || '' };
     S.refs.push(ref); const ing = E.ing(S, ingId); if (!ing.fav) ing.fav = ref.id;
   } else { if (d.barcode && !ref.barcode) ref.barcode = d.barcode; if (d.composition) ref.composition = d.composition; }
+  const ing=E.ing(S,ref.ingId);
+  if(!ing||ing.unit!==d.unit) throw Error('Unité incompatible avec cet ingrédient.');
+  if(fresh || (d.composition && d.composition!==before) || d.allergens?.length || d.traces?.length){
+    const alg={...ing.alg,...ref.alg};
+    for(const [a] of E.ALG){
+      if(d.allergens?.includes(a)||ing.alg?.[a]==='P')alg[a]='P';
+      if(d.traces?.includes(a)&&!alg[a])alg[a]='T';
+    }
+    if(fresh || before!==ref.composition || JSON.stringify(alg)!==JSON.stringify(ref.alg)){
+      if(!fresh&&d.composition&&before!==d.composition)for(const lot of S.lots.filter(l=>l.refId===ref.id&&l.qty>0&&!l.labelSnapshot))lot.labelSnapshot=E.lotAlg(S,lot);
+      if(!fresh)(ref.labelHistory ||= []).push({date:E.today(),composition:before,alg:ref.alg||ing.alg,doc:!!ref.algDoc});
+      ref.alg=alg;ref.algDoc=false;
+      toast('Vérifie les allergènes de la référence sur l’emballage.');
+    }
+  }
   return ref;
 }
 
@@ -363,7 +381,8 @@ function prepTicket(t) {
     if (l.sel !== undefined) return;
     const ing = E.findIng(S, l.label.replace(/\b(mr|barq|liq)\b/gi, ' ').replace(/\d\S*/g, ' ').replace(/\bx\b/gi, ' '))[0], sz = parseSize(l.label);
     l.ingId = ing ? ing.id : ''; const refs = ing ? E.refsOf(S, ing.id) : [];
-    const same = refs.find(r => E.norm(r.store) === E.norm(t.store || '') && (!sz || Math.abs(r.size - sz.size) < 1e-6));
+    const matches=refs.filter(r=>E.norm(r.store)===E.norm(t.store||'')&&sz&&r.unit===sz.unit&&r.size===sz.size);
+    const same=matches.length===1?matches[0]:null;
     l.sel = same ? same.id : ing ? 'new' : 'newing'; l.size = sz ? sz.size : (same ? same.size : 1); l.unit = sz ? sz.unit : ing ? ing.unit : 'pc';
     if (!ing) { const k = baseMatch(l.label.replace(/\d\S*/g, ' '), true); if (k) { l.newName = BASE_ING[k][0]; if (!sz) l.unit = BASE_ING[k][2]; } }
   });
@@ -377,7 +396,10 @@ function ticketReview() {
   ${dup === 'identique' ? '<div class="note r" style="margin-top:10px"><b>Ticket déjà importé</b> : même magasin, même date, même total. L’import est bloqué pour éviter une double entrée en stock.</div>' : dup === 'rapproche' ? '<div class="note a" style="margin-top:10px">Un achat saisi à la main existe à cette date pour ce montant. Vérifie qu’il ne s’agit pas du même avant de confirmer.</div>' : ''}
   ${t.lines.map((l, i) => { const ing = E.ing(S, l.ingId); return `<div class="panel" style="padding:12px;margin-top:10px;box-shadow:none;border:1px solid var(--ln)"><div style="display:flex;justify-content:space-between;gap:8px"><b class="sm">${esc(l.label)}</b><b class="num">${eur(l.total)}</b></div>${l.discount ? `<span class="chip g">remise ${eur(l.discount)} déduite</span>` : ''}
    <label class="f"><span>Correspondance</span><select class="i" id="tl${i}s" data-tl="${i}" data-k="sel">${ing ? E.refsOf(S, ing.id).map(r => `<option value="${r.id}" ${l.sel === r.id ? 'selected' : ''}>${esc(r.name)} · ${esc(r.store)}</option>`).join('') + `<option value="new" ${l.sel === 'new' ? 'selected' : ''}>+ Référence ${esc(t.store || '')} (${esc(ing.name)})</option>` : ''}<option value="newing" ${l.sel === 'newing' ? 'selected' : ''}>+ Nouveau produit</option><option value="skip" ${l.sel === 'skip' ? 'selected' : ''}>Ignorer (non alimentaire)</option></select></label>
-   <div class="grid2"><label class="f"><span>Paquets reçus</span><input class="i" inputmode="numeric" id="tl${i}q" value="${l.received || l.qty}" data-tl="${i}" data-k="received"></label><label class="f"><span>Contenance</span><input class="i" inputmode="decimal" id="tl${i}z" value="${l.size}" data-tl="${i}" data-k="size"></label></div>
+   <div class="grid2"><label class="f"><span>Paquets payés</span><input class="i" inputmode="numeric" id="tl${i}p" value="${esc(String(l.qty??1))}" data-tl="${i}" data-k="qty"></label>
+   <label class="f"><span>Total net (€)</span><input class="i" inputmode="decimal" id="tl${i}t" value="${esc(String(l.total??''))}" data-tl="${i}" data-k="total"></label></div>
+   <div class="grid2"><label class="f"><span>Paquets reçus</span><input class="i" inputmode="numeric" id="tl${i}q" value="${esc(String(l.received??l.qty??1))}" data-tl="${i}" data-k="received"></label><label class="f"><span>Contenance</span><input class="i" inputmode="decimal" id="tl${i}z" value="${esc(String(l.size??1))}" data-tl="${i}" data-k="size"></label></div>
+   <label class="f"><span>Unité</span><select class="i" data-tl="${i}" data-k="unit">${['g','ml','pc'].map(u=>`<option ${u===l.unit?'selected':''}>${u}</option>`).join('')}</select></label>
    ${l.sel === 'newing' ? `<label class="f"><span>Nom de l’ingrédient</span><input class="i" id="tl${i}n" value="${esc(l.newName || l.label.toLowerCase().replace(/^./, c => c.toUpperCase()))}" data-tl="${i}" data-k="newName"></label>` : ''}</div>`; }).join('')}
   <button class="btn s w" style="margin-top:14px" data-act="tkConfirm" ${dup === 'identique' ? 'disabled' : ''}>Confirmer : achat, lots et prix payés</button>
   <p class="xs muted">Offre « 2 achetés, 1 offert » : indique 3 paquets reçus, le prix net est réparti sur la quantité réellement reçue.</p>`;

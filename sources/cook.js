@@ -2,12 +2,12 @@
    1. Préparer : quantités, parts ou dimensions de chaque recette (une ou plusieurs, mélangées), pesées.
    2. Étapes une par une, validées au fur et à mesure.
    3. Valider : le stock est déduit une seule fois par recette.
-   Plusieurs recettes : les étapes de même nom (« Biscuit », « Montage »…) sont regroupées dans l'ordre de chaque recette ;
+   Plusieurs recettes : les étapes de même titre (« Biscuit », « Cuisson », « Montage »…) sont regroupées dans l'ordre de chaque recette ;
    dans une étape commune, les phrases identiques sont données une fois, les différences sont attribuées à leur recette.
    La progression est gardée sur l'appareil : on peut fermer l'appli et reprendre. */
 let FAB = null, wake = null, tick = null;
-const FABK = 'grameo.fabrication', FAB_COL = ['var(--go)', 'var(--sa)', 'var(--am)', 'var(--rd)', 'var(--nv)'];
-const fabSave = () => { try { if (!FAB) localStorage.removeItem(FABK); else localStorage.setItem(FABK, JSON.stringify({ parts: FAB.parts, phase: FAB.phase, step: FAB.step, done: FAB.done, sub: FAB.sub, ck: FAB.ck, actual: FAB.actual, started: FAB.started })); } catch (e) { } };
+const FABK = spaceKey('grameo.fabrication'), FAB_COL = ['var(--go)', 'var(--sa)', 'var(--am)', 'var(--rd)', 'var(--nv)'];
+const fabSave = () => { try { if (!FAB) localStorage.removeItem(FABK); else localStorage.setItem(FABK, JSON.stringify({ parts: FAB.parts, phase: FAB.phase, step: FAB.step, done: FAB.done, sub: FAB.sub, ck: FAB.ck, actual: FAB.actual, started: FAB.started, splits:FAB.splits, signature:FAB.signature })); return true; } catch (e) { toast('Progression non sauvegardée. Garde cet écran ouvert.');return false; } };
 const fabSaved = () => { try { const o = JSON.parse(localStorage.getItem(FABK) || 'null'); return o && Array.isArray(o.parts) && o.parts.length ? o : null; } catch (e) { return null; } };
 
 /* ---- étapes : titre, découpage en phrases, fusion ---- */
@@ -16,9 +16,15 @@ function stepSplit(t) {
   return l1 && l1.length <= 60 && !/[.!?:;]$/.test(l1) ? { head: l1, body: t.slice(i + 1).trim() } : { head: '', body: t };
 }
 const sentences = t => String(t || '').replace(/([.!?])\s+(?=[A-ZÀÂÄÉÈÊËÎÏÔÖÛÜÇŒ0-9«(])/g, '$1\n').split(/\n+/).map(s => s.trim()).filter(Boolean);
+// étapes de même titre = même étape ; les textes différents restent attribués à leur recette
 function partSteps(p, ni, part) {
+  const remaining={...ni.preps};
   const out = [], add = (rid, f, depth) => { const x = E.rec(S, rid); if (!x) return;
-    for (const l of x.lines) if (l.type === 'r' && !(ni.preps[l.id] >= l.qty * f - 1e-6) && depth < 4 && E.rec(S, l.id)) add(l.id, l.qty * f / (E.effYield(E.rec(S, l.id)) || E.rec(S, l.id).yield || 1), depth + 1);
+    for(const l of x.lines) if(l.type==='r' && depth<4 && E.rec(S,l.id)){
+      const need=l.qty*f,take=Math.min(remaining[l.id]||0,need);
+      remaining[l.id]=(remaining[l.id]||0)-take;
+      if(need-take>1e-6)add(l.id,(need-take)/(E.effYield(E.rec(S,l.id))||E.rec(S,l.id).yield||1),depth+1);
+    }
     for (const s of x.steps || []) { const sp = stepSplit(s.t), sub = depth ? x.name : ''; out.push({ part, rid, sub, head: sp.head, body: sp.body, t: s.t, min: s.min || 0, img: s.img, key: E.norm(sub + '|' + (sp.head || sp.body)) }); }
   };
   add(p.recipeId, p.factor, 0); return out;
@@ -57,6 +63,21 @@ function stepBlocks(items) {
 /* ---- calcul de la fabrication (une ou plusieurs recettes) ---- */
 function partFactor(p) { if (p.kind === 'item') { const pr = P(p.projectId), it = pr && pr.items.find(i => i.id === p.itemId); return it ? it.factor : p.factor; } return p.factor; }
 function shortNames(names) { if (names.length < 2) return names; let k = 0; const a = names[0]; while (k < a.length && names.every(x => x[k] === a[k])) k++; while (k && !/[\s•·:,-]/.test(a[k - 1])) k--; return names.map(x => (x.slice(k).replace(/^[\s•·:,-]+/, '') || x)); }
+function fabSignature(f){
+  const seen=new Set(),recipes=[];
+  function walk(id){
+    if(seen.has(id))return;seen.add(id);
+    const r=E.rec(S,id);if(!r)return;
+    recipes.push([id,r.lines,r.steps,r.yield,r.loss,E.effYield(r)]);
+    for(const l of r.lines)if(l.type==='r')walk(l.id);
+  }
+  f.parts.forEach(p=>walk(p.recipeId));
+  return JSON.stringify([recipes,f.parts.map(p=>[p.recipeId,partFactor(p),p.kind==='item'?P(p.projectId)?.items.find(x=>x.id===p.itemId)?.done:null])]);
+}
+function resetWeights(){
+  if((Object.keys(FAB.actual).length||Object.values(FAB.ck).some(Boolean)||Object.keys(FAB.done).length)&&!confirm('Modifier la fabrication efface les pesées et les étapes cochées. Continuer ?'))return false;
+  Object.assign(FAB,{actual:{},splits:{},ck:{},done:{},sub:{},step:0,signature:null,phase:'prep'});return true;
+}
 function fabCalc() {
   const f = FAB, avail = E.prepAvail(S), n = { ing: {}, preps: {}, errors: [] }; f.per = [];
   f.parts = f.parts.filter(p => E.rec(S, p.recipeId));
@@ -73,6 +94,7 @@ function fabCalc() {
 
 /* ---- démarrer, reprendre, quitter ---- */
 function startFab(o) {
+  if(fabSaved()&&!confirm('Remplacer la fabrication en attente ? Sa progression sera perdue.'))return;
   closeSheet();
   const parts = o.parts || [o.kind === 'item' ? { kind: 'item', projectId: o.projectId, itemId: o.itemId, recipeId: P(o.projectId).items.find(i => i.id === o.itemId).recipeId, factor: 1 } : { kind: o.kind, recipeId: o.recipeId, factor: o.factor || 1 }];
   FAB = { parts, phase: 'prep', step: 0, done: {}, sub: {}, ck: {}, actual: {}, started: new Date().toISOString() };
@@ -86,15 +108,16 @@ function openFab() {
 function fabEnd() { FAB = null; fabSave(); try { wake && wake.release(); } catch (e) { } wake = null; renderFab(); render(); }
 ACT.fabClose = () => {
   const f = FAB; if (!f) return;
-  const progress = f.phase !== 'prep' || Object.keys(f.done).length || Object.values(f.ck).some(Boolean);
+  const progress = Object.keys(f.actual).length || f.phase !== 'prep' || Object.keys(f.done).length || Object.values(f.ck).some(Boolean);
   if (!progress) return fabEnd();
   sheet('Quitter la fabrication ?', () => `<p class="muted">Ta progression est gardée sur cet appareil : tu pourras reprendre à l’étape ${f.step + 1} depuis l’accueil.</p>
    <div class="btns" style="margin-top:12px"><button class="btn p" data-act="fabLater">Reprendre plus tard</button><button class="btn" data-act="sclose">Continuer</button></div>
    <button class="btn w" style="margin-top:14px;color:var(--rd)" data-act="fabDrop">Abandonner cette fabrication</button><p class="xs muted">Abandonner ne déduit rien du stock.</p>`);
 };
-ACT.fabLater = () => { closeSheet(); fabSave(); const el = $('#fabv'); if (el) el.remove(); FAB = null; try { wake && wake.release(); } catch (e) { } wake = null; render(); toast('Fabrication gardée : reprends-la depuis l’accueil.'); };
+ACT.fabRestart=()=>{if(resetWeights())renderFab(true)};
+ACT.fabLater = () => { if(!fabSave())return;closeSheet(); const el = $('#fabv'); if (el) el.remove(); FAB = null; try { wake && wake.release(); } catch (e) { } wake = null; render(); toast('Fabrication gardée : reprends-la depuis l’accueil.'); };
 ACT.fabDrop = () => { closeSheet(); fabEnd(); toast('Fabrication abandonnée, stock inchangé.'); };
-ACT.fabResume = () => { const o = fabSaved(); if (!o) return toast('Aucune fabrication en cours.'); FAB = Object.assign({ done: {}, sub: {}, ck: {}, actual: {} }, o); if (!FAB.parts.every(p => E.rec(S, p.recipeId))) { FAB = null; fabSave(); return toast('Une des recettes n’existe plus : fabrication annulée.'); } openFab(); };
+ACT.fabResume = () => { const o = fabSaved(); if (!o) return toast('Aucune fabrication en cours.'); FAB = Object.assign({ done: {}, sub: {}, ck: {}, actual: {} }, o); if (!FAB.parts.every(p => E.rec(S, p.recipeId))) { FAB = null; return toast("Recette introuvable. Progression conservée."); } openFab(); };
 ACT.fabForget = () => ask('Abandonner la fabrication en cours ?', 'Rien n’est déduit du stock.', 'Abandonner', () => { localStorage.removeItem(FABK); render(); }, true);
 /* bandeau « reprendre » sur l'accueil */
 if (typeof VIEWS !== 'undefined' && VIEWS.home) { const homeV = VIEWS.home; VIEWS.home = () => { const o = !FAB && fabSaved(); let b = '';
@@ -119,7 +142,7 @@ ACT.fabChoose = el => {
     go.onclick = () => {
       const parts = FCH.sel.map(s => { const [k, a, c] = s.split(':'); return k === 'item' ? { kind: 'item', projectId: a, itemId: c, recipeId: P(a).items.find(i => i.id === c).recipeId, factor: 1 } : { kind: k, recipeId: a, factor: 1 }; });
       if ((adding || parts.length > 1) && parts.some(p => p.kind === 'base')) return toast('Une préparation de base pour le stock se fait seule : décoche-la ou fais-la à part.');
-      if (adding) { FAB.parts.push(...parts); closeSheet(); FAB.done = {}; FAB.sub = {}; fabSave(); renderFab(); toast('Recettes mélangées : quantités additionnées, étapes regroupées.'); }
+      if (adding) { if(!resetWeights())return; FAB.parts.push(...parts); closeSheet(); FAB.done = {}; FAB.sub = {}; fabSave(); renderFab(); toast('Recettes mélangées : quantités additionnées, étapes regroupées.'); }
       else startFab({ parts });
     };
   } });
@@ -128,8 +151,8 @@ ACT.fabChoose = el => {
 /* ---- actions ---- */
 ACT.fabRecipe = el => { const r = E.rec(S, el.dataset.id); startFab({ kind: r.base ? 'base' : 'free', recipeId: r.id, factor: (typeof RF !== 'undefined' && RF[r.id]) || 1 }); };
 ACT.fab = el => startFab({ kind: 'item', projectId: el.dataset.p, itemId: el.dataset.i });
-ACT.fabScale = el => { const i = +el.dataset.i, p = FAB.parts[i]; scaleSheet(p.recipeId, p.factor, f => { p.factor = f; FAB.done = {}; FAB.sub = {}; fabSave(); renderFab(); }); };
-ACT.fabRm = el => { FAB.parts.splice(+el.dataset.i, 1); FAB.done = {}; FAB.sub = {}; FAB.step = 0; fabSave(); renderFab(); };
+ACT.fabScale = el => { const i = +el.dataset.i, p = FAB.parts[i]; scaleSheet(p.recipeId, p.factor, f => { if(!resetWeights())return; p.factor = f; FAB.done = {}; FAB.sub = {}; fabSave(); renderFab(); }); };
+ACT.fabRm = el => { if(!resetWeights())return; FAB.parts.splice(+el.dataset.i, 1); FAB.done = {}; FAB.sub = {}; FAB.step = 0; fabSave(); renderFab(); };
 ACT.fck = el => { FAB.ck[el.dataset.id] = !FAB.ck[el.dataset.id]; fabSave(); renderFab(); };
 ACT.fabSteps = () => { FAB.phase = FAB.steps.length ? 'steps' : 'end'; FAB.step = FAB.steps.findIndex((g, i) => !FAB.done[i]); if (FAB.step < 0) FAB.step = 0; fabSave(); renderFab(true); };
 ACT.fabPrep = () => { FAB.phase = 'prep'; fabSave(); renderFab(true); };
@@ -145,11 +168,17 @@ ACT.fabEndNow = () => { FAB.phase = 'end'; fabSave(); renderFab(true); };
 
 /* ---- validation : déduction du stock, une fois par recette, tout ou rien ---- */
 function runFab(f, provisional) {
+  if(f.signature && f.signature!==fabSignature(f))throw Error('Recette modifiée. Reprends la fabrication.');
+  const available=E.prepAvail(S);
+  for(const [i,p] of f.parts.entries()){
+    const n=E.expand(S,p.recipeId,p.factor,null,p.kind==='base'?{}:{prepAvail:available});
+    if(JSON.stringify(n.preps)!==JSON.stringify(f.per[i].preps))throw Error('Stock de préparations modifié. Revois les pesées.');
+  }
   const total = f.n.ing, prev = JSON.stringify(S), out = [];
   try {
     for (let i = 0; i < f.parts.length; i++) {
       const p = f.parts[i], need = f.per[i].ing, actual = {};
-      for (const id in f.actual) if (need[id] > 0 && total[id] > 0) actual[id] = f.actual[id] * need[id] / total[id];
+      for (const id in f.actual) if (need[id] > 0 && total[id] > 0) actual[id] = f.splits?.[id]?.[i] ?? (f.actual[id] * need[id] / total[id]);
       const opt = { actual, provisional };
       if (p.kind === 'item') out.push(E.produceItem(S, p.projectId, p.itemId, opt));
       else if (p.kind === 'base') { E.produceBase(S, p.recipeId, p.factor, Object.assign(opt, { produced: numv('fbQ'), dlc: val('fbD'), loc: val('fbL') })); out.push(S.productions[S.productions.length - 1]); }
@@ -161,9 +190,9 @@ function runFab(f, provisional) {
   return { id: last.id, ids: out.map(x => x.id), status: out.some(x => x.status === 'à régulariser') ? 'à régulariser' : 'validée', costKnown: out.every(x => x.costKnown), cost: out.reduce((a, x) => a + (x.cost || 0), 0), pending: [].concat(...out.map(x => x.pending || [])) };
 }
 function doFab(provisional) {
-  const f = FAB; if (!f) return; let res;
+  const f = FAB; if (!f) return; let res; const before=JSON.stringify(S);
   try { res = runFab(f, provisional); } catch (e) { if (e.check) return shortSheet(f, e.check); return toast(e.message); }
-  f.parts.forEach(p => { const r = E.rec(S, p.recipeId); if (r) r.used = E.today(); }); save(); closeSheet();
+  f.parts.forEach(p => { const r = E.rec(S, p.recipeId); if (r) r.used = E.today(); }); save(); if(!flushLocal()){S=JSON.parse(before);return toast('Stockage saturé. Fabrication non validée.');} syncDirty(); closeSheet();
   FAB = null; fabSave(); try { wake && wake.release(); } catch (e) { } wake = null; renderFab(); render();
   sheet(res.status === 'à régulariser' ? 'Fabrication à régulariser' : 'Fabrication validée', () => `<div class="kpis"><div class="kpi"><b>${eur(f.est)}</b><span>Coût prévu</span></div><div class="kpi"><b>${res.costKnown ? eur(res.cost) : '—'}</b><span>${res.costKnown ? 'Coût réel (lots)' : 'Coût non définitif'}</span></div></div>
    ${f.parts.length > 1 ? `<div class="note g" style="margin-top:10px">${f.parts.length} recettes enregistrées, chacune avec ses propres lots.</div>` : ''}
@@ -187,6 +216,11 @@ const FAB_CSS = `<style>#fabv{position:fixed;inset:0;z-index:40;background:var(-
 .fall .n{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font:600 13px system-ui;background:var(--fl);flex:none}.fall.ok .n{background:var(--sa);color:#fff}</style>`;
 function renderFab(top) {
   const el = $('#fabv'); if (!FAB) { el && el.remove(); return; }
+  const sig=fabSignature(FAB);
+  if(FAB.signature && sig!==FAB.signature){
+    el.innerHTML=FAB_CSS+'<div class="w"><p>Recette ou commande modifiée depuis le début. Déduction suspendue pour éviter une erreur.</p><button class="btn" data-act="fabLater">Garder en attente</button><button class="btn" data-act="fabRestart">Recalculer et reprendre au début</button><button class="btn" data-act="fabDrop">Abandonner</button></div>';return;
+  }
+  FAB.signature=sig;
   fabCalc(); const f = FAB; if (!f.parts.length) return fabEnd();
   const N = f.steps.length, nd = Object.keys(f.done).filter(k => f.done[k] && +k < N).length, mix = f.parts.length > 1;
   const dot = i => mix ? `<span class="fdot" style="background:${FAB_COL[i % FAB_COL.length]}"></span>` : '';
@@ -205,7 +239,7 @@ function renderFab(top) {
     ${f.n.errors.length ? `<div class="note r" style="margin-top:10px">${f.n.errors.map(esc).join('<br>')}</div>` : ''}
     ${Object.keys(f.n.preps).length ? `<div class="note g" style="margin-top:10px">Depuis ton stock : ${Object.keys(f.n.preps).map(id => recName(id) + ' ' + q(f.n.preps[id], 'g')).join(', ')}. Leurs ingrédients ne sont pas redéduits.</div>` : ''}
     <div class="sec"><h2>Pesées${mix ? ' (total)' : ''}</h2><span class="muted sm">${done}/${ids.length}</span></div>
-    <div class="list">${ids.map(id => { const ing = E.ing(S, id), v = f.actual[id] ?? f.n.ing[id], st = E.stock(S, id), parts = mix ? f.per.map((ni, i) => ni.ing[id] ? dot(i) + q(ni.ing[id], ing.unit) : '').filter(Boolean).join(' · ') : ''; return `<div class="fing ${f.ck[id] ? 'on' : ''}"><button class="ck ${f.ck[id] ? 'on' : ''}" style="border:2px solid var(--ln);cursor:pointer" data-act="fck" data-id="${id}" aria-label="Pesé : ${esc(ing.name)}">${ico('check', 3)}</button><span class="nm"><b style="font-size:16.5px">${esc(ing.name)}</b><br><span class="xs muted">${parts ? parts + '<br>' : ''}stock ${q(st, ing.unit)}${st < v ? ' · <span style="color:var(--rd)">insuffisant</span>' : ''}</span></span><span style="text-align:right"><span class="big">${q(v, ing.unit)}</span><br><button class="lnk xs" data-act="fadj" data-id="${id}">quantité réelle</button></span></div>`; }).join('')}</div>
+    <div class="list">${ids.map(id => { const ing = E.ing(S, id), v = f.actual[id] ?? f.n.ing[id], st = E.stock(S, id), parts = mix ? f.per.map((ni, i) => ni.ing[id] ? dot(i) + q(f.splits?.[id]?.[i]??ni.ing[id], ing.unit) : '').filter(Boolean).join(' · ') : ''; return `<div class="fing ${f.ck[id] ? 'on' : ''}"><button class="ck ${f.ck[id] ? 'on' : ''}" style="border:2px solid var(--ln);cursor:pointer" data-act="fck" data-id="${id}" aria-label="Pesé : ${esc(ing.name)}">${ico('check', 3)}</button><span class="nm"><b style="font-size:16.5px">${esc(ing.name)}</b><br><span class="xs muted">${parts ? parts + '<br>' : ''}stock ${q(st, ing.unit)}${st < v ? ' · <span style="color:var(--rd)">insuffisant</span>' : ''}</span></span><span style="text-align:right"><span class="big">${q(v, ing.unit)}</span><br><button class="lnk xs" data-act="fadj" data-id="${id}">quantité réelle</button></span></div>`; }).join('')}</div>
     ${sh.length ? `<div class="note a" style="margin-top:12px">Stock insuffisant pour ${sh.map(ingName).map(esc).join(', ')}. Tu pourras corriger à la validation, à la fin.</div>` : ''}
     <button class="btn p w fdone" style="margin-top:18px" data-act="fabSteps">${N ? `${nd ? 'Reprendre les étapes' : 'C’est prêt : voir les étapes'} (${N})` : 'Terminer'} ${ico('play')}</button>`;
   } else if (f.phase === 'steps' && N) {
@@ -226,7 +260,7 @@ function renderFab(top) {
     <details style="margin-top:18px"><summary class="sm" style="cursor:pointer;color:var(--ch);font-weight:600">Toutes les étapes</summary><div class="panel" style="margin-top:8px;padding:4px 0">${f.steps.map((s, i) => `<button class="fall ${f.done[i] ? 'ok' : ''} ${i === f.step ? 'cur' : ''}" data-act="fgo" data-i="${i}"><span class="n">${f.done[i] ? ico('check', 3) : i + 1}</span><span style="flex:1;min-width:0"><b class="sm">${esc(s.head || stepHead(s.items[0].body) || 'Étape ' + (i + 1))}</b>${mix ? `<span class="xs muted" style="display:block">${s.items.length === f.parts.length ? 'les ' + f.parts.length + ' recettes' : s.items.map(x => f.names[x.part]).map(esc).join(' + ')}</span>` : ''}</span></button>`).join('')}</div></details>
     <div class="btns" style="margin-top:10px"><button class="btn" data-act="fabPrep">${ico('scale')} Quantités et pesées</button><button class="btn" data-act="tmNew">${ico('clock')} Minuteur</button></div>`;
   } else {
-    body = `<div class="sec" style="margin-top:14px"><h2>${N ? 'Toutes les étapes sont faites' : 'Valider'}</h2></div>
+    body = `<div class="sec" style="margin-top:14px"><h2>${nd<N ? 'Attention · '+(N-nd)+' étape(s) non cochée(s)' : N ? 'Toutes les étapes sont faites' : 'Valider'}</h2></div>
     ${f.kind === 'base' ? `<div class="grid2"><label class="f"><span>Quantité obtenue (g)</span><input class="i" inputmode="decimal" id="fbQ" value="${E.r2(E.effYield(f.r) * f.factor)}"></label><label class="f"><span>Date limite (renseignée par toi)</span><input class="i" type="date" id="fbD"></label><label class="f"><span>Emplacement</span><select class="i" id="fbL"><option>Réfrigérateur</option><option>Congélateur</option></select></label></div>` : ''}
     <div class="panel" style="padding:16px;margin-top:12px"><div style="display:flex;justify-content:space-between"><span class="muted">Coût estimé</span><b class="num">${eur(f.est)}</b></div>
     <button class="btn s w fdone" style="margin-top:12px" data-act="fabOk">${ico('check')} Valider et déduire le stock</button><p class="xs muted" style="margin-bottom:0">Le stock est déduit une seule fois${mix ? ', recette par recette' : ''}, par lots, avec les quantités réelles. Si un stock ou un prix manque, Graméo te propose de corriger avant d’enregistrer.</p></div>

@@ -1,5 +1,17 @@
 /* ===== Gramme — interface : noyau ===== */
-const KEY = 'grameo.v1';
+/* ---- espaces locaux : un compte = un espace sur cet appareil ----
+   Le compte qui utilisait déjà Graméo garde les clés d'origine : aucune migration, rien à recopier ni à perdre.
+   Un autre compte, ou l'usage déconnecté une fois l'espace d'origine attribué, obtient un espace séparé. */
+const AUTH_SLOT = 'sb-rhxioidmeffcqzazsxlv-auth-token';
+function cachedOwner() { try { const o = JSON.parse(localStorage.getItem(AUTH_SLOT) || 'null'); return (o && o.user && o.user.id) || ''; } catch (e) { return ''; } }
+let OWNER = cachedOwner();
+const LEGACY_OWNER = (() => { try { return (JSON.parse(localStorage.getItem('grameo.sync') || 'null') || {}).uid || ''; } catch (e) { return ''; } })();
+const LEGACY = !LEGACY_OWNER || LEGACY_OWNER === OWNER;
+const SPACE = LEGACY ? '' : (OWNER || 'local');
+const spaceKey = base => LEGACY ? base : base + '.v2.' + SPACE;
+const KEY = LEGACY ? 'grameo.v1' : 'grameo.v2.' + SPACE;
+// espace d'un compte donné (même règle qu'au démarrage, lue maintenant)
+function spaceKeyFor(id) { let lo = ''; try { lo = (JSON.parse(localStorage.getItem('grameo.sync') || 'null') || {}).uid || ''; } catch (e) { } return !lo || lo === id ? 'grameo.v1' : 'grameo.v2.' + (id || 'local'); }
 let S = null, STORE_OK = true, editVersion = 0; // editVersion : compteur de modifications (synchronisation)
 try { const raw = localStorage.getItem(KEY); if (raw) S = JSON.parse(raw); } catch (e) { STORE_OK = false; }
 if (!S || !S.ings) S = seedState();
@@ -40,10 +52,10 @@ const recName = id => (E.rec(S, id) || {}).name || '?';
 let saveT;
 function save() { editVersion++; clearTimeout(saveT); saveT = setTimeout(() => { saveT = null; try { localStorage.setItem(KEY, JSON.stringify(S)); STORE_OK = true; if (typeof syncDirty === 'function') syncDirty(); } catch (e) { STORE_OK = false; toast('Sauvegarde locale impossible : exporte tes données (Réglages).'); } }, 150); }
 function commit(label, fn, undoable = true) {
-  const prev = undoable ? JSON.stringify(S) : null;
+  const prev = JSON.stringify(S); // toujours : une action qui échoue est annulée entièrement
   try { fn(); if (typeof autoReplan === 'function') autoReplan(); } catch (e) { if (prev) S = JSON.parse(prev); toast(e.message || 'Action impossible'); return false; }
   save(); render(); if (sheetOpen) refreshSheet(); if (typeof FAB !== 'undefined' && FAB) renderFab();
-  toast(label, prev ? () => { S = JSON.parse(prev); save(); render(); if (sheetOpen) refreshSheet(); toast('Action annulée'); } : null);
+  toast(label, undoable ? () => { S = JSON.parse(prev); save(); render(); if (sheetOpen) refreshSheet(); toast('Action annulée'); } : null);
   return true;
 }
 

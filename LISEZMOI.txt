@@ -171,3 +171,21 @@ Heures de travail 7 h – 21 h ; séance avant un repos court (< 3 h, pâte qui 
 Étape sans durée : 5 min (« estimé »). Recalcul automatique quand recettes, quantités, date ou heure changent ;
 cases cochées et tâches déplacées à la main conservées. Tâches triées par jour et heure (projet, accueil, planning).
 Tests : planning-auto.py, smoke4 (création avec heure).
+
+CORRECTIFS DU 18/12 (audit ChatGPT n° 2, vérifiés et triés)
+Stockage local : un compte = un espace, MAIS le compte déjà présent garde les clés d'origine (grameo.v1, grameo-img,
+grameo.sync, grameo.fabrication, grameo.minuteurs) : aucune migration, rien à recopier ni à perdre. Un autre compte →
+grameo.v2.<id> ; déconnecté alors qu'un compte possède l'espace d'origine → grameo.v2.local (données masquées, pas
+effacées, bandeau « Tu es déconnecté »). Changement de compte : rechargement dans le bon espace, sauf première connexion
+(même espace) ; garde-fou contre les rechargements en boucle. Test : mise-a-jour-iphone.py (ancienne version → nouvelle).
+Repris : minuteurs (heure de fin réelle, dépassement affiché, +30 s/+1/+5 min, demi-heure, plages en heures, 24 h) sans
+regex « lookbehind » (illisible sur iOS < 16.4) ; fabrication : sous-recettes en stock réparties, contrôle des recettes
+modifiées en cours, pesées réelles par recette, confirmation avant d'effacer une progression ; contrôles d'achats, tickets
+(paquets payés, total net, unité), références (même format, code-barres unique, allergènes par référence avec historique),
+prix « normal » par paquet payé ; planning : préparations disponibles par date, rabat pendant un pointage, temps réel
+cumulé des recettes, capacité du four (option), alertes de chevauchement.
+Écartés : regroupement des étapes limité aux textes identiques (on garde le regroupement par titre, chaque recette garde
+ses consignes et sa cuisson) ; nouvelle migration de stockage sans reprise automatique ; envoi bloqué si une photo échoue ;
+vérification du jeton par appel à Auth dans la fonction IA (la passerelle vérifie déjà la signature) ; repos longs
+toujours bloquants et pas de décalage de nuit (on garde les règles « La veille » et « pâte qui pousse ») ; alerte « repos
+prolongé » systématique (seulement au-delà de 24 h).
