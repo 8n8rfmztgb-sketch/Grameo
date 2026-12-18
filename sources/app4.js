@@ -281,18 +281,43 @@ function productReview() {
   <label class="f"><span>Nom</span><input class="i ${uns('name')}" id="pdN" value="${esc(d.name || '')}" placeholder="non visible"></label>
   <div class="grid2"><label class="f"><span>Marque</span><input class="i ${uns('brand')}" id="pdB" value="${esc(d.brand || '')}" placeholder="non visible"></label><label class="f"><span>Magasin</span><input class="i ${uns('store')}" id="pdS" value="${esc(d.store || '')}" placeholder="non identifié"></label>
   <label class="f"><span>Contenance</span><input class="i ${uns('size')}" inputmode="decimal" id="pdQ" value="${d.size ?? ''}"></label><label class="f"><span>Unité</span><select class="i" id="pdU">${['g', 'ml', 'pc'].map(u => `<option ${d.unit === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label>
-  <label class="f"><span>Prix affiché (€)</span><input class="i ${uns('price')}" inputmode="decimal" id="pdP" value="${d.price ?? ''}"></label><label class="f"><span>Prix au kg/L ${d.kgShown != null ? '(étiquette)' : '(calculé)'}</span><input class="i ${d.kgShown != null ? uns('kgShown') : ''}" inputmode="decimal" id="pdK" ${d.kgShown != null ? 'data-manual="1"' : ''} value="${d.kgShown != null ? d.kgShown : calcKg != null ? String(E.r2(calcKg)).replace('.', ',') : ''}"></label>
+  <label class="f"><span>Prix affiché (€)</span><input class="i ${uns('price')}" inputmode="decimal" id="pdP" value="${d.price != null ? String(d.price).replace('.', ',') : ''}"></label><label class="f"><span>Prix au kg/L ${d.kgShown != null ? '(étiquette)' : '(calculé)'}</span><input class="i ${d.kgShown != null ? uns('kgShown') : ''}" inputmode="decimal" id="pdK" ${d.kgShown != null ? 'data-manual="1"' : ''} value="${d.kgShown != null ? d.kgShown : calcKg != null ? String(E.r2(calcKg)).replace('.', ',') : ''}"></label>
   <label class="f"><span>Code-barres</span><input class="i ${uns('barcode')}" inputmode="numeric" id="pdC" value="${esc(d.barcode || '')}" placeholder="non visible"></label><label class="f"><span>Promotion</span><input class="i" id="pdPr" value="${esc(d.promo || '')}" placeholder="aucune visible"></label></div>
   <label class="f"><span>Composition</span><textarea class="i ${uns('composition')}" id="pdCo" placeholder="non visible">${esc(d.composition || '')}</textarea></label>
+  ${aiMode() ? `<button class="btn w" style="margin-top:8px" data-act="pdCompo" ${PH.compoBusy ? 'disabled' : ''}>${ico('cam')}${PH.compoBusy ? 'Lecture de la composition…' : d.composition ? 'Relire la composition en photo' : 'Lire la composition en photo'}</button>` : ''}
   <div class="sm" style="margin-top:8px">Allergènes : ${d.allergens.length ? d.allergens.map(a => `<span class="chip r">${esc(a)}</span>`).join(' ') : '<span class="muted">aucun lu</span>'} · Traces : ${d.traces.length ? d.traces.map(a => `<span class="chip a">${esc(a)}</span>`).join(' ') : '<span class="muted">aucune lue</span>'}</div>
   <div id="pdKc">${pdKcHTML(d.price, d.size, d.unit, d.kgShown)}</div>
   <label class="f"><span>Ingrédient générique</span><select class="i" id="pdI" data-fam="${esc(pk.fam)}" data-new="${esc(pk.newName)}">${pickOptions(pk.related, pk.pre, pk.fam, pk.newName)}</select></label><div id="pdUn"></div>
-  ${!pk.pre && pk.related.length ? `<p class="xs muted" style="margin:4px 0 0">Choisis parmi tes ${esc(pk.fam)}s pour éviter un doublon, ou crée un nouvel ingrédient s’il n’y est pas.</p>` : ''}
+  ${!pk.pre && pk.related.length ? `<p class="xs muted" style="margin:4px 0 0">Choisis parmi tes ${esc(pk.fam)}${/[sx]$/i.test(pk.fam) ? '' : 's'} pour éviter un doublon, ou crée un nouvel ingrédient s’il n’y est pas.</p>` : ''}
   ${ref ? `<div class="note g" style="margin-top:10px">Produit connu : <b>${esc(ref.name)}</b>. Sa fiche sera mise à jour, sans doublon.</div>` : '<div class="note" style="margin-top:10px">Nouvelle référence : elle sera créée sous l’ingrédient choisi.</div>'}
   <div class="f" style="margin-top:12px"><span>Quantité achetée (pour « Acheté »)</span>${qtyStepper('pdX', 1)}</div><div id="pdXc" class="xs muted" style="margin-top:4px">${pdXHTML(d.price, d.size, d.unit, 1)}</div>
   <div class="btns" style="margin-top:14px"><button class="btn" data-act="pdSave" data-k="price">Enregistrer le prix seulement</button><button class="btn" data-act="pdSave" data-k="list">Ajouter aux courses</button><button class="btn s" data-act="pdSave" data-k="buy">Acheté : ajouter au stock</button></div>
   <p class="xs muted">Une photo en rayon n’est jamais un achat : seul le dernier bouton crée une entrée en stock.</p>`;
 }
+/* composition en photo : seuls la composition, les allergènes et les traces sont remplis ; le reste de la fiche ne bouge pas */
+function pdKeep() {
+  const d = PH.res, k = $('#pdK');
+  Object.assign(d, { name: val('pdN').trim(), brand: val('pdB').trim(), store: val('pdS').trim(), size: numv('pdQ') || null, unit: val('pdU'), price: val('pdP').trim() ? numv('pdP') : null, barcode: val('pdC').trim() || null, promo: val('pdPr').trim(), composition: val('pdCo').trim() });
+  if (k && k.dataset.manual) d.kgShown = numv('pdK');
+  return { ing: val('pdI'), n: val('pdX') };
+}
+ACT.pdCompo = async () => {
+  if (PH.compoBusy) return;
+  const fs = await pickFiles('image/*', false); if (!fs.length) return;
+  let img; try { const c = await compress(fs[0], 1600, .85); img = { url: c.dataUrl, blob: c.blob }; } catch (e) { return toast(e.message || 'Photo illisible.'); }
+  const keep = pdKeep(); PH.compoBusy = true; refreshSheet();
+  const back = () => setTimeout(() => { const i = $('#pdI'); if (i && keep.ing && [...i.options].some(o => o.value === keep.ing)) i.value = keep.ing; const x = $('#pdX'); if (x && keep.n) x.value = keep.n; pdCalc(); pdUnitNote(); }, 0);
+  try {
+    const v = await readImages('product', [img.blob]) || {}, d = PH.res;
+    const comp = typeof v.composition === 'string' ? v.composition.trim() : '';
+    if (!comp) { toast('Composition non lue : rapproche-toi et prends la liste bien à plat.'); return; }
+    const okA = a => E.ALG.some(([k]) => k === a);
+    d.composition = comp; d.allergens = (v.allergens || []).filter(okA); d.traces = (v.traces || []).filter(a => okA(a) && !d.allergens.includes(a));
+    d.unsure = (d.unsure || []).filter(k => k !== 'composition'); if ((v.unsure || []).includes('composition')) d.unsure.push('composition');
+    PH.imgs.push(img); toast('Composition lue : vérifie-la avec l’emballage.');
+  } catch (e) { toast(e && e.code === 'rate_limited' ? 'Limite d’utilisation atteinte : réessaie plus tard.' : 'Lecture impossible : ' + (e && e.message || 'réessaie.')); }
+  finally { PH.compoBusy = false; refreshSheet(); back(); }
+};
 /* prix au kg calculé en direct, et contrôle avec l'étiquette si elle a été saisie */
 function pdKcHTML(price, size, unit, shown) {
   const c = price > 0 && size > 0 ? price / size * (unit === 'pc' ? 1 : 1000) : null, per = unit === 'pc' ? '/pièce' : unit === 'ml' ? '/L' : '/kg';
