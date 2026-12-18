@@ -127,6 +127,7 @@ function go(v, id = null, sub = '') { if (R.v !== v || R.id !== id) HIST.push(Ob
 function back() { R = HIST.pop() || { v: 'home' }; const y = R.y || 0; delete R.y; render(); if (y) requestAnimationFrame(() => scrollTo(0, y)); }
 const VIEWS = {};
 function render() {
+  if (!$('#tabs') || !$('#view')) return; // page en cours de rechargement (changement de compte)
   $('#tabs').innerHTML = TABS.map(([v, l, i]) => `<button data-go="${v}" ${TAB_OF[R.v] === v ? 'aria-current="page"' : ''}>${ico(i)}<span>${l}</span></button>`).join('');
   $('#modeb').textContent = S.settings.mode === 'pro' ? 'PRO' : 'PERSO';
   const f = VIEWS[R.v] || VIEWS.home;

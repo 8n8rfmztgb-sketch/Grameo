@@ -501,7 +501,8 @@ $('#sheet').addEventListener('touchend', e => { if (sy0 != null && e.changedTouc
 /* ---- démarrage ---- */
 const hot = window.claude && window.claude.hot;
 const start = d => { if (d && d.R) R = d.R; render(); };
-if (hot && hot.ready) { hot.ready(start); hot.snapshot && hot.snapshot(() => ({ R: { v: R.v, id: R.id, sub: R.sub } })); } else start(hot && hot.data || {});
+// premier affichage après le chargement de tous les modules (planning, minuteurs, stocks…), sinon un écran peut appeler un outil pas encore prêt
+if (hot && hot.ready) { hot.ready(d => setTimeout(() => start(d), 0)); hot.snapshot && hot.snapshot(() => ({ R: { v: R.v, id: R.id, sub: R.sub } })); } else setTimeout(() => start(hot && hot.data || {}), 0);
 if (!S.settings.onboarded && !(S.recipes.length || S.ings.length || S.projects.length) && !(typeof LEGACY !== 'undefined' && !LEGACY && SPACE === 'local')) showOnboard(); // déconnecté d'un compte existant : pas d'accueil « première fois »
 ACT.replayOnb = () => showOnboard();
 (async () => {
