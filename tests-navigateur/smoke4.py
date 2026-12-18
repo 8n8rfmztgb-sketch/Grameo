@@ -10,7 +10,7 @@ async () => {
  const fr=S.recipes.find(r=>r.fromAI==='ai_fraisier');
  await T('fab shortage sheet',()=>{startFab({kind:'free',recipeId:fr.id,factor:1});const before=JSON.stringify(S.lots);ACT.fabOk();if(!/Achat oublié/.test(document.querySelector('#shB').innerText)||!/Corriger le stock/.test(document.querySelector('#shB').innerText)||!/Quantité réellement utilisée/.test(document.querySelector('#shB').innerText)||!/Valider provisoirement/.test(document.querySelector('#shB').innerText))throw Error('options');if(JSON.stringify(S.lots)!==before)throw Error('déduction avant choix');});
  await T('option corriger stock',()=>{ACT.weigh(d({id:S.ings.find(i=>i.name==='Fraises').id}));document.querySelector('#wgQ').value='600';document.querySelector('#wgGo').click();if(E.stock(S,S.ings.find(i=>i.name==='Fraises').id)!==600)throw Error('correction')});
- await T('option quantité réelle',()=>{const id=S.ings.find(i=>i.name==='Gousses de vanille').id;ACT.fadj(d({id}));document.querySelector('#faQ').value='0';document.querySelector('#faGo').click();if(FAB.actual[id]!==0)throw Error('qty')});
+ await T('option quantité réelle',()=>{const id=S.ings.find(i=>i.name==='Gousses de vanille').id;ACT.fadj(d({id}));document.querySelector('#faQ0').value='0';document.querySelector('#faGo').click();if(FAB.actual[id]!==0)throw Error('qty')});
  await T('option achat oublié',()=>{const id=S.ings.find(i=>i.name==='Mascarpone').id;ACT.fxBuy(d({id}));document.querySelector('#byT').value='4.78';document.querySelector('#byN').value='LOT-M42';document.querySelector('#byP').value='2';document.querySelector('#byF').value='0';document.querySelector('#byGo').click();});
  await wait(200);
  let pr;

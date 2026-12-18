@@ -189,3 +189,10 @@ ses consignes et sa cuisson) ; nouvelle migration de stockage sans reprise autom
 vérification du jeton par appel à Auth dans la fonction IA (la passerelle vérifie déjà la signature) ; repos longs
 toujours bloquants et pas de décalage de nuit (on garde les règles « La veille » et « pâte qui pousse ») ; alerte « repos
 prolongé » systématique (seulement au-delà de 24 h).
+
+STOCKS (ChatGPT, 18/12 soir, vérifié)
+Onglets « Mes stocks » (produits achetés, mouvements ou suivis à la main), « Catalogue » (tous les ingrédients des
+recettes et produits, « Ajouter à Mes stocks » sur la fiche) et « À acheter » (courses des projets + ajouts manuels,
+un paquet par défaut). Aucune donnée supprimée. Inventaire et consommation sur Mes stocks. Levain liquide et levain dur
+du livre : les prélèvements du levain chef / des rafraîchis ne sont plus comptés deux fois, rendement estimé sur la
+dernière phase (7 kg et 2 kg avant pertes) — à vérifier au labo. Test : sources/stocks.cjs.

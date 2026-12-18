@@ -8,6 +8,10 @@ function linesHTML(r, f) {
   for (const [k, l] of r.lines.entries()) {
     if ((l.group || null) !== grp) { grp = l.group || null; if (grp) out += `<div class="lgrp">${esc(grp.replace(/\n/g, ' · '))}</div>`; }
     const qq = l.qty * f;
+    if(E.isCarry(r,l)){
+      out+=`<div class="ln"><span>${esc(l.label)}<br><span class="xs muted">À prélever sur la préparation précédente</span></span><span class="qq">${q(qq,'g')}</span><span class="cc">Inclus</span></div>`;
+      continue;
+    }
     const note = l.note ? `<br><span class="xs muted">${esc(l.note)}</span>` : '';
     const link = l.link && E.rec(S, l.link) ? `<br><button class="lnk xs" data-go="recipe" data-id="${l.link}">Voir la fiche « ${esc(E.rec(S, l.link).name)} »</button>` : '';
     if (l.type === 'r') {

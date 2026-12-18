@@ -75,7 +75,7 @@ function localAssistant(t) {
     const rs = E.refsOf(S, ing.id).map(r => [r, perKgOf(r)]).sort((a, b) => a[1] - b[1]);
     return `${ing.name}, d’après tes relevés :\n` + rs.map(([r, k]) => `• ${r.store} · ${r.name} : ${eur(k)}${perUnitLabel(ing.unit)} (relevé ${fd(E.lastPrice(r).date)})`).join('\n') + '\nCe ne sont pas des prix en direct.';
   }
-  if (/courses/.test(n)) { const rows = E.shopping(S).filter(r => r.missing > 0); return rows.length ? `À acheter pour tes projets (${eur(rows.some(r=>r.spend==null)?null:rows.reduce((a,r)=>a+r.spend,0))}) :\n` + rows.map(r => `• ${r.packs} × ${r.ref.name} (${r.ref.store})`).join('\n') + '\nLa liste interactive est dans Projets › Courses.' : 'Tes stocks couvrent tous tes projets.'; }
+  if (/courses/.test(n)) { const rows = E.buyList(S).filter(r => r.missing > 0); return rows.length ? `À acheter (${eur(rows.some(r=>r.spend==null)?null:rows.reduce((a,r)=>a+r.spend,0))}) :\n` + rows.map(r => !r.ref?'• '+ingName(r.ingId)+' · '+q(r.missing,E.ing(S,r.ingId).unit):`• ${r.packs} × ${r.ref.name} (${r.ref.store})`).join('\n') + '\nLa liste interactive est dans Projets › Courses.' : 'Tes stocks couvrent tous tes projets.'; }
   if (/demain|organise|aujourd/.test(n)) {
     const d = /aujourd/.test(n) ? E.today() : E.addDays(E.today(), 1); const ts = []; for (const p of E.activeProjects(S)) for (const t of p.tasks) if (t.day === d && !t.done) ts.push(`• ${t.t} (${p.name})`);
     return ts.length ? `${fdl(d)} :\n${ts.join('\n')}` : `Rien de prévu ${/aujourd/.test(n) ? 'aujourd’hui' : 'demain'}. Le prochain projet est « ${(E.activeProjects(S)[0] || {}).name || '—'} ».`;
@@ -127,7 +127,7 @@ function dataFor(s) {
   if (/stock/.test(s)) return S.ings.filter(i => i.id !== 'eau').map(i => ({ ingredient: i.name, unite: i.unit, stock: E.r2(E.stock(S, i.id)), reserve: E.r2(E.reserved(S, i.id)), prix_reference: (() => { const r = E.favRef(S, i.id); return r ? { ref: r.name, magasin: r.store, prix: (E.lastPrice(r) || {}).price, par: q(r.size, r.unit), date: (E.lastPrice(r) || {}).date } : null; })() }));
   if (/projet/.test(s)) return S.projects.map(p => { const f = projFull(p); return { nom: p.name, date: p.date, statut: p.status, parts: p.portions, budget: p.budget, cout_matieres: E.r2(f.food), cout_complet: E.r2(f.complete), depense_magasin: E.r2(E.projectSpend(S, p)), recettes: p.items.map(i => recName(i.recipeId) + ' ×' + i.factor) }; });
   if (/recette/.test(s)) return S.recipes.filter(r => !r.archived && r.kind !== 'methode').map(r => ({ nom: r.name, categorie: r.cat, base: r.base, rendement_g: r.yield, parts: r.portions, cout: E.knownRecipeCost(S, r.id) }));
-  if (/course/.test(s)) return E.shopping(S).filter(r => r.missing > 0).map(r => ({ ingredient: ingName(r.ingId), manque: E.r2(r.missing), paquets: r.packs, reference: r.ref && r.ref.name, depense: r.spend }));
+  if (/course/.test(s)) return E.buyList(S).filter(r => r.missing > 0).map(r => ({ ingredient: ingName(r.ingId), manque: E.r2(r.missing), paquets: r.packs, reference: r.ref && r.ref.name, depense: r.spend }));
   if (/prix/.test(s)) return S.refs.map(r => ({ ref: r.name, ingredient: ingName(r.ingId), magasin: r.store, historique: r.prices.map(p => [p.date, p.price, p.kind]) }));
   if (/planning|tache/.test(s)) return E.activeProjects(S).flatMap(p => p.tasks.map(t => ({ projet: p.name, jour: t.day, tache: t.t, fait: t.done })));
   return { erreur: 'sujet inconnu' };

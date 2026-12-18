@@ -50,6 +50,35 @@ const E = (() => {
   // un lot n'est utilisable qu'à partir de sa date d'entrée et jusqu'à sa date limite
   E.usable = (lot, today = E.today()) => lot.qty > 1e-9 && (!lot.date || lot.date <= today) && !(lot.dlc && lot.dlc < today);
   E.lotsOf = (S, ingId, today) => S.lots.filter(l => l.ingId === ingId && E.usable(l, today));
+  // Un ingrédient d'une fiche n'est pas une entrée en stock.
+  E.stockIndex = S => {
+    const history=new Set(), expired=new Set(), tracked=new Set(), internal=new Set(), regular=new Set();
+    for(const l of S.lots){
+      if(l.init>0||l.qty>0||(l.init==null&&l.qty===0))history.add(l.ingId);
+      if(l.qty>0 && l.dlc && l.dlc<E.today())expired.add(l.ingId);
+    }
+    for(const m of S.moves||[])if(m.ingId && m.qty)history.add(m.ingId);
+    const paid=new Set((S.purchases||[]).flatMap(p=>(p.lines||[]).map(l=>l.refId)));
+    for(const r of S.refs){
+      if(paid.has(r.id)||(r.prices||[]).some(p=>p.kind==='payé'))history.add(r.ingId);
+      if(r.tag==='favori'&&!r.archived&&E.ing(S,r.ingId)?.inventoryPinned!==false)tracked.add(r.ingId);
+    }
+    for(const r of S.recipes)for(const l of r.lines||[])if(l.type!=='r')
+      (E.isCarry(r,l)?internal:regular).add(l.id);
+    for(const i of S.ings)if(i.inventoryPinned || history.has(i.id))tracked.add(i.id);
+    const items=S.ings.filter(i=>tracked.has(i.id)&&!i.untracked);
+    const catalog=S.ings.filter(i=>!internal.has(i.id)||regular.has(i.id)||tracked.has(i.id)||S.refs.some(r=>r.ingId===i.id));
+    return {items,catalog,history,expired,tracked};
+  };
+  // Un prélèvement du groupe précédent reste lisible sur la fiche du levain.
+  E.isCarry=(r,l)=>{
+    if(!/^grameo-viennoiseries:levain_(dur|liquide)$/.test(r.ext||'') || !l.group || !l.label || l.type==='r')return false;
+    const norm=t=>E.norm(String(t).normalize('NFKC'));
+    const name=norm(l.label);
+    if(!/^(levain chef|[123](?:er|e)? rafraichi)$/.test(name))return false;
+    const k=r.lines.indexOf(l);
+    return k>0 && norm(l.group)!==name && r.lines.slice(0,k).some(x=>norm(x.group||'')===name);
+  };
   E.stock = (S, ingId, today) => E.lotsOf(S, ingId, today).reduce((a, l) => a + l.qty, 0);
   E.stockValue = (S, today) => S.lots.filter(l => E.usable(l, today) && Number.isFinite(l.unitCost)).reduce((a, l) => a + l.qty * l.unitCost, 0);
   E.orderLots = (S, ingId, today) => {
@@ -98,6 +127,7 @@ const E = (() => {
     E.recordPrice(S, refId, total / recv, kind, { date, store, src: purchaseId ? 'ticket' : 'achat' }).normalPrice = total / packs;
     const lot = E.addLot(S, { ingId: ref.ingId, refId, qty, unitCost, date, dlc, loc, purchaseId, lotNo });
     E.move(S, { type: 'achat', ingId: ref.ingId, qty, cost: total, note: ref.name, date: date || E.today(), lotId: lot.id });
+    if(S.shop)delete S.shop[ref.ingId];
     return lot;
   };
   E.ticketKey = t => [String(t.store || '').toLowerCase().trim(), t.date, (+t.total).toFixed(2)].join('|');
@@ -120,12 +150,23 @@ const E = (() => {
   };
 
   /* ---- recettes : dépliage des sous-recettes (pertes de fabrication incluses) ---- */
-  E.effYield = r => r && r.yield > 0 ? r.yield * (1 - Math.min(90, Math.max(0, r.loss || 0)) / 100) : (r ? r.yield : 0);
+  // Le rendement auto de l'ancien import cumulait les phases et leurs reprises.
+  // N'interpréter que les fiches du livre dont le rendement est encore cette somme.
+  E.batchYield=r=>{
+    if(!r)return 0;
+    if(!/^grameo-viennoiseries:levain_(dur|liquide)$/.test(r.ext||'') ||
+       !r.lines?.some(l=>E.isCarry(r,l)) ||
+       r.lines.reduce((a,l)=>a+(+l.qty||0),0)!==r.yield)return r.yield;
+    const final=r.lines.filter(l=>E.norm(l.group)==='levain tout point');
+    return final.some(l=>E.isCarry(r,l))?final.reduce((a,l)=>a+(+l.qty||0),0):r.yield;
+  };
+  E.effYield = r => r && r.yield > 0 ? E.batchYield(r) * (1 - Math.min(90, Math.max(0, r.loss || 0)) / 100) : (r ? r.yield : 0);
   E.expand = (S, recipeId, factor, out, opt = {}, stack = []) => {
     out = out || { ing: {}, preps: {}, errors: [] };
     if (stack.includes(recipeId)) { out.errors.push('Cycle détecté : ' + stack.concat(recipeId).map(i => (E.rec(S, i) || {}).name).join(' → ')); return out; }
     const r = E.rec(S, recipeId); if (!r) { out.errors.push('Recette introuvable'); return out; }
     for (const ln of r.lines) {
+      if(E.isCarry(r,ln))continue;
       if(ln.unk && !(ln.qty>0))out.errors.push('Quantité à préciser dans '+r.name+' · '+(ln.label||E.ing(S,ln.id)?.name||ln.id));
       const q = ln.qty * factor;
       if (ln.type === 'r') {
@@ -227,6 +268,17 @@ const E = (() => {
     return { ing, per, shortage, remaining, first };
   };
   /* besoins simulés préparation par préparation, à la date où chacune sera faite (lots datés et dates limites respectés) */
+  E.buyList = S => {
+    const rows=E.shopping(S);
+    for(const [id,x] of Object.entries(S.shop||{})){
+      if(!x?.manual || !E.ing(S,id) || rows.some(r=>r.ingId===id && r.missing>0))continue;
+      const ref=E.ref(S,x.refId)||E.favRef(S,id),price=E.lastPrice(ref);
+      const add={ingId:id,ref,manual:true,stock:E.stock(S,id),missing:ref?.size||1,packs:1,spend:price?(price.normalPrice??price.price):null};
+      const found=rows.find(r=>r.ingId===id);
+      if(found)Object.assign(found,add);else rows.push(add);
+    }
+    return rows;
+  };
   E.allNeeds = (S, projects) => E.simulate(S, projects || E.activeProjects(S));
   E.shopping = (S, projects) => {
     const { ing, per, shortage, remaining, first } = E.allNeeds(S, projects), rows = [];
@@ -337,7 +389,7 @@ const E = (() => {
     const prep = { id: E.uid('pp'), recipeId, qty, init: qty, unitCost: null, date: E.today(), dlc: opt.dlc || '', loc: opt.loc || 'Réfrigérateur', prodId: prod.id };
     S.preps.push(prep); prod.prepId = prep.id;
     runBatch(S, n, actual, prod);
-    r.yieldHist = (r.yieldHist || []).concat([{ date: E.today(), theo: r.yield * factor, real: qty }]).slice(-20);
+    r.yieldHist = (r.yieldHist || []).concat([{ date: E.today(), theo: E.batchYield(r) * factor, real: qty }]).slice(-20);
     S.productions.push(prod); return prep;
   };
   /* fabrication hors projet (produit fini) */

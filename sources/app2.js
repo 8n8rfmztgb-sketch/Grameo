@@ -17,7 +17,7 @@ function alerts() {
   const A = [], T = E.today(), soon = E.addDays(T, S.settings.lowDays || 3);
   const reg = S.productions.filter(p => p.status === 'à régulariser');
   if (reg.length) A.push({ l: 'r', i: 'alert', t: `${reg.length} fabrication${reg.length > 1 ? 's' : ''} à régulariser`, s: 'Stock ou prix manquant au moment de la fabrication · coût non définitif', go: ['prods', null, 'reg'] });
-  const shop = E.shopping(S).filter(r => r.missing > 0);
+  const shop = E.buyList(S).filter(r => r.missing > 0);
   if (shop.length) A.push({ l: 'a', i: 'cart', t: `${shop.length} ingrédient${shop.length > 1 ? 's' : ''} à acheter`, s: shop.some(r => r.spend == null) ? 'Certains prix sont à compléter' : 'Environ ' + eur(shop.reduce((a, r) => a + r.spend, 0)) + ' en magasin', go: ['courses'] });
   if ((S.ings.length || S.recipes.length) && (!S.settings.lastBackup || E.daysBetween(S.settings.lastBackup, T) > 30)) A.push({ l: 'a', i: 'down', t: 'Sauvegarde conseillée', s: S.settings.lastBackup ? 'Dernière sauvegarde le ' + fd(S.settings.lastBackup) : 'Aucune sauvegarde exportée pour l’instant', go: ['settings'] });
   for (const l of S.lots) if (l.qty > 0 && l.dlc && l.dlc < T && !l.ack) A.push({ l: 'r', i: 'alert', t: `${ingName(l.ingId)} périmé`, s: q(l.qty, E.ing(S, l.ingId).unit) + ' · ' + fd(l.dlc) + ' · exclu du stock disponible', go: ['ing', l.ingId] });

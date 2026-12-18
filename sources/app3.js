@@ -29,6 +29,7 @@ VIEWS.recipe = () => {
   <div class="sec"><h2>Adapter</h2>${f !== 1 ? `<button class="lnk" data-act="rf" data-id="${r.id}" data-f="1">Revenir à ×1</button>` : ''}</div>
   <div class="seg scalegrid">${[.5, 1, 1.5, 2, 3].map(x => `<button aria-pressed="${Math.abs(f - x) < 1e-9}" data-act="rf" data-id="${r.id}" data-f="${x}">×${nf(x, 1)}</button>`).join('')}<button data-act="scaleRecipe" data-id="${r.id}">Adapter ${r.pu && r.pu !== 'parts' ? 'aux ' + PU(r) : 'aux parts'} ou au moule</button></div>
   <div class="sec"><h2>Ingrédients</h2><button class="lnk" data-act="editRecipe" data-id="${r.id}">Modifier</button></div>
+  ${E.batchYield(r)!==r.yield?'<p class="note">Rendement estimé sur le levain tout point. Les prélèvements des rafraîchis sont déjà compris dans les pesées.</p>':''}
   ${linesHTML(r, f)}
   <div class="sec"><h2>Allergènes</h2></div><div class="panel" style="padding:14px 16px">${algChips(al)}</div>`}
   ${r.steps && r.steps.length ? `<div class="sec"><h2>Étapes</h2><span class="muted sm">${r.steps.filter(s => s.img).length} illustrée(s)</span></div><div class="list">${r.steps.map((s, i) => `<div style="padding:14px 16px;${i ? 'border-top:1px solid var(--ln)' : ''}"><div style="display:flex;gap:12px;align-items:flex-start"><span class="av" style="width:32px;height:32px;font-size:16px">${i + 1}</span><span style="flex:1;white-space:pre-line">${gloss(s.t)}${tmChips(s.t, s.min, r.name)}${s.ded ? '<span class="xs muted" style="display:block;margin-top:4px">Légende déduite de la photo</span>' : ''}${methodBtns(s.t, r.id)}</span><button class="ib" data-act="stepImg" data-id="${r.id}" data-i="${i}" aria-label="Image de l’étape">${ico('cam')}</button></div>${s.img ? `<div style="margin:10px 0 0 44px">${stepImgHTML(s)}</div>` : ''}</div>`).join('')}</div>` : ''}
@@ -47,20 +48,25 @@ VIEWS.recipe = () => {
 /* ---- stocks ---- */
 VIEWS.stocks = () => {
   const tab = R.sub || 'produits';
-  const tabs = [['produits', 'Produits'], ['lieux', 'Emplacements'], ['preps', 'Préparations'], ['achats', 'Achats'], ['comparer', 'Comparateur'], ['materiel', 'Matériel'], ['carnet', 'Carnet labo']];
-  const body = { produits: stProducts, lieux: stPlaces, preps: stPreps, achats: stPurchases, comparer: stCompare, materiel: stTools, carnet: stLab }[tab]();
+  const tabs = [['produits', 'Mes stocks'], ['catalogue','Catalogue'], ['besoins','À acheter'], ['lieux', 'Emplacements'], ['preps', 'Préparations'], ['achats', 'Achats'], ['comparer', 'Comparateur'], ['materiel', 'Matériel'], ['carnet', 'Carnet labo']];
+  afterRender.push(()=>{const active=document.querySelector('[data-go="stocks"][aria-pressed="true"]');if(active){const bar=active.parentElement;bar.scrollLeft=Math.max(0,active.getBoundingClientRect().right-bar.getBoundingClientRect().right+10);}});
+  const body = { produits: stProducts, catalogue:()=>stProducts(true), besoins:()=>VIEWS.courses(true), lieux: stPlaces, preps: stPreps, achats: stPurchases, comparer: stCompare, materiel: stTools, carnet: stLab }[tab]();
   return `<div class="hd"><div><h1>Stocks</h1><p>${S.ings.length ? `Valeur ${eur(E.stockValue(S))} · ${S.lots.filter(l => E.usable(l)).length} lots disponibles` : 'Produits, prix, achats et matériel'}</p>${orn()}</div><button class="btn p" data-go="shop">${ico('cam')} Mode magasin</button></div>
-  <div class="seg" style="margin-bottom:14px">${tabs.map(([k, l]) => `<button aria-pressed="${tab === k}" data-go="stocks" data-sub="${k}">${l}</button>`).join('')}</div>${body}`;
+  <div class="seg stockTabs" style="margin-bottom:14px">${tabs.map(([k, l]) => `<button aria-pressed="${tab === k}" data-go="stocks" data-sub="${k}">${l}</button>`).join('')}</div>${body}`;
 };
-function stProducts() {
-  if (!S.ings.length) return `<div class="panel" style="padding:24px;text-align:center"><span class="si" style="margin:0 auto;width:54px;height:54px;border-radius:16px;background:var(--nv);color:var(--cr);display:grid;place-items:center">${ico('jar')}</span><h2 style="font-size:28px;margin:12px 0 6px">Aucun produit</h2><p class="muted">Enregistre un produit une seule fois : son prix, sa marque et son conditionnement seront proposés partout.</p></div>
+function stProducts(catalogue=false) {
+  const idx=E.stockIndex(S), source=catalogue?idx.catalog:idx.items;
+  if(catalogue&&!source.length)return '<p class="empty">Le catalogue se remplit avec tes recettes et tes produits.</p>';
+  if (!source.length) return `<div class="panel" style="padding:24px;text-align:center"><span class="si" style="margin:0 auto;width:54px;height:54px;border-radius:16px;background:var(--nv);color:var(--cr);display:grid;place-items:center">${ico('jar')}</span><h2 style="font-size:28px;margin:12px 0 6px">Ton stock est vide</h2><p class="muted">Enregistre un achat ou sélectionne un ingrédient dans le catalogue. Les recettes seules ne remplissent pas ton stock.</p><button class="btn" data-go="stocks" data-sub="catalogue">Ouvrir le catalogue</button></div>
    <div class="opt" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px">${[['photo', 'cam', 'Photographier'], ['ticket', 'receipt', 'Importer un ticket'], ['newIng', 'edit', 'Saisie rapide'], ['barcode', 'bar', 'Code-barres']].map(([a, i, t]) => `<button class="btn" style="min-height:64px" data-act="${a}">${ico(i)} ${t}</button>`).join('')}</div>`;
-  const qy = R.q || ''; const cats = [...new Set(S.ings.map(i => i.cat))];
-  const list = qy ? E.findIng(S, qy) : S.ings.slice().sort((a, b) => a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name));
+  const qy = R.q || ''; const cats = [...new Set(source.map(i => i.cat))].sort((a,b)=>String(a).localeCompare(String(b),'fr'));
+  const list = qy ? E.findIng(S,qy).filter(i=>source.includes(i)) : source.slice().sort((a,b)=>a.name.localeCompare(b.name,'fr'));
   afterRender.push(() => { const i = $('#sq'); if (i && R.q) { i.focus(); i.setSelectionRange(99, 99); } });
   const reserved=E.reservations(S); const row = i => { const st = E.stock(S, i.id), res = reserved[i.id]||0, av = st - res, ref = E.favRef(S, i.id), pk = ref ? perKgOf(ref) : null; const low = res > 0 && av < 0;
-    return `<button class="row" data-go="ing" data-id="${i.id}"><span class="av">${esc(i.name.slice(0, 2))}</span><span class="t"><b>${esc(i.name)}</b><span>${ref ? esc(ref.store) + ' · ' + eur(pk) + perUnitLabel(i.unit) : 'Aucune référence'}${res > 0 ? ' · réservé ' + q(res, i.unit) : ''}</span></span><span class="v">${i.untracked ? 'non suivi' : q(st, i.unit)}<small style="${low ? 'color:var(--rd)' : ''}">${i.untracked ? '' : res > 0 ? 'dispo ' + q(av, i.unit) : st <= 0 ? 'épuisé' : ''}</small></span></button>`; };
-  return `<input class="i" id="sq" placeholder="Rechercher (ex. sucre, choco…)" value="${esc(qy)}" data-act-in="sq" style="margin-bottom:12px">
+    const unseen=!idx.history.has(i.id), inStock=idx.tracked.has(i.id);
+    const status=i.untracked?'Non suivi':unseen?(inStock?'À renseigner':'Catalogue'):st<=0?(idx.expired.has(i.id)?'Lot périmé':'Épuisé'):res>0?'Dispo '+q(av,i.unit):'Disponible';
+    return `<button class="row" data-go="ing" data-id="${i.id}"><span class="av">${esc(i.name.slice(0, 2))}</span><span class="t"><b>${esc(i.name)}</b><span>${ref ? esc(ref.store) + ' · ' + eur(pk) + perUnitLabel(i.unit) : 'Aucune référence'}${res > 0 ? ' · réservé ' + q(res, i.unit) : ''}</span></span><span class="v">${i.untracked||unseen?'':q(st,i.unit)}<small style="${low ? 'color:var(--rd)' : ''}">${status}</small></span></button>`; };
+  return `<p class="sm muted">${catalogue?'Tous les ingrédients de tes recettes et de tes achats. Ouvre une fiche pour l’ajouter à tes stocks.':'Tes achats et les produits que tu as choisis de suivre.'}</p><input class="i" id="sq" placeholder="Rechercher (ex. sucre, choco…)" value="${esc(qy)}" data-act-in="sq" style="margin-bottom:12px">
   <div class="btns" style="margin-bottom:14px"><button class="btn" data-act="newIng">${ico('plus')} Produit</button><button class="btn" data-act="buy">${ico('cart')} Achat</button><button class="btn" data-act="inventory">${ico('check')} Inventaire</button><button class="btn" data-act="consumeQuick">${ico('scale')} Consommation</button></div>
   ${qy ? `<div class="list">${list.map(row).join('') || '<div class="empty">Aucun résultat.</div>'}</div>` : cats.map(c => `<div class="sec" style="margin-top:16px"><h2 style="font-size:16px">${esc(c)}</h2></div><div class="list">${list.filter(i => i.cat === c).map(row).join('')}</div>`).join('')}`;
 }
@@ -102,21 +108,32 @@ function stTools() {
 }
 
 /* ---- fiche ingrédient ---- */
+function stockPinButton(i){
+ const idx=E.stockIndex(S);
+ if(i.untracked||idx.history.has(i.id))return '';
+ return `<button class="btn w" style="margin-bottom:12px" data-act="pinStock" data-id="${i.id}">${idx.tracked.has(i.id)?'Retirer de Mes stocks':'Ajouter à Mes stocks'}</button>`;
+}
+ACT.pinStock=el=>{
+ const i=E.ing(S,el.dataset.id);if(!i||i.untracked)return;
+ const tracked=E.stockIndex(S).tracked.has(i.id);
+ commit(tracked?'Fiche conservée au catalogue':'Produit suivi. Quantité inchangée.',()=>{i.inventoryPinned=!tracked;});
+};
 VIEWS.ing = () => {
   const i = E.ing(S, R.id); if (!i) return '<div class="empty">Introuvable.</div>';
   const refs = E.refsOf(S, i.id), st = E.stock(S, i.id), res = E.reserved(S, i.id), sel = E.ref(S, R.ref) || E.favRef(S, i.id);
   const ps = sel ? E.priceStats(sel) : null, lots = S.lots.filter(l => l.ingId === i.id && l.qty > 0);
   const needs = E.allNeeds(S).ing[i.id] || 0, recs = S.recipes.filter(r => r.lines.some(l => l.type !== 'r' && l.id === i.id));
-  if (sel) afterRender.push(() => drawChart(sel));
+  if (ps) afterRender.push(() => drawChart(sel));
   return `<div style="display:flex;align-items:center;gap:6px;margin-top:8px"><button class="ib" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button><span class="chip">${esc(i.cat)}</span>${i.perish ? '<span class="chip a">périssable · FEFO</span>' : '<span class="chip">FIFO</span>'}</div>
   <h1 style="font-size:clamp(30px,7vw,42px);margin:8px 0 14px">${esc(i.name)}</h1>
+  ${stockPinButton(i)}
   <div class="kpis"><div class="kpi"><b>${q(st, i.unit)}</b><span>En stock</span></div><div class="kpi"><b>${q(res, i.unit)}</b><span>Réservé</span></div><div class="kpi"><b style="${st - res < 0 ? 'color:var(--rd)' : ''}">${q(st - res, i.unit)}</b><span>Disponible</span></div><div class="kpi"><b>${q(needs, i.unit)}</b><span>Besoin projets à venir</span></div></div>
-  <div class="sec"><h2>Références achetées</h2><button class="lnk" data-act="newRef" data-id="${i.id}">Ajouter</button></div>
+  <div class="sec"><h2>Références du produit</h2><button class="lnk" data-act="newRef" data-id="${i.id}">Ajouter</button></div>
   <div class="list">${refs.map(r => { const k = perKgOf(r), lp = E.lastPrice(r); return `<div class="row" data-go="ing" data-id="${i.id}" data-ref="${r.id}" style="${sel && sel.id === r.id ? 'background:var(--fl2)' : ''}"><span class="av" style="${i.fav === r.id ? 'background:var(--ch);color:var(--bg)' : ''}">${ico('star')}</span><span class="t"><b>${esc(r.name)}</b><span>${esc(r.brand)} · ${esc(r.store)} · ${q(r.size, r.unit)}${r.tag ? ' · ' + esc(r.tag) : ''}</span></span><span class="v">${lp ? eur(lp.price) : '—'}<small>${eur(k)}${perUnitLabel(r.unit)}</small></span></div>`; }).join('') || '<div class="empty">Aucune référence.</div>'}</div>
   ${sel ? `<div class="sec"><h2>Prix · ${esc(sel.name)}</h2></div>
-  <div class="panel" style="padding:16px"><div class="kpis" style="box-shadow:none;margin-bottom:12px"><div class="kpi"><b>${eur(ps.last.price)}</b><span>Dernier prix connu · ${fd(ps.last.date)}</span></div><div class="kpi"><b>${ps.lastPaid ? eur(ps.lastPaid.price) : '—'}</b><span>Dernier prix payé${ps.lastPaid ? ' · ' + fd(ps.lastPaid.date) : ''}</span></div><div class="kpi"><b>${eur(ps.avg)}</b><span>Moyenne${perUnitLabel(sel.unit)} · min ${eur(ps.min)} · max ${eur(ps.max)}</span></div><div class="kpi"><b style="color:${ps.evo > 0 ? 'var(--rd)' : ps.evo < 0 ? 'var(--sa)' : 'inherit'}">${pct(ps.evo, 1)}</b><span>Évolution depuis le relevé précédent</span></div></div>
+  <div class="panel" style="padding:16px">${ps?`<div class="kpis" style="box-shadow:none;margin-bottom:12px"><div class="kpi"><b>${eur(ps.last.price)}</b><span>Dernier prix connu · ${fd(ps.last.date)}</span></div><div class="kpi"><b>${ps.lastPaid ? eur(ps.lastPaid.price) : '—'}</b><span>Dernier prix payé${ps.lastPaid ? ' · ' + fd(ps.lastPaid.date) : ''}</span></div><div class="kpi"><b>${eur(ps.avg)}</b><span>Moyenne${perUnitLabel(sel.unit)} · min ${eur(ps.min)} · max ${eur(ps.max)}</span></div><div class="kpi"><b style="color:${ps.evo > 0 ? 'var(--rd)' : ps.evo < 0 ? 'var(--sa)' : 'inherit'}">${pct(ps.evo, 1)}</b><span>Évolution depuis le relevé précédent</span></div></div>
    <svg id="chart" style="width:100%;height:170px;display:block;touch-action:none" role="img" aria-label="Historique des prix"></svg><div id="chartTip" class="sm muted" style="min-height:22px;text-align:center"></div>
-   <div class="btns" style="margin-top:8px"><button class="btn" data-act="recPrice" data-id="${sel.id}">Nouveau relevé</button><button class="btn" data-act="buy" data-id="${sel.id}">${ico('cart')} Acheter</button>${i.fav !== sel.id ? `<button class="btn" data-act="setFav" data-id="${sel.id}">${ico('star')} Favori</button>` : ''}<button class="btn" data-act="editRef" data-id="${sel.id}">${ico('edit')} Fiche</button></div>
+`:'<p class="muted">Aucun prix renseigné. Ajoute un relevé ou enregistre ton achat.</p>'}   <div class="btns" style="margin-top:8px"><button class="btn" data-act="recPrice" data-id="${sel.id}">Nouveau relevé</button><button class="btn" data-act="buy" data-id="${sel.id}">${ico('cart')} Acheter</button>${i.fav !== sel.id ? `<button class="btn" data-act="setFav" data-id="${sel.id}">${ico('star')} Favori</button>` : ''}<button class="btn" data-act="editRef" data-id="${sel.id}">${ico('edit')} Fiche</button></div>
    <p class="xs muted" style="margin-bottom:0">Les relevés en magasin et les prix réellement payés sont distingués. Le nouveau prix sert aux futures estimations ; les projets terminés et les devis acceptés restent figés.</p></div>` : ''}
   <div class="sec"><h2>Lots</h2><span class="muted sm">${i.perish ? 'date limite la plus proche d’abord' : 'plus ancien d’abord'}</span></div>
   <div class="list">${lots.map(lotRow).join('') || '<div class="empty">Aucun lot en stock.</div>'}</div>
@@ -147,15 +164,16 @@ function drawChart(ref) {
 }
 
 /* ---- courses globales ---- */
-VIEWS.courses = () => {
-  const rows = E.shopping(S), show = R.sub === 'tout', miss = rows.filter(r => r.missing > 0);
+VIEWS.courses = (embedded=false) => {
+  embedded=embedded===true;
+  const rows = E.buyList(S), show = R.sub === 'tout', miss = rows.filter(r => r.missing > 0);
   const done = miss.filter(r => (S.shop[r.ingId] || {}).checked).length;
-  const byStore = {}; for (const r of (show ? rows : miss)) (byStore[r.ref ? r.ref.store : 'Sans magasin'] = byStore[r.ref ? r.ref.store : 'Sans magasin'] || []).push(r);
-  return `<div style="display:flex;align-items:center;gap:6px;margin-top:8px"><button class="ib" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button></div>
-  <div class="hd" style="margin-top:0"><div><h1>Courses</h1><p>${E.activeProjects(S).length} projets à venir · ${miss.length} articles</p>${orn()}</div></div><p class="sm muted" style="margin-top:-6px">Stock calculé à la date de chaque préparation : un produit qui sera périmé ce jour-là n’est pas compté.</p>
+  const byStore = Object.create(null); for (const r of (show ? rows : miss)) (byStore[r.ref ? r.ref.store : 'Sans magasin'] = byStore[r.ref ? r.ref.store : 'Sans magasin'] || []).push(r);
+  return `${embedded?'':`<div style="display:flex;align-items:center;gap:6px;margin-top:8px"><button class="ib" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button></div>
+  <div class="hd" style="margin-top:0"><div><h1>Courses</h1><p>${E.activeProjects(S).length} projets à venir · ${miss.length} articles</p>${orn()}</div></div>`}<p class="sm muted" style="margin-top:-6px">Stock calculé à la date de chaque préparation : un produit qui sera périmé ce jour-là n’est pas compté.</p>
   <div class="panel" style="padding:16px"><div style="display:flex;justify-content:space-between;align-items:baseline"><b style="font:650 30px var(--ti)" class="num">${eur(miss.some(r => r.spend == null && !(S.shop[r.ingId] || {}).checked) ? null : miss.filter(r => !(S.shop[r.ingId] || {}).checked).reduce((a, r) => a + r.spend, 0))}</b><span class="muted">reste à acheter</span></div>${miss.some(r => r.spend == null) ? '<div class="note a" style="margin-top:8px">Certains prix sont inconnus : total non calculé.</div>' : ''}<div class="bar" style="margin:10px 0 4px"><i style="width:${miss.length ? done / miss.length * 100 : 100}%"></i></div><span class="sm muted">${done}/${miss.length} cochés · total prévu ${eur(miss.some(r => r.spend == null) ? null : miss.reduce((a, r) => a + r.spend, 0))}</span></div>
-  <div class="seg" style="margin:14px 0"><button aria-pressed="${!show}" data-go="courses">À acheter</button><button aria-pressed="${show}" data-go="courses" data-sub="tout">Tout afficher</button></div>
-  ${Object.entries(byStore).map(([st, rs]) => `<div class="sec"><h2 style="font-size:17px">${esc(st)}</h2></div><div class="list">${rs.map(r => { const ing = E.ing(S, r.ingId), c = (S.shop[r.ingId] || {}).checked; return `<div class="row ${c ? 'done' : ''}" ${r.missing > 0 ? `data-act="shopck" data-id="${r.ingId}"` : ''}>${r.missing > 0 ? `<span class="ck ${c ? 'on' : ''}">${ico('check', 3)}</span>` : `<span class="ck on">${ico('check', 3)}</span>`}<span class="t"><b>${r.missing > 0 && r.ref ? r.packs + ' × ' : ''}${esc(r.ref ? r.ref.name : ing.name)}</b><span>Besoin ${q(r.need, ing.unit)} dès le ${fd(r.date)} · stock ${q(r.stock, ing.unit)} · ${r.missing > 0 ? 'manque ' + q(r.missing, ing.unit) : 'suffisant'}</span></span><span class="v">${r.missing > 0 ? eur(r.spend) : ''}${c ? `<small><button class="lnk" data-act="buy" data-id="${r.ref ? r.ref.id : ''}" data-packs="${r.packs}">Confirmer l’achat</button></small>` : ''}</span></div>`; }).join('')}</div>`).join('') || '<div class="note g">Tes stocks couvrent tous tes projets.</div>'}
+  ${embedded?'':`  <div class="seg" style="margin:14px 0"><button aria-pressed="${!show}" data-go="courses">À acheter</button><button aria-pressed="${show}" data-go="courses" data-sub="tout">Tout afficher</button></div>`}
+  ${Object.entries(byStore).map(([st, rs]) => `<div class="sec"><h2 style="font-size:17px">${esc(st)}</h2></div><div class="list">${rs.map(r => { const ing = E.ing(S, r.ingId), c = (S.shop[r.ingId] || {}).checked; return `<div class="row ${c ? 'done' : ''}" ${r.missing > 0 ? `data-act="shopck" data-id="${r.ingId}"` : ''}>${r.missing > 0 ? `<span class="ck ${c ? 'on' : ''}">${ico('check', 3)}</span>` : `<span class="ck on">${ico('check', 3)}</span>`}<span class="t"><b>${r.missing > 0 && r.ref ? r.packs + ' × ' : ''}${esc(r.ref ? r.ref.name : ing.name)}</b><span>${r.manual?'Ajout manuel':`Besoin ${q(r.need, ing.unit)} dès le ${fd(r.date)}`} · stock ${q(r.stock, ing.unit)} · ${r.manual?(r.ref?'1 paquet':'format à préciser'):r.missing > 0 ? 'manque ' + q(r.missing, ing.unit) : 'suffisant'}</span></span><span class="v">${r.missing > 0 ? eur(r.spend) : ''}${r.manual?`<small><button class="lnk" data-act="unlistManual" data-id="${r.ingId}">Retirer</button></small>`:''}${!r.ref?`<small><button class="lnk" data-act="newRef" data-id="${r.ingId}">Ajouter un format</button></small>`:c ? `<small><button class="lnk" data-act="buy" data-id="${r.ref ? r.ref.id : ''}" data-packs="${r.packs}">Confirmer l’achat</button></small>` : ''}</span></div>`; }).join('')}</div>`).join('') || '<div class="note g">Rien à acheter pour le moment.</div>'}
   <div class="btns" style="margin-top:14px"><button class="btn" data-act="copyList">${ico('copy')} Copier la liste</button><button class="btn" data-act="ticket">${ico('receipt')} Rapprocher un ticket</button></div>
   <p class="xs muted">Cocher un article ne modifie pas le stock. « Confirmer l’achat » ou l’import du ticket crée l’entrée en stock, une seule fois.</p>`;
 };
@@ -207,7 +225,7 @@ function updQuant() {
   if (m === 'rect') f = g('l1') > 0 && g('w1') > 0 ? E.scale.rect(g('l1'), g('w1'), g('l2'), g('w2')) : null;
   const out = $('#cqOut'); if (!(f > 0)) { out.innerHTML = '<div class="note a">Valeurs à compléter (pas de division par zéro).</div>'; return; }
   const c = E.recipeCost(S, r.id, f);
-  out.innerHTML = `<div style="display:flex;align-items:baseline;gap:10px"><b style="font:650 38px var(--ti)" class="num">× ${nf(f, 4)}</b><span class="muted">${q(r.yield * f, 'g')} · ${eur(c.total)}</span></div>
+  out.innerHTML = `<div style="display:flex;align-items:baseline;gap:10px"><b style="font:650 38px var(--ti)" class="num">× ${nf(f, 4)}</b><span class="muted">${q(E.batchYield(r) * f, 'g')} · ${eur(c.total)}</span></div>
   <table class="t"><tbody>${r.lines.map(l => `<tr><td>${esc(l.type === 'r' ? recName(l.id) : ingName(l.id))}</td><td class="n">${q(l.qty * f, l.type === 'r' ? 'g' : E.ing(S, l.id).unit)}</td></tr>`).join('')}</tbody></table>
   <div class="btns" style="margin-top:10px"><button class="btn" data-act="rf" data-id="${r.id}" data-f="${f}" data-open="1">Voir la recette adaptée</button><button class="btn" data-act="toProject" data-id="${r.id}" data-f="${f}">Ajouter à un projet</button></div>`;
 }

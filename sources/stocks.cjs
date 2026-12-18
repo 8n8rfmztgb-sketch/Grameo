@@ -1,0 +1,56 @@
+const fs=require('node:fs'),vm=require('node:vm'),a=require('node:assert/strict'),E=require('./engine.js'),{seedState}=require('./seed.js');
+const S=seedState(),ctx=vm.createContext({E,S,VIEWS:{},ACT:{},CAT:{},R:{},afterRender:[],esc:String,ico:()=>'',orn:()=>'',eur:v=>v==null?'—':String(v),q:(v,u)=>v+' '+u,perKgOf:()=>0,perUnitLabel:()=>'',fd:String,srcOf:r=>r.source,commit:(msg,fn)=>fn()});
+function load(f,from,to){
+ const s=fs.readFileSync(f+'.js','utf8'),i=s.indexOf(from),j=to?s.indexOf(to,i+1):s.length;
+ a.ok(i>=0&&j>i);vm.runInContext(s.slice(i,j),ctx);
+}
+load('ai','const BASE_ING','const AI_RECIPES');
+load('ai_ui','function baseMatch','function adoptAI');
+load('catalog','function catPage','function catReport');
+load('catalog','function linesHTML','function unsureHTML');
+load('app3','VIEWS.stocks =','function stProducts');
+load('app3','function stProducts','function stPlaces');
+load('app3','function stockPinButton','VIEWS.ing =');
+load('app3','VIEWS.courses =','/* ---- devis');
+load('app5','ACT.copyList =','ACT.unlistManual');
+const pack=JSON.parse(fs.readFileSync(['../public/imports/grameo-viennoiseries-v1.json','../public/grameo-viennoiseries-v1.json'].find(f=>fs.existsSync(f)),'utf8'));
+S.books=[];ctx.gloss=String;ctx.methodBtns=()=>"";
+ctx.importCatalog(pack);
+const original=JSON.stringify(S),idx=E.stockIndex(S);
+a.equal(idx.items.length,0);a.equal(S.recipes.length,pack.recipes.length);
+a.ok(idx.catalog.some(i=>i.name==='Amandes hachées torréfiées'));
+a.ok(!idx.catalog.some(i=>/rafraîchi$/i.test(i.name)));
+for(const key of ['stPlaces','stPreps','stPurchases','stCompare','stTools','stLab'])ctx[key]=()=>'';
+const render=sub=>{ctx.R={sub};return ctx.VIEWS.stocks()};
+a.match(render('produits'),/Ton stock est vide/);a.doesNotMatch(render('produits'),/Amandes hachées/);
+a.match(render('catalogue'),/Amandes hachées/);a.doesNotMatch(render('catalogue'),/épuisé/i);
+a.match(render('besoins'),/Rien à acheter/);a.match(ctx.VIEWS.courses(),/Courses/);
+a.equal(original,JSON.stringify(S));
+const levains=S.recipes.filter(r=>r.ext?.includes(':levain_'));a.equal(levains.length,2);
+for(const r of levains){
+ const transfers=r.lines.filter(l=>E.isCarry(r,l));a.equal(transfers.length,4);
+ const needs=E.expand(S,r.id,1).ing;
+ for(const l of transfers)a.equal(needs[l.id],undefined);
+ a.equal(E.effYield(r),r.name==='Levain liquide'?7000:2000);
+ a.equal(E.effYield({...r,yield:1800}),1800);
+ a.equal((ctx.linesHTML(r,1).match(/À prélever/g)||[]).length,4);
+ a.equal(Object.values(needs).reduce((a,v)=>a+v,0),r.name==='Levain liquide'?10160:4735);
+}
+const i=idx.catalog.find(i=>i.name==='Amandes hachées torréfiées');
+ctx.ACT.pinStock({dataset:{id:i.id}});a.match(render('produits'),/À renseigner/);
+ctx.ACT.pinStock({dataset:{id:i.id}});a.equal(E.stockIndex(S).items.length,0);
+const p={id:'p',date:E.addDays(E.today(),3),status:'prévu',items:[{id:'p1',recipeId:levains[0].id,factor:1}]};
+S.projects.push(p);a.match(render('besoins'),/Farine/);a.doesNotMatch(render('besoins'),/rafraîchi|levain chef/i);
+let copied;ctx.copy=s=>{copied=s};ctx.ACT.copyList();a.match(copied,/Farine/);a.match(copied,/Total prévu : —/);
+const ref={id:'r',ingId:i.id,unit:i.unit,name:i.name,size:100,store:'Labo',prices:[]};S.refs.push(ref);i.fav=ref.id;
+E.recordPrice(S,ref.id,2);a.equal(E.stockIndex(S).items.length,0);
+S.shop[i.id]={manual:true};a.match(render('besoins'),/Ajout manuel/);
+E.buy(S,ref.id,{packs:1,total:2});a.equal(S.shop[i.id],undefined);a.equal(E.stockIndex(S).items.length,1);a.match(render('produits'),/100 g/);
+E.consume(S,i.id,100);a.match(render('produits'),/Épuisé/);
+a.equal(E.stockIndex(S).items.length,1);
+console.log('OK · livre complet, trois onglets, reprises, ajout et retrait, projet, liste sans référence, prix en rayon, achat et épuisement');
+load('app3','VIEWS.ing =','function drawChart');
+load('app3','function lotRow','function stPreps');
+ctx.algChips=()=>'';ctx.R={id:i.id};ref.prices=[];
+a.match(ctx.VIEWS.ing(),/Aucun prix renseigné/);
+a.equal(render('catalogue').includes('À prélever'),false);

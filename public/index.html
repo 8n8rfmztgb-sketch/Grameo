@@ -63,6 +63,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .tmastop{width:100%;min-height:64px;border:0;border-radius:18px;background:var(--go);color:#fff;font:700 20px system-ui,-apple-system,sans-serif;margin-top:12px;cursor:pointer}
 @media(prefers-reduced-motion:reduce){.tmabell svg{animation:none}}
 .qstep{display:grid;grid-template-columns:52px minmax(0,110px) 52px;gap:8px;align-items:center}.qstep .ib{width:52px;height:48px;border-radius:14px;border:1px solid var(--ln);background:var(--sf);font:600 24px/1 system-ui,-apple-system,sans-serif;color:var(--ch)}.qstep .i{text-align:center;font-size:20px;font-weight:650}
+.seg.stockTabs button{padding-inline:10px;font-size:13px}
 </style>
 </head>
 <body>
@@ -230,6 +231,35 @@ const E = (() => {
   // un lot n'est utilisable qu'à partir de sa date d'entrée et jusqu'à sa date limite
   E.usable = (lot, today = E.today()) => lot.qty > 1e-9 && (!lot.date || lot.date <= today) && !(lot.dlc && lot.dlc < today);
   E.lotsOf = (S, ingId, today) => S.lots.filter(l => l.ingId === ingId && E.usable(l, today));
+  // Un ingrédient d'une fiche n'est pas une entrée en stock.
+  E.stockIndex = S => {
+    const history=new Set(), expired=new Set(), tracked=new Set(), internal=new Set(), regular=new Set();
+    for(const l of S.lots){
+      if(l.init>0||l.qty>0||(l.init==null&&l.qty===0))history.add(l.ingId);
+      if(l.qty>0 && l.dlc && l.dlc<E.today())expired.add(l.ingId);
+    }
+    for(const m of S.moves||[])if(m.ingId && m.qty)history.add(m.ingId);
+    const paid=new Set((S.purchases||[]).flatMap(p=>(p.lines||[]).map(l=>l.refId)));
+    for(const r of S.refs){
+      if(paid.has(r.id)||(r.prices||[]).some(p=>p.kind==='payé'))history.add(r.ingId);
+      if(r.tag==='favori'&&!r.archived&&E.ing(S,r.ingId)?.inventoryPinned!==false)tracked.add(r.ingId);
+    }
+    for(const r of S.recipes)for(const l of r.lines||[])if(l.type!=='r')
+      (E.isCarry(r,l)?internal:regular).add(l.id);
+    for(const i of S.ings)if(i.inventoryPinned || history.has(i.id))tracked.add(i.id);
+    const items=S.ings.filter(i=>tracked.has(i.id)&&!i.untracked);
+    const catalog=S.ings.filter(i=>!internal.has(i.id)||regular.has(i.id)||tracked.has(i.id)||S.refs.some(r=>r.ingId===i.id));
+    return {items,catalog,history,expired,tracked};
+  };
+  // Un prélèvement du groupe précédent reste lisible sur la fiche du levain.
+  E.isCarry=(r,l)=>{
+    if(!/^grameo-viennoiseries:levain_(dur|liquide)$/.test(r.ext||'') || !l.group || !l.label || l.type==='r')return false;
+    const norm=t=>E.norm(String(t).normalize('NFKC'));
+    const name=norm(l.label);
+    if(!/^(levain chef|[123](?:er|e)? rafraichi)$/.test(name))return false;
+    const k=r.lines.indexOf(l);
+    return k>0 && norm(l.group)!==name && r.lines.slice(0,k).some(x=>norm(x.group||'')===name);
+  };
   E.stock = (S, ingId, today) => E.lotsOf(S, ingId, today).reduce((a, l) => a + l.qty, 0);
   E.stockValue = (S, today) => S.lots.filter(l => E.usable(l, today) && Number.isFinite(l.unitCost)).reduce((a, l) => a + l.qty * l.unitCost, 0);
   E.orderLots = (S, ingId, today) => {
@@ -278,6 +308,7 @@ const E = (() => {
     E.recordPrice(S, refId, total / recv, kind, { date, store, src: purchaseId ? 'ticket' : 'achat' }).normalPrice = total / packs;
     const lot = E.addLot(S, { ingId: ref.ingId, refId, qty, unitCost, date, dlc, loc, purchaseId, lotNo });
     E.move(S, { type: 'achat', ingId: ref.ingId, qty, cost: total, note: ref.name, date: date || E.today(), lotId: lot.id });
+    if(S.shop)delete S.shop[ref.ingId];
     return lot;
   };
   E.ticketKey = t => [String(t.store || '').toLowerCase().trim(), t.date, (+t.total).toFixed(2)].join('|');
@@ -300,12 +331,23 @@ const E = (() => {
   };
 
   /* ---- recettes : dépliage des sous-recettes (pertes de fabrication incluses) ---- */
-  E.effYield = r => r && r.yield > 0 ? r.yield * (1 - Math.min(90, Math.max(0, r.loss || 0)) / 100) : (r ? r.yield : 0);
+  // Le rendement auto de l'ancien import cumulait les phases et leurs reprises.
+  // N'interpréter que les fiches du livre dont le rendement est encore cette somme.
+  E.batchYield=r=>{
+    if(!r)return 0;
+    if(!/^grameo-viennoiseries:levain_(dur|liquide)$/.test(r.ext||'') ||
+       !r.lines?.some(l=>E.isCarry(r,l)) ||
+       r.lines.reduce((a,l)=>a+(+l.qty||0),0)!==r.yield)return r.yield;
+    const final=r.lines.filter(l=>E.norm(l.group)==='levain tout point');
+    return final.some(l=>E.isCarry(r,l))?final.reduce((a,l)=>a+(+l.qty||0),0):r.yield;
+  };
+  E.effYield = r => r && r.yield > 0 ? E.batchYield(r) * (1 - Math.min(90, Math.max(0, r.loss || 0)) / 100) : (r ? r.yield : 0);
   E.expand = (S, recipeId, factor, out, opt = {}, stack = []) => {
     out = out || { ing: {}, preps: {}, errors: [] };
     if (stack.includes(recipeId)) { out.errors.push('Cycle détecté : ' + stack.concat(recipeId).map(i => (E.rec(S, i) || {}).name).join(' → ')); return out; }
     const r = E.rec(S, recipeId); if (!r) { out.errors.push('Recette introuvable'); return out; }
     for (const ln of r.lines) {
+      if(E.isCarry(r,ln))continue;
       if(ln.unk && !(ln.qty>0))out.errors.push('Quantité à préciser dans '+r.name+' · '+(ln.label||E.ing(S,ln.id)?.name||ln.id));
       const q = ln.qty * factor;
       if (ln.type === 'r') {
@@ -407,6 +449,17 @@ const E = (() => {
     return { ing, per, shortage, remaining, first };
   };
   /* besoins simulés préparation par préparation, à la date où chacune sera faite (lots datés et dates limites respectés) */
+  E.buyList = S => {
+    const rows=E.shopping(S);
+    for(const [id,x] of Object.entries(S.shop||{})){
+      if(!x?.manual || !E.ing(S,id) || rows.some(r=>r.ingId===id && r.missing>0))continue;
+      const ref=E.ref(S,x.refId)||E.favRef(S,id),price=E.lastPrice(ref);
+      const add={ingId:id,ref,manual:true,stock:E.stock(S,id),missing:ref?.size||1,packs:1,spend:price?(price.normalPrice??price.price):null};
+      const found=rows.find(r=>r.ingId===id);
+      if(found)Object.assign(found,add);else rows.push(add);
+    }
+    return rows;
+  };
   E.allNeeds = (S, projects) => E.simulate(S, projects || E.activeProjects(S));
   E.shopping = (S, projects) => {
     const { ing, per, shortage, remaining, first } = E.allNeeds(S, projects), rows = [];
@@ -517,7 +570,7 @@ const E = (() => {
     const prep = { id: E.uid('pp'), recipeId, qty, init: qty, unitCost: null, date: E.today(), dlc: opt.dlc || '', loc: opt.loc || 'Réfrigérateur', prodId: prod.id };
     S.preps.push(prep); prod.prepId = prep.id;
     runBatch(S, n, actual, prod);
-    r.yieldHist = (r.yieldHist || []).concat([{ date: E.today(), theo: r.yield * factor, real: qty }]).slice(-20);
+    r.yieldHist = (r.yieldHist || []).concat([{ date: E.today(), theo: E.batchYield(r) * factor, real: qty }]).slice(-20);
     S.productions.push(prod); return prep;
   };
   /* fabrication hors projet (produit fini) */
@@ -1257,7 +1310,7 @@ function alerts() {
   const A = [], T = E.today(), soon = E.addDays(T, S.settings.lowDays || 3);
   const reg = S.productions.filter(p => p.status === 'à régulariser');
   if (reg.length) A.push({ l: 'r', i: 'alert', t: `${reg.length} fabrication${reg.length > 1 ? 's' : ''} à régulariser`, s: 'Stock ou prix manquant au moment de la fabrication · coût non définitif', go: ['prods', null, 'reg'] });
-  const shop = E.shopping(S).filter(r => r.missing > 0);
+  const shop = E.buyList(S).filter(r => r.missing > 0);
   if (shop.length) A.push({ l: 'a', i: 'cart', t: `${shop.length} ingrédient${shop.length > 1 ? 's' : ''} à acheter`, s: shop.some(r => r.spend == null) ? 'Certains prix sont à compléter' : 'Environ ' + eur(shop.reduce((a, r) => a + r.spend, 0)) + ' en magasin', go: ['courses'] });
   if ((S.ings.length || S.recipes.length) && (!S.settings.lastBackup || E.daysBetween(S.settings.lastBackup, T) > 30)) A.push({ l: 'a', i: 'down', t: 'Sauvegarde conseillée', s: S.settings.lastBackup ? 'Dernière sauvegarde le ' + fd(S.settings.lastBackup) : 'Aucune sauvegarde exportée pour l’instant', go: ['settings'] });
   for (const l of S.lots) if (l.qty > 0 && l.dlc && l.dlc < T && !l.ack) A.push({ l: 'r', i: 'alert', t: `${ingName(l.ingId)} périmé`, s: q(l.qty, E.ing(S, l.ingId).unit) + ' · ' + fd(l.dlc) + ' · exclu du stock disponible', go: ['ing', l.ingId] });
@@ -1500,6 +1553,7 @@ VIEWS.recipe = () => {
   <div class="sec"><h2>Adapter</h2>${f !== 1 ? `<button class="lnk" data-act="rf" data-id="${r.id}" data-f="1">Revenir à ×1</button>` : ''}</div>
   <div class="seg scalegrid">${[.5, 1, 1.5, 2, 3].map(x => `<button aria-pressed="${Math.abs(f - x) < 1e-9}" data-act="rf" data-id="${r.id}" data-f="${x}">×${nf(x, 1)}</button>`).join('')}<button data-act="scaleRecipe" data-id="${r.id}">Adapter ${r.pu && r.pu !== 'parts' ? 'aux ' + PU(r) : 'aux parts'} ou au moule</button></div>
   <div class="sec"><h2>Ingrédients</h2><button class="lnk" data-act="editRecipe" data-id="${r.id}">Modifier</button></div>
+  ${E.batchYield(r)!==r.yield?'<p class="note">Rendement estimé sur le levain tout point. Les prélèvements des rafraîchis sont déjà compris dans les pesées.</p>':''}
   ${linesHTML(r, f)}
   <div class="sec"><h2>Allergènes</h2></div><div class="panel" style="padding:14px 16px">${algChips(al)}</div>`}
   ${r.steps && r.steps.length ? `<div class="sec"><h2>Étapes</h2><span class="muted sm">${r.steps.filter(s => s.img).length} illustrée(s)</span></div><div class="list">${r.steps.map((s, i) => `<div style="padding:14px 16px;${i ? 'border-top:1px solid var(--ln)' : ''}"><div style="display:flex;gap:12px;align-items:flex-start"><span class="av" style="width:32px;height:32px;font-size:16px">${i + 1}</span><span style="flex:1;white-space:pre-line">${gloss(s.t)}${tmChips(s.t, s.min, r.name)}${s.ded ? '<span class="xs muted" style="display:block;margin-top:4px">Légende déduite de la photo</span>' : ''}${methodBtns(s.t, r.id)}</span><button class="ib" data-act="stepImg" data-id="${r.id}" data-i="${i}" aria-label="Image de l’étape">${ico('cam')}</button></div>${s.img ? `<div style="margin:10px 0 0 44px">${stepImgHTML(s)}</div>` : ''}</div>`).join('')}</div>` : ''}
@@ -1518,20 +1572,25 @@ VIEWS.recipe = () => {
 /* ---- stocks ---- */
 VIEWS.stocks = () => {
   const tab = R.sub || 'produits';
-  const tabs = [['produits', 'Produits'], ['lieux', 'Emplacements'], ['preps', 'Préparations'], ['achats', 'Achats'], ['comparer', 'Comparateur'], ['materiel', 'Matériel'], ['carnet', 'Carnet labo']];
-  const body = { produits: stProducts, lieux: stPlaces, preps: stPreps, achats: stPurchases, comparer: stCompare, materiel: stTools, carnet: stLab }[tab]();
+  const tabs = [['produits', 'Mes stocks'], ['catalogue','Catalogue'], ['besoins','À acheter'], ['lieux', 'Emplacements'], ['preps', 'Préparations'], ['achats', 'Achats'], ['comparer', 'Comparateur'], ['materiel', 'Matériel'], ['carnet', 'Carnet labo']];
+  afterRender.push(()=>{const active=document.querySelector('[data-go="stocks"][aria-pressed="true"]');if(active){const bar=active.parentElement;bar.scrollLeft=Math.max(0,active.getBoundingClientRect().right-bar.getBoundingClientRect().right+10);}});
+  const body = { produits: stProducts, catalogue:()=>stProducts(true), besoins:()=>VIEWS.courses(true), lieux: stPlaces, preps: stPreps, achats: stPurchases, comparer: stCompare, materiel: stTools, carnet: stLab }[tab]();
   return `<div class="hd"><div><h1>Stocks</h1><p>${S.ings.length ? `Valeur ${eur(E.stockValue(S))} · ${S.lots.filter(l => E.usable(l)).length} lots disponibles` : 'Produits, prix, achats et matériel'}</p>${orn()}</div><button class="btn p" data-go="shop">${ico('cam')} Mode magasin</button></div>
-  <div class="seg" style="margin-bottom:14px">${tabs.map(([k, l]) => `<button aria-pressed="${tab === k}" data-go="stocks" data-sub="${k}">${l}</button>`).join('')}</div>${body}`;
+  <div class="seg stockTabs" style="margin-bottom:14px">${tabs.map(([k, l]) => `<button aria-pressed="${tab === k}" data-go="stocks" data-sub="${k}">${l}</button>`).join('')}</div>${body}`;
 };
-function stProducts() {
-  if (!S.ings.length) return `<div class="panel" style="padding:24px;text-align:center"><span class="si" style="margin:0 auto;width:54px;height:54px;border-radius:16px;background:var(--nv);color:var(--cr);display:grid;place-items:center">${ico('jar')}</span><h2 style="font-size:28px;margin:12px 0 6px">Aucun produit</h2><p class="muted">Enregistre un produit une seule fois : son prix, sa marque et son conditionnement seront proposés partout.</p></div>
+function stProducts(catalogue=false) {
+  const idx=E.stockIndex(S), source=catalogue?idx.catalog:idx.items;
+  if(catalogue&&!source.length)return '<p class="empty">Le catalogue se remplit avec tes recettes et tes produits.</p>';
+  if (!source.length) return `<div class="panel" style="padding:24px;text-align:center"><span class="si" style="margin:0 auto;width:54px;height:54px;border-radius:16px;background:var(--nv);color:var(--cr);display:grid;place-items:center">${ico('jar')}</span><h2 style="font-size:28px;margin:12px 0 6px">Ton stock est vide</h2><p class="muted">Enregistre un achat ou sélectionne un ingrédient dans le catalogue. Les recettes seules ne remplissent pas ton stock.</p><button class="btn" data-go="stocks" data-sub="catalogue">Ouvrir le catalogue</button></div>
    <div class="opt" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px">${[['photo', 'cam', 'Photographier'], ['ticket', 'receipt', 'Importer un ticket'], ['newIng', 'edit', 'Saisie rapide'], ['barcode', 'bar', 'Code-barres']].map(([a, i, t]) => `<button class="btn" style="min-height:64px" data-act="${a}">${ico(i)} ${t}</button>`).join('')}</div>`;
-  const qy = R.q || ''; const cats = [...new Set(S.ings.map(i => i.cat))];
-  const list = qy ? E.findIng(S, qy) : S.ings.slice().sort((a, b) => a.cat.localeCompare(b.cat) || a.name.localeCompare(b.name));
+  const qy = R.q || ''; const cats = [...new Set(source.map(i => i.cat))].sort((a,b)=>String(a).localeCompare(String(b),'fr'));
+  const list = qy ? E.findIng(S,qy).filter(i=>source.includes(i)) : source.slice().sort((a,b)=>a.name.localeCompare(b.name,'fr'));
   afterRender.push(() => { const i = $('#sq'); if (i && R.q) { i.focus(); i.setSelectionRange(99, 99); } });
   const reserved=E.reservations(S); const row = i => { const st = E.stock(S, i.id), res = reserved[i.id]||0, av = st - res, ref = E.favRef(S, i.id), pk = ref ? perKgOf(ref) : null; const low = res > 0 && av < 0;
-    return `<button class="row" data-go="ing" data-id="${i.id}"><span class="av">${esc(i.name.slice(0, 2))}</span><span class="t"><b>${esc(i.name)}</b><span>${ref ? esc(ref.store) + ' · ' + eur(pk) + perUnitLabel(i.unit) : 'Aucune référence'}${res > 0 ? ' · réservé ' + q(res, i.unit) : ''}</span></span><span class="v">${i.untracked ? 'non suivi' : q(st, i.unit)}<small style="${low ? 'color:var(--rd)' : ''}">${i.untracked ? '' : res > 0 ? 'dispo ' + q(av, i.unit) : st <= 0 ? 'épuisé' : ''}</small></span></button>`; };
-  return `<input class="i" id="sq" placeholder="Rechercher (ex. sucre, choco…)" value="${esc(qy)}" data-act-in="sq" style="margin-bottom:12px">
+    const unseen=!idx.history.has(i.id), inStock=idx.tracked.has(i.id);
+    const status=i.untracked?'Non suivi':unseen?(inStock?'À renseigner':'Catalogue'):st<=0?(idx.expired.has(i.id)?'Lot périmé':'Épuisé'):res>0?'Dispo '+q(av,i.unit):'Disponible';
+    return `<button class="row" data-go="ing" data-id="${i.id}"><span class="av">${esc(i.name.slice(0, 2))}</span><span class="t"><b>${esc(i.name)}</b><span>${ref ? esc(ref.store) + ' · ' + eur(pk) + perUnitLabel(i.unit) : 'Aucune référence'}${res > 0 ? ' · réservé ' + q(res, i.unit) : ''}</span></span><span class="v">${i.untracked||unseen?'':q(st,i.unit)}<small style="${low ? 'color:var(--rd)' : ''}">${status}</small></span></button>`; };
+  return `<p class="sm muted">${catalogue?'Tous les ingrédients de tes recettes et de tes achats. Ouvre une fiche pour l’ajouter à tes stocks.':'Tes achats et les produits que tu as choisis de suivre.'}</p><input class="i" id="sq" placeholder="Rechercher (ex. sucre, choco…)" value="${esc(qy)}" data-act-in="sq" style="margin-bottom:12px">
   <div class="btns" style="margin-bottom:14px"><button class="btn" data-act="newIng">${ico('plus')} Produit</button><button class="btn" data-act="buy">${ico('cart')} Achat</button><button class="btn" data-act="inventory">${ico('check')} Inventaire</button><button class="btn" data-act="consumeQuick">${ico('scale')} Consommation</button></div>
   ${qy ? `<div class="list">${list.map(row).join('') || '<div class="empty">Aucun résultat.</div>'}</div>` : cats.map(c => `<div class="sec" style="margin-top:16px"><h2 style="font-size:16px">${esc(c)}</h2></div><div class="list">${list.filter(i => i.cat === c).map(row).join('')}</div>`).join('')}`;
 }
@@ -1573,21 +1632,32 @@ function stTools() {
 }
 
 /* ---- fiche ingrédient ---- */
+function stockPinButton(i){
+ const idx=E.stockIndex(S);
+ if(i.untracked||idx.history.has(i.id))return '';
+ return `<button class="btn w" style="margin-bottom:12px" data-act="pinStock" data-id="${i.id}">${idx.tracked.has(i.id)?'Retirer de Mes stocks':'Ajouter à Mes stocks'}</button>`;
+}
+ACT.pinStock=el=>{
+ const i=E.ing(S,el.dataset.id);if(!i||i.untracked)return;
+ const tracked=E.stockIndex(S).tracked.has(i.id);
+ commit(tracked?'Fiche conservée au catalogue':'Produit suivi. Quantité inchangée.',()=>{i.inventoryPinned=!tracked;});
+};
 VIEWS.ing = () => {
   const i = E.ing(S, R.id); if (!i) return '<div class="empty">Introuvable.</div>';
   const refs = E.refsOf(S, i.id), st = E.stock(S, i.id), res = E.reserved(S, i.id), sel = E.ref(S, R.ref) || E.favRef(S, i.id);
   const ps = sel ? E.priceStats(sel) : null, lots = S.lots.filter(l => l.ingId === i.id && l.qty > 0);
   const needs = E.allNeeds(S).ing[i.id] || 0, recs = S.recipes.filter(r => r.lines.some(l => l.type !== 'r' && l.id === i.id));
-  if (sel) afterRender.push(() => drawChart(sel));
+  if (ps) afterRender.push(() => drawChart(sel));
   return `<div style="display:flex;align-items:center;gap:6px;margin-top:8px"><button class="ib" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button><span class="chip">${esc(i.cat)}</span>${i.perish ? '<span class="chip a">périssable · FEFO</span>' : '<span class="chip">FIFO</span>'}</div>
   <h1 style="font-size:clamp(30px,7vw,42px);margin:8px 0 14px">${esc(i.name)}</h1>
+  ${stockPinButton(i)}
   <div class="kpis"><div class="kpi"><b>${q(st, i.unit)}</b><span>En stock</span></div><div class="kpi"><b>${q(res, i.unit)}</b><span>Réservé</span></div><div class="kpi"><b style="${st - res < 0 ? 'color:var(--rd)' : ''}">${q(st - res, i.unit)}</b><span>Disponible</span></div><div class="kpi"><b>${q(needs, i.unit)}</b><span>Besoin projets à venir</span></div></div>
-  <div class="sec"><h2>Références achetées</h2><button class="lnk" data-act="newRef" data-id="${i.id}">Ajouter</button></div>
+  <div class="sec"><h2>Références du produit</h2><button class="lnk" data-act="newRef" data-id="${i.id}">Ajouter</button></div>
   <div class="list">${refs.map(r => { const k = perKgOf(r), lp = E.lastPrice(r); return `<div class="row" data-go="ing" data-id="${i.id}" data-ref="${r.id}" style="${sel && sel.id === r.id ? 'background:var(--fl2)' : ''}"><span class="av" style="${i.fav === r.id ? 'background:var(--ch);color:var(--bg)' : ''}">${ico('star')}</span><span class="t"><b>${esc(r.name)}</b><span>${esc(r.brand)} · ${esc(r.store)} · ${q(r.size, r.unit)}${r.tag ? ' · ' + esc(r.tag) : ''}</span></span><span class="v">${lp ? eur(lp.price) : '—'}<small>${eur(k)}${perUnitLabel(r.unit)}</small></span></div>`; }).join('') || '<div class="empty">Aucune référence.</div>'}</div>
   ${sel ? `<div class="sec"><h2>Prix · ${esc(sel.name)}</h2></div>
-  <div class="panel" style="padding:16px"><div class="kpis" style="box-shadow:none;margin-bottom:12px"><div class="kpi"><b>${eur(ps.last.price)}</b><span>Dernier prix connu · ${fd(ps.last.date)}</span></div><div class="kpi"><b>${ps.lastPaid ? eur(ps.lastPaid.price) : '—'}</b><span>Dernier prix payé${ps.lastPaid ? ' · ' + fd(ps.lastPaid.date) : ''}</span></div><div class="kpi"><b>${eur(ps.avg)}</b><span>Moyenne${perUnitLabel(sel.unit)} · min ${eur(ps.min)} · max ${eur(ps.max)}</span></div><div class="kpi"><b style="color:${ps.evo > 0 ? 'var(--rd)' : ps.evo < 0 ? 'var(--sa)' : 'inherit'}">${pct(ps.evo, 1)}</b><span>Évolution depuis le relevé précédent</span></div></div>
+  <div class="panel" style="padding:16px">${ps?`<div class="kpis" style="box-shadow:none;margin-bottom:12px"><div class="kpi"><b>${eur(ps.last.price)}</b><span>Dernier prix connu · ${fd(ps.last.date)}</span></div><div class="kpi"><b>${ps.lastPaid ? eur(ps.lastPaid.price) : '—'}</b><span>Dernier prix payé${ps.lastPaid ? ' · ' + fd(ps.lastPaid.date) : ''}</span></div><div class="kpi"><b>${eur(ps.avg)}</b><span>Moyenne${perUnitLabel(sel.unit)} · min ${eur(ps.min)} · max ${eur(ps.max)}</span></div><div class="kpi"><b style="color:${ps.evo > 0 ? 'var(--rd)' : ps.evo < 0 ? 'var(--sa)' : 'inherit'}">${pct(ps.evo, 1)}</b><span>Évolution depuis le relevé précédent</span></div></div>
    <svg id="chart" style="width:100%;height:170px;display:block;touch-action:none" role="img" aria-label="Historique des prix"></svg><div id="chartTip" class="sm muted" style="min-height:22px;text-align:center"></div>
-   <div class="btns" style="margin-top:8px"><button class="btn" data-act="recPrice" data-id="${sel.id}">Nouveau relevé</button><button class="btn" data-act="buy" data-id="${sel.id}">${ico('cart')} Acheter</button>${i.fav !== sel.id ? `<button class="btn" data-act="setFav" data-id="${sel.id}">${ico('star')} Favori</button>` : ''}<button class="btn" data-act="editRef" data-id="${sel.id}">${ico('edit')} Fiche</button></div>
+`:'<p class="muted">Aucun prix renseigné. Ajoute un relevé ou enregistre ton achat.</p>'}   <div class="btns" style="margin-top:8px"><button class="btn" data-act="recPrice" data-id="${sel.id}">Nouveau relevé</button><button class="btn" data-act="buy" data-id="${sel.id}">${ico('cart')} Acheter</button>${i.fav !== sel.id ? `<button class="btn" data-act="setFav" data-id="${sel.id}">${ico('star')} Favori</button>` : ''}<button class="btn" data-act="editRef" data-id="${sel.id}">${ico('edit')} Fiche</button></div>
    <p class="xs muted" style="margin-bottom:0">Les relevés en magasin et les prix réellement payés sont distingués. Le nouveau prix sert aux futures estimations ; les projets terminés et les devis acceptés restent figés.</p></div>` : ''}
   <div class="sec"><h2>Lots</h2><span class="muted sm">${i.perish ? 'date limite la plus proche d’abord' : 'plus ancien d’abord'}</span></div>
   <div class="list">${lots.map(lotRow).join('') || '<div class="empty">Aucun lot en stock.</div>'}</div>
@@ -1618,15 +1688,16 @@ function drawChart(ref) {
 }
 
 /* ---- courses globales ---- */
-VIEWS.courses = () => {
-  const rows = E.shopping(S), show = R.sub === 'tout', miss = rows.filter(r => r.missing > 0);
+VIEWS.courses = (embedded=false) => {
+  embedded=embedded===true;
+  const rows = E.buyList(S), show = R.sub === 'tout', miss = rows.filter(r => r.missing > 0);
   const done = miss.filter(r => (S.shop[r.ingId] || {}).checked).length;
-  const byStore = {}; for (const r of (show ? rows : miss)) (byStore[r.ref ? r.ref.store : 'Sans magasin'] = byStore[r.ref ? r.ref.store : 'Sans magasin'] || []).push(r);
-  return `<div style="display:flex;align-items:center;gap:6px;margin-top:8px"><button class="ib" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button></div>
-  <div class="hd" style="margin-top:0"><div><h1>Courses</h1><p>${E.activeProjects(S).length} projets à venir · ${miss.length} articles</p>${orn()}</div></div><p class="sm muted" style="margin-top:-6px">Stock calculé à la date de chaque préparation : un produit qui sera périmé ce jour-là n’est pas compté.</p>
+  const byStore = Object.create(null); for (const r of (show ? rows : miss)) (byStore[r.ref ? r.ref.store : 'Sans magasin'] = byStore[r.ref ? r.ref.store : 'Sans magasin'] || []).push(r);
+  return `${embedded?'':`<div style="display:flex;align-items:center;gap:6px;margin-top:8px"><button class="ib" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button></div>
+  <div class="hd" style="margin-top:0"><div><h1>Courses</h1><p>${E.activeProjects(S).length} projets à venir · ${miss.length} articles</p>${orn()}</div></div>`}<p class="sm muted" style="margin-top:-6px">Stock calculé à la date de chaque préparation : un produit qui sera périmé ce jour-là n’est pas compté.</p>
   <div class="panel" style="padding:16px"><div style="display:flex;justify-content:space-between;align-items:baseline"><b style="font:650 30px var(--ti)" class="num">${eur(miss.some(r => r.spend == null && !(S.shop[r.ingId] || {}).checked) ? null : miss.filter(r => !(S.shop[r.ingId] || {}).checked).reduce((a, r) => a + r.spend, 0))}</b><span class="muted">reste à acheter</span></div>${miss.some(r => r.spend == null) ? '<div class="note a" style="margin-top:8px">Certains prix sont inconnus : total non calculé.</div>' : ''}<div class="bar" style="margin:10px 0 4px"><i style="width:${miss.length ? done / miss.length * 100 : 100}%"></i></div><span class="sm muted">${done}/${miss.length} cochés · total prévu ${eur(miss.some(r => r.spend == null) ? null : miss.reduce((a, r) => a + r.spend, 0))}</span></div>
-  <div class="seg" style="margin:14px 0"><button aria-pressed="${!show}" data-go="courses">À acheter</button><button aria-pressed="${show}" data-go="courses" data-sub="tout">Tout afficher</button></div>
-  ${Object.entries(byStore).map(([st, rs]) => `<div class="sec"><h2 style="font-size:17px">${esc(st)}</h2></div><div class="list">${rs.map(r => { const ing = E.ing(S, r.ingId), c = (S.shop[r.ingId] || {}).checked; return `<div class="row ${c ? 'done' : ''}" ${r.missing > 0 ? `data-act="shopck" data-id="${r.ingId}"` : ''}>${r.missing > 0 ? `<span class="ck ${c ? 'on' : ''}">${ico('check', 3)}</span>` : `<span class="ck on">${ico('check', 3)}</span>`}<span class="t"><b>${r.missing > 0 && r.ref ? r.packs + ' × ' : ''}${esc(r.ref ? r.ref.name : ing.name)}</b><span>Besoin ${q(r.need, ing.unit)} dès le ${fd(r.date)} · stock ${q(r.stock, ing.unit)} · ${r.missing > 0 ? 'manque ' + q(r.missing, ing.unit) : 'suffisant'}</span></span><span class="v">${r.missing > 0 ? eur(r.spend) : ''}${c ? `<small><button class="lnk" data-act="buy" data-id="${r.ref ? r.ref.id : ''}" data-packs="${r.packs}">Confirmer l’achat</button></small>` : ''}</span></div>`; }).join('')}</div>`).join('') || '<div class="note g">Tes stocks couvrent tous tes projets.</div>'}
+  ${embedded?'':`  <div class="seg" style="margin:14px 0"><button aria-pressed="${!show}" data-go="courses">À acheter</button><button aria-pressed="${show}" data-go="courses" data-sub="tout">Tout afficher</button></div>`}
+  ${Object.entries(byStore).map(([st, rs]) => `<div class="sec"><h2 style="font-size:17px">${esc(st)}</h2></div><div class="list">${rs.map(r => { const ing = E.ing(S, r.ingId), c = (S.shop[r.ingId] || {}).checked; return `<div class="row ${c ? 'done' : ''}" ${r.missing > 0 ? `data-act="shopck" data-id="${r.ingId}"` : ''}>${r.missing > 0 ? `<span class="ck ${c ? 'on' : ''}">${ico('check', 3)}</span>` : `<span class="ck on">${ico('check', 3)}</span>`}<span class="t"><b>${r.missing > 0 && r.ref ? r.packs + ' × ' : ''}${esc(r.ref ? r.ref.name : ing.name)}</b><span>${r.manual?'Ajout manuel':`Besoin ${q(r.need, ing.unit)} dès le ${fd(r.date)}`} · stock ${q(r.stock, ing.unit)} · ${r.manual?(r.ref?'1 paquet':'format à préciser'):r.missing > 0 ? 'manque ' + q(r.missing, ing.unit) : 'suffisant'}</span></span><span class="v">${r.missing > 0 ? eur(r.spend) : ''}${r.manual?`<small><button class="lnk" data-act="unlistManual" data-id="${r.ingId}">Retirer</button></small>`:''}${!r.ref?`<small><button class="lnk" data-act="newRef" data-id="${r.ingId}">Ajouter un format</button></small>`:c ? `<small><button class="lnk" data-act="buy" data-id="${r.ref ? r.ref.id : ''}" data-packs="${r.packs}">Confirmer l’achat</button></small>` : ''}</span></div>`; }).join('')}</div>`).join('') || '<div class="note g">Rien à acheter pour le moment.</div>'}
   <div class="btns" style="margin-top:14px"><button class="btn" data-act="copyList">${ico('copy')} Copier la liste</button><button class="btn" data-act="ticket">${ico('receipt')} Rapprocher un ticket</button></div>
   <p class="xs muted">Cocher un article ne modifie pas le stock. « Confirmer l’achat » ou l’import du ticket crée l’entrée en stock, une seule fois.</p>`;
 };
@@ -1678,7 +1749,7 @@ function updQuant() {
   if (m === 'rect') f = g('l1') > 0 && g('w1') > 0 ? E.scale.rect(g('l1'), g('w1'), g('l2'), g('w2')) : null;
   const out = $('#cqOut'); if (!(f > 0)) { out.innerHTML = '<div class="note a">Valeurs à compléter (pas de division par zéro).</div>'; return; }
   const c = E.recipeCost(S, r.id, f);
-  out.innerHTML = `<div style="display:flex;align-items:baseline;gap:10px"><b style="font:650 38px var(--ti)" class="num">× ${nf(f, 4)}</b><span class="muted">${q(r.yield * f, 'g')} · ${eur(c.total)}</span></div>
+  out.innerHTML = `<div style="display:flex;align-items:baseline;gap:10px"><b style="font:650 38px var(--ti)" class="num">× ${nf(f, 4)}</b><span class="muted">${q(E.batchYield(r) * f, 'g')} · ${eur(c.total)}</span></div>
   <table class="t"><tbody>${r.lines.map(l => `<tr><td>${esc(l.type === 'r' ? recName(l.id) : ingName(l.id))}</td><td class="n">${q(l.qty * f, l.type === 'r' ? 'g' : E.ing(S, l.id).unit)}</td></tr>`).join('')}</tbody></table>
   <div class="btns" style="margin-top:10px"><button class="btn" data-act="rf" data-id="${r.id}" data-f="${f}" data-open="1">Voir la recette adaptée</button><button class="btn" data-act="toProject" data-id="${r.id}" data-f="${f}">Ajouter à un projet</button></div>`;
 }
@@ -1843,7 +1914,7 @@ function localAssistant(t) {
     const rs = E.refsOf(S, ing.id).map(r => [r, perKgOf(r)]).sort((a, b) => a[1] - b[1]);
     return `${ing.name}, d’après tes relevés :\n` + rs.map(([r, k]) => `• ${r.store} · ${r.name} : ${eur(k)}${perUnitLabel(ing.unit)} (relevé ${fd(E.lastPrice(r).date)})`).join('\n') + '\nCe ne sont pas des prix en direct.';
   }
-  if (/courses/.test(n)) { const rows = E.shopping(S).filter(r => r.missing > 0); return rows.length ? `À acheter pour tes projets (${eur(rows.some(r=>r.spend==null)?null:rows.reduce((a,r)=>a+r.spend,0))}) :\n` + rows.map(r => `• ${r.packs} × ${r.ref.name} (${r.ref.store})`).join('\n') + '\nLa liste interactive est dans Projets › Courses.' : 'Tes stocks couvrent tous tes projets.'; }
+  if (/courses/.test(n)) { const rows = E.buyList(S).filter(r => r.missing > 0); return rows.length ? `À acheter (${eur(rows.some(r=>r.spend==null)?null:rows.reduce((a,r)=>a+r.spend,0))}) :\n` + rows.map(r => !r.ref?'• '+ingName(r.ingId)+' · '+q(r.missing,E.ing(S,r.ingId).unit):`• ${r.packs} × ${r.ref.name} (${r.ref.store})`).join('\n') + '\nLa liste interactive est dans Projets › Courses.' : 'Tes stocks couvrent tous tes projets.'; }
   if (/demain|organise|aujourd/.test(n)) {
     const d = /aujourd/.test(n) ? E.today() : E.addDays(E.today(), 1); const ts = []; for (const p of E.activeProjects(S)) for (const t of p.tasks) if (t.day === d && !t.done) ts.push(`• ${t.t} (${p.name})`);
     return ts.length ? `${fdl(d)} :\n${ts.join('\n')}` : `Rien de prévu ${/aujourd/.test(n) ? 'aujourd’hui' : 'demain'}. Le prochain projet est « ${(E.activeProjects(S)[0] || {}).name || '—'} ».`;
@@ -1895,7 +1966,7 @@ function dataFor(s) {
   if (/stock/.test(s)) return S.ings.filter(i => i.id !== 'eau').map(i => ({ ingredient: i.name, unite: i.unit, stock: E.r2(E.stock(S, i.id)), reserve: E.r2(E.reserved(S, i.id)), prix_reference: (() => { const r = E.favRef(S, i.id); return r ? { ref: r.name, magasin: r.store, prix: (E.lastPrice(r) || {}).price, par: q(r.size, r.unit), date: (E.lastPrice(r) || {}).date } : null; })() }));
   if (/projet/.test(s)) return S.projects.map(p => { const f = projFull(p); return { nom: p.name, date: p.date, statut: p.status, parts: p.portions, budget: p.budget, cout_matieres: E.r2(f.food), cout_complet: E.r2(f.complete), depense_magasin: E.r2(E.projectSpend(S, p)), recettes: p.items.map(i => recName(i.recipeId) + ' ×' + i.factor) }; });
   if (/recette/.test(s)) return S.recipes.filter(r => !r.archived && r.kind !== 'methode').map(r => ({ nom: r.name, categorie: r.cat, base: r.base, rendement_g: r.yield, parts: r.portions, cout: E.knownRecipeCost(S, r.id) }));
-  if (/course/.test(s)) return E.shopping(S).filter(r => r.missing > 0).map(r => ({ ingredient: ingName(r.ingId), manque: E.r2(r.missing), paquets: r.packs, reference: r.ref && r.ref.name, depense: r.spend }));
+  if (/course/.test(s)) return E.buyList(S).filter(r => r.missing > 0).map(r => ({ ingredient: ingName(r.ingId), manque: E.r2(r.missing), paquets: r.packs, reference: r.ref && r.ref.name, depense: r.spend }));
   if (/prix/.test(s)) return S.refs.map(r => ({ ref: r.name, ingredient: ingName(r.ingId), magasin: r.store, historique: r.prices.map(p => [p.date, p.price, p.kind]) }));
   if (/planning|tache/.test(s)) return E.activeProjects(S).flatMap(p => p.tasks.map(t => ({ projet: p.name, jour: t.day, tache: t.t, fait: t.done })));
   return { erreur: 'sujet inconnu' };
@@ -2873,14 +2944,14 @@ ACT.pdSave = el => {
   const ingSel = ingSel0 === 'new' ? '' : ingSel0;
   if (isShop && k !== 'buy') { // en rayon : on affiche la carte magasin avec l’analyse
     
-    if(!commit(k === 'price' ? 'Prix relevé' : 'Ajouté à ta liste', () => { const ref = saveProduct(d, ingSel); addScan(d,{sim:PH.sim,ai:!PH.sim,photo}); E.recordPrice(S, ref.id, d.price, 'relevé', { store: d.store, src: PH.sim ? 'simulation' : 'photo' }); SCANS[SCANS.length - 1].refId = ref.id; SCANS[SCANS.length - 1].done = k === 'price' ? 'Prix enregistré, stock inchangé' : 'Ajouté aux courses'; if (k === 'list') S.shop[ref.ingId] = { checked: false, manual: true }; }))return;
+    if(!commit(k === 'price' ? 'Prix relevé' : 'Ajouté à ta liste', () => { const ref = saveProduct(d, ingSel); addScan(d,{sim:PH.sim,ai:!PH.sim,photo}); E.recordPrice(S, ref.id, d.price, 'relevé', { store: d.store, src: PH.sim ? 'simulation' : 'photo' }); SCANS[SCANS.length - 1].refId = ref.id; SCANS[SCANS.length - 1].done = k === 'price' ? 'Prix enregistré, stock inchangé' : 'Ajouté aux courses'; if (k === 'list') S.shop[ref.ingId] = { checked: false, manual: true, refId:ref.id }; }))return;
     closeSheet(); return;
   }
   if(k==='buy'&&!/^[1-9][0-9]*$/.test(val('pdX').trim()))return toast('Nombre entier de paquets requis.');
   if(!commit(k === 'buy' ? 'Achat ajouté au stock' : k === 'list' ? 'Ajouté à tes courses' : 'Prix enregistré, stock inchangé', () => {
     const ref = saveProduct(d, ingSel);
     if (k === 'buy') { const n = Math.max(1, Math.round(numv('pdX') || 1)); E.buy(S, ref.id, { packs: n, total: E.r2(d.price * n), store: d.store }); S.purchases.push({ id: E.uid('p'), date: E.today(), store: d.store || '', total: E.r2(d.price * n), key: '', lines: [{ refId: ref.id, packs: n, total: E.r2(d.price * n) }] }); } else E.recordPrice(S, ref.id, d.price, 'relevé', { store: d.store, src: PH.sim ? 'simulation' : 'photo' });
-    if (k === 'list') S.shop[ref.ingId] = { checked: false, manual: true };
+    if (k === 'list') S.shop[ref.ingId] = { checked: false, manual: true, refId:ref.id };
   }))return;
   if (PH.imgs[0] && S.settings.keepShopPhotos) { const b = PH.imgs[0].blob, rid = (matchRef(d) || {}).id; storeImage(b, 'produit').then(h => { const r = E.ref(S, rid); if (r && !r.photo) { r.photo = h; save(); } }).catch(() => { }); }
   closeSheet();
@@ -2891,7 +2962,7 @@ ACT.scanDo = el => {
   if (!s.refId) { const d = s.data; commit('Produit créé', () => { s.refId = saveProduct(d, '').id; }, false); }
   const ref = E.ref(S, s.refId); if(!ref)return toast('Vérifie la référence.');
   if (k === 'price') commit('Prix enregistré, stock inchangé', () => { E.recordPrice(S, ref.id, s.price, 'relevé', { store: s.store, src: s.sim ? 'simulation' : 'photo' }); s.done = 'Prix enregistré'; });
-  if (k === 'list') commit('Ajouté aux courses', () => { S.shop[ref.ingId] = { checked: false, manual: true }; s.done = 'Dans ta liste'; });
+  if (k === 'list') commit('Ajouté aux courses', () => { S.shop[ref.ingId] = { checked: false, manual: true, refId:ref.id }; s.done = 'Dans ta liste'; });
   if (k === 'buy') buySheet(ref.id, 1, s.price, () => { s.done = 'Acheté et ajouté au stock'; });
 };
 /* ACT.barcode : voir scan.js */
@@ -3139,7 +3210,10 @@ const frNum = v => (Math.round(+v * 100) / 100).toFixed(2).replace('.', ',');
 function qtyStepper(id, v) { return `<div class="qstep"><button type="button" class="ib" data-step="-1" data-for="${id}" aria-label="Un de moins">−</button><input class="i" inputmode="numeric" id="${id}" value="${v}" aria-label="Quantité"><button type="button" class="ib" data-step="1" data-for="${id}" aria-label="Un de plus">+</button></div>`; }
 function stepperWire(b, id, fn) { $$(`[data-for="${id}"]`, b).forEach(x => x.onclick = () => { const i = $('#' + id, b); i.value = Math.max(1, Math.round(numv(id) || 1) + +x.dataset.step); fn && fn(); }); }
 ACT.buy = el => buySheet(el && el.dataset && el.dataset.id, el && el.dataset && +el.dataset.packs);
-ACT.consumeQuick = el => { const id0 = el && el.dataset && el.dataset.id; sheet('Déclarer une consommation', () => `<label class="f"><span>Produit</span><select class="i" id="csI">${S.ings.filter(i => i.id !== 'eau').map(i => `<option value="${i.id}" ${i.id === id0 ? 'selected' : ''}>${esc(i.name)} · ${q(E.stock(S, i.id), i.unit)}</option>`).join('')}</select></label><div class="grid2"><label class="f"><span>Quantité</span><input class="i" inputmode="decimal" id="csQ" placeholder="en g, ml ou pièces"></label><label class="f"><span>Motif</span><select class="i" id="csT"><option value="utilisation perso">Utilisation personnelle</option><option value="perte">Perte</option><option value="péremption">Péremption</option><option value="essai">Essai technique</option></select></label></div><button class="btn p w" style="margin-top:12px" id="csGo">Déduire du stock</button>`, { mount: b => $('#csGo', b).onclick = () => { const qn = numv('csQ'); if (!(qn > 0)) return; commit('Consommation enregistrée', () => { const c = E.consume(S, val('csI'), qn, { type: val('csT') }); if (c.short) setTimeout(() => toast('Stock insuffisant : manque ' + q(c.short, E.ing(S, val('csI')).unit) + ' signalé'), 600); }); closeSheet(); } }); };
+ACT.consumeQuick = el => { const id0 = el && el.dataset && el.dataset.id;
+ const options=E.stockIndex(S).items.filter(i=>E.stock(S,i.id)>0);
+ if(!options.length || (id0&&!options.some(i=>i.id===id0)))return toast('Aucun stock disponible à déduire.');
+ sheet('Déclarer une consommation', () => `<label class="f"><span>Produit</span><select class="i" id="csI">${options.map(i => `<option value="${i.id}" ${i.id === id0 ? 'selected' : ''}>${esc(i.name)} · ${q(E.stock(S, i.id), i.unit)}</option>`).join('')}</select></label><div class="grid2"><label class="f"><span>Quantité</span><input class="i" inputmode="decimal" id="csQ" placeholder="en g, ml ou pièces"></label><label class="f"><span>Motif</span><select class="i" id="csT"><option value="utilisation perso">Utilisation personnelle</option><option value="perte">Perte</option><option value="péremption">Péremption</option><option value="essai">Essai technique</option></select></label></div><button class="btn p w" style="margin-top:12px" id="csGo">Déduire du stock</button>`, { mount: b => $('#csGo', b).onclick = () => { const qn = numv('csQ'); if (!(qn > 0)) return; if(qn>E.stock(S,val('csI')))return toast('Stock insuffisant. Vérifie la quantité.'); commit('Consommation enregistrée', () => { const c = E.consume(S, val('csI'), qn, { type: val('csT') }); if (c.short) setTimeout(() => toast('Stock insuffisant : manque ' + q(c.short, E.ing(S, val('csI')).unit) + ' signalé'), 600); }); closeSheet(); } }); };
 ACT.weigh = el => { const i = E.ing(S, el.dataset.id); sheet('Peser le reste · ' + i.name, () => `<p class="muted sm">Stock théorique : ${q(E.stock(S, i.id), i.unit)}.</p><label class="f"><span>Quantité réellement présente (${i.unit})</span><input class="i" inputmode="decimal" id="wgQ"></label><button class="btn p w" style="margin-top:12px" id="wgGo">Corriger</button>`, { mount: b => $('#wgGo', b).onclick = () => { const v = numv('wgQ'); if (v == null || v < 0) return; commit('Stock corrigé (mouvement tracé)', () => E.correct(S, i.id, v, 'pesée')); closeSheet(); } }); };
 ACT.finished = el => commit('Produit terminé : stock à zéro', () => E.correct(S, el.dataset.id, 0, 'produit terminé'));
 ACT.lot = el => { const l = S.lots.find(x => x.id === el.dataset.id), i = E.ing(S, l.ingId); sheet('Lot · ' + i.name, () => `<table class="t"><tbody><tr><td>Reste</td><td class="n">${q(l.qty, i.unit)} / ${q(l.init, i.unit)}</td></tr><tr><td>Coût du lot</td><td class="n">${l.unitCost == null ? 'inconnu' : eur(l.unitCost * (i.unit === 'pc' ? 1 : 1000)) + perUnitLabel(i.unit)}</td></tr><tr><td>Acheté</td><td class="n">${fd(l.date)}</td></tr><tr><td>Ouvert</td><td class="n">${l.opened ? fd(l.opened) : '—'}</td></tr><tr><td>Date limite</td><td class="n">${l.dlc ? fd(l.dlc) : 'non renseignée'}</td></tr><tr><td>Référence</td><td class="n">${esc((E.ref(S, l.refId) || {}).name || '—')}</td></tr></tbody></table>${(() => { const used = S.productions.filter(p => (p.taken || []).some(t => t.lotId === l.id)); return used.length ? `<p class="sm" style="margin:10px 0 0">Utilisé dans : ${used.map(p => `<button class="lnk" data-act="prod" data-id="${p.id}">${esc(p.label || recName(p.recipeId))} (${fd(p.date)})</button>`).join(' · ')}</p>` : ''; })()}
@@ -3151,12 +3225,26 @@ ACT.lot = el => { const l = S.lots.find(x => x.id === el.dataset.id), i = E.ing(
 ACT.prep = el => { const p = S.preps.find(x => x.id === el.dataset.id); sheet(recName(p.recipeId), () => `<table class="t"><tbody><tr><td>Quantité</td><td class="n">${q(p.qty, 'g')} / ${q(p.init, 'g')}</td></tr><tr><td>Coût restant</td><td class="n">${eur(p.qty * p.unitCost)}</td></tr><tr><td>Fabriqué</td><td class="n">${fd(p.date)}</td></tr><tr><td>Limite renseignée</td><td class="n">${p.dlc ? fd(p.dlc) : '—'}</td></tr></tbody></table>
  <div class="grid2"><label class="f"><span>Utilisé (g)</span><input class="i" inputmode="decimal" id="ppQ"></label><label class="f"><span>Emplacement</span><select class="i" id="ppL">${['Réfrigérateur', 'Congélateur', 'Laboratoire'].map(x => `<option ${x === p.loc ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div>
  <div class="btns" style="margin-top:12px"><button class="btn p" id="ppGo">Enregistrer</button><button class="btn" data-act="labelP" data-id="${p.id}">Étiquette</button><button class="btn d" id="ppX">Jeter</button></div><p class="xs muted">Utiliser une préparation ne redéduit pas ses ingrédients.</p>`, { mount: b => { $('#ppGo', b).onclick = () => commit('Préparation mise à jour', () => { const u = numv('ppQ'); if (u > 0) E.consumePrep(S, p.recipeId, Math.min(u, p.qty)); if (val('ppL') !== p.loc) { p.loc = val('ppL'); } }) && closeSheet(); $('#ppX', b).onclick = () => commit('Préparation jetée (perte tracée)', () => { E.move(S, { type: 'perte prépa', recipeId: p.recipeId, qty: -p.qty, cost: p.qty * p.unitCost }); p.qty = 0; }) && closeSheet(); } }); };
-ACT.inventory = () => sheet('Inventaire rapide', () => `<p class="muted sm">Corrige seulement ce qui diffère, puis valide en une fois. Dernier inventaire : ${S.settings.lastInv ? fdl(S.settings.lastInv) : 'jamais'}.</p><div class="list">${S.ings.filter(i => i.id !== 'eau').map(i => `<div class="row" style="cursor:default"><span class="t"><b>${esc(i.name)}</b><span>théorique ${q(E.stock(S, i.id), i.unit)}</span></span><input class="i" style="width:100px" inputmode="decimal" id="iv_${i.id}" placeholder="${E.r2(E.stock(S, i.id))}"></div>`).join('')}</div><button class="btn p w" style="margin-top:12px" id="ivGo">Valider l’inventaire</button>`, { mount: b => $('#ivGo', b).onclick = () => { let n = 0; commit('Inventaire validé', () => { for (const i of S.ings) { const v = numv('iv_' + i.id); if (v != null && v >= 0) { if (E.correct(S, i.id, v, 'inventaire')) n++; } } S.settings.lastInv = E.today(); }); closeSheet(); toast(n + ' correction(s) tracée(s)'); } });
+ACT.inventory = () => sheet('Inventaire rapide', () => `<p class="muted sm">Corrige seulement ce qui diffère, puis valide en une fois. Dernier inventaire : ${S.settings.lastInv ? fdl(S.settings.lastInv) : 'jamais'}.</p><div class="list">${E.stockIndex(S).items.map(i => `<div class="row" style="cursor:default"><span class="t"><b>${esc(i.name)}</b><span>théorique ${q(E.stock(S, i.id), i.unit)}</span></span><input class="i" style="width:100px" inputmode="decimal" id="iv_${i.id}" placeholder="${E.r2(E.stock(S, i.id))}"></div>`).join('')}</div><button class="btn p w" style="margin-top:12px" id="ivGo">Valider l’inventaire</button>`, { mount: b => $('#ivGo', b).onclick = () => { let n = 0; commit('Inventaire validé', () => { for (const i of E.stockIndex(S).items) { const v = numv('iv_' + i.id); if (v != null && v >= 0) { if (E.correct(S, i.id, v, 'inventaire')) n++; } } S.settings.lastInv = E.today(); }); closeSheet(); toast(n + ' correction(s) tracée(s)'); } });
 ACT.newIng = () => sheet('Nouveau produit', () => `<p class="muted sm">L’essentiel suffit : le reste peut attendre.</p><label class="f"><span>Produit</span><input class="i" id="niN" placeholder="Ex. Sucre roux"></label><div class="grid2"><label class="f"><span>Unité de recette</span><select class="i" id="niU"><option value="g">grammes</option><option value="ml">millilitres</option><option value="pc">pièces</option></select></label><label class="f"><span>Catégorie</span><input class="i" id="niC" value="Divers" list="icats"><datalist id="icats">${[...new Set(S.ings.map(i => i.cat))].map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
  <label class="f"><span>Marque</span><input class="i" id="niB"></label><label class="f"><span>Magasin</span><input class="i" id="niS" value="E.Leclerc"></label><label class="f"><span>Conditionnement</span><input class="i" inputmode="decimal" id="niZ" placeholder="1000"></label><label class="f"><span>Prix (€)</span><input class="i" inputmode="decimal" id="niP"></label></div><div id="niI" class="note" style="margin-top:10px">Saisis le conditionnement et le prix.</div><button class="btn p w" style="margin-top:12px" id="niGo">Enregistrer</button>`,
  { mount: b => { const upd = () => { const z = numv('niZ'), p = numv('niP'), u = val('niU'); $('#niI', b).innerHTML = z > 0 && p != null ? `Prix ${u === 'pc' ? 'à la pièce' : u === 'g' ? 'au kg' : 'au litre'} : <b>${eur(p / z * (u === 'pc' ? 1 : 1000))}</b> · au ${u === 'pc' ? 'pièce' : u === 'g' ? 'gramme' : 'ml'} : ${eur(p / z, 4)}${u !== 'pc' ? ` · 250 ${u} : ${eur(p / z * 250)}` : ''}` : 'Saisis le conditionnement et le prix.'; }; ['niZ', 'niP', 'niU'].forEach(i => $('#' + i, b).oninput = upd);
-  $('#niGo', b).onclick = () => { const n = val('niN').trim(); if (!n) return toast('Nom requis.'); const dup = E.findIng(S, n)[0]; if (dup && E.norm(dup.name) === E.norm(n)) return toast('« ' + dup.name + ' » existe déjà : ajoute plutôt une référence sur sa fiche.');
-   const id = E.uid('i'), z = numv('niZ'), p = numv('niP'); commit('Produit enregistré', () => { S.ings.push({ id, name: n, cat: val('niC') || 'Divers', unit: val('niU'), syn: [], alg: {}, algDoc: false, tech: {}, perish: false, fav: '' }); if (z > 0) { const ref = { id: E.uid('r'), ingId: id, name: n + ' ' + q(z, val('niU')), brand: val('niB'), store: val('niS'), size: z, unit: val('niU'), barcode: '', tag: 'favori', prices: [], confirmedAt: '' }; S.refs.push(ref); S.ings.find(x => x.id === id).fav = ref.id; if (p != null) E.recordPrice(S, ref.id, p, 'relevé'); } }); closeSheet(); go('ing', id); }; } });
+  $('#niGo', b).onclick = () => { const n = val('niN').trim(); if (!n) return toast('Nom requis.'); const dup=S.ings.find(i=>E.norm(i.name)===E.norm(n));
+   if(dup){
+     if(dup.unit!==val('niU'))return toast('Cette fiche existe en '+dup.unit+'. Vérifie l’unité.');
+     const z=numv('niZ'),price=numv('niP');
+     if(!commit('Fiche du catalogue réutilisée',()=>{
+       if(!dup.untracked)dup.inventoryPinned=true;
+       if(z>0){
+         const brand=val('niB').trim(),store=val('niS').trim();
+         let ref=E.refsOf(S,dup.id).find(r=>r.size===z&&r.unit===dup.unit&&E.norm(r.store)===E.norm(store)&&E.norm(r.brand)===E.norm(brand));
+         if(!ref){ref={id:E.uid('r'),ingId:dup.id,name:n+' '+q(z,dup.unit),brand,store,size:z,unit:dup.unit,prices:[],confirmedAt:''};S.refs.push(ref);if(!dup.fav)dup.fav=ref.id;}
+         if(price!=null)E.recordPrice(S,ref.id,price,'relevé');
+       }
+     }))return;
+     closeSheet();return go('ing',dup.id);
+   }
+   const id = E.uid('i'), z = numv('niZ'), p = numv('niP'); commit('Produit enregistré', () => { S.ings.push({ id, inventoryPinned:true, name: n, cat: val('niC') || 'Divers', unit: val('niU'), syn: [], alg: {}, algDoc: false, tech: {}, perish: false, fav: '' }); if (z > 0) { const ref = { id: E.uid('r'), ingId: id, name: n + ' ' + q(z, val('niU')), brand: val('niB'), store: val('niS'), size: z, unit: val('niU'), barcode: '', tag: 'favori', prices: [], confirmedAt: '' }; S.refs.push(ref); S.ings.find(x => x.id === id).fav = ref.id; if (p != null) E.recordPrice(S, ref.id, p, 'relevé'); } }); closeSheet(); go('ing', id); }; } });
 ACT.newRef = el => refEditor(el.dataset.id, null);
 ACT.editRef = el => { const r = E.ref(S, el.dataset.id); refEditor(r.ingId, r); };
 function refEditor(ingId, r0) {
@@ -3180,7 +3268,14 @@ ACT.tool = el => { const t = S.tools.find(x => x.id === (el.dataset && el.datase
   sheet(t ? 'Matériel' : 'Nouveau matériel', () => `<label class="f"><span>Nom</span><input class="i" id="tlN" value="${esc(d.name)}"></label><div class="grid2"><label class="f"><span>Dimensions / capacité</span><input class="i" id="tlD" value="${esc(d.dims)}"></label><label class="f"><span>Quantité</span><input class="i" inputmode="numeric" id="tlQ" value="${d.qty}"></label><label class="f"><span>Puissance (W)</span><input class="i" inputmode="numeric" id="tlW" value="${d.watts || ''}"></label><label class="f"><span>Type</span><select class="i" id="tlR"><option value="1">Réutilisable</option><option value="0" ${d.reusable ? '' : 'selected'}>Consommable</option></select></label></div><label class="f"><span>Notes</span><textarea class="i" id="tlNo">${esc(d.notes || '')}</textarea></label><button class="btn p w" style="margin-top:12px" id="tlGo">Enregistrer</button>`,
   { mount: b => $('#tlGo', b).onclick = () => { if (!val('tlN').trim()) return; commit('Matériel enregistré', () => { const x = t || { id: E.uid('t'), cat: 'Divers' }; Object.assign(x, { name: val('tlN'), dims: val('tlD'), qty: numv('tlQ') || 0, watts: numv('tlW') || undefined, reusable: val('tlR') === '1', notes: val('tlNo') }); if (!t) S.tools.push(x); }); closeSheet(); } }); };
 ACT.shopck = el => commit('Liste mise à jour', () => { const k = el.dataset.id; S.shop[k] = Object.assign(S.shop[k] || {}, { checked: !(S.shop[k] || {}).checked }); }, false);
-ACT.copyList = () => { const rows = E.shopping(S).filter(r => r.missing > 0); copy('Courses Graméo\n' + rows.map(r => `☐ ${r.packs} × ${r.ref.name} (${r.ref.store}) — ${eur(r.spend)}`).join('\n') + `\nTotal prévu : ${eur(rows.reduce((a, r) => a + (r.spend || 0), 0))}`); };
+ACT.copyList = () => {
+ const rows=E.buyList(S).filter(r=>r.missing>0);
+ copy('Courses Graméo\n'+rows.map(r=>{
+   const ing=E.ing(S,r.ingId);
+   return (S.shop[r.ingId]?.checked?'☑ ':'☐ ')+(r.ref?`${r.packs} × ${r.ref.name} (${r.ref.store||'magasin à préciser'})`:ing.name+' · '+q(r.missing,ing.unit))+' — '+eur(r.spend);
+ }).join('\n')+'\nTotal prévu : '+eur(rows.some(r=>r.spend==null)?null:rows.reduce((a,r)=>a+r.spend,0)));
+};
+ACT.unlistManual=el=>commit('Retiré de la liste',()=>{delete S.shop[el.dataset.id];});
 
 /* fabrication */
 ACT.fabBase = () => sheet('Fabriquer une préparation', () => `<div class="list">${S.recipes.filter(r => r.base && !r.archived).map(r => `<button class="row" data-act="fabRecipe" data-id="${r.id}"><span class="t"><b>${esc(r.name)}</b><span>Lot de ${q(r.yield, 'g')}</span></span></button>`).join('')}</div>`);
@@ -3288,7 +3383,7 @@ ACT.importJson = async () => {
       { mount: m => $('#rsUndo', m).onclick = () => { S = JSON.parse(prev); save(); render(); closeSheet(); toast('Données précédentes rétablies'); } });
   } });
 };
-ACT.exportCsv = () => download('grameo-stocks-' + E.today() + '.csv', 'Produit;Catégorie;Stock;Unité;Réservé;Prix référence;Magasin\n' + S.ings.filter(i => i.id !== 'eau').map(i => { const r = E.favRef(S, i.id); return [i.name, i.cat, E.r2(E.stock(S, i.id)), i.unit, E.r2(E.reserved(S, i.id)), r && E.lastPrice(r) ? String((E.lastPrice(r).normalPrice??E.lastPrice(r).price)).replace('.', ',') : '', r ? r.store : ''].join(';'); }).join('\n'), 'Stocks exportés');
+ACT.exportCsv = () => download('grameo-stocks-' + E.today() + '.csv', 'Produit;Catégorie;Stock;Unité;Réservé;Prix référence;Magasin\n' + E.stockIndex(S).items.map(i => { const r = E.favRef(S, i.id); return [i.name, i.cat, E.r2(E.stock(S, i.id)), i.unit, E.r2(E.reserved(S, i.id)), r && E.lastPrice(r) ? String((E.lastPrice(r).normalPrice??E.lastPrice(r).price)).replace('.', ',') : '', r ? r.store : ''].join(';'); }).join('\n'), 'Stocks exportés');
 ACT.resetDemo = () => ask('Tout effacer ?', 'Produits, recettes, projets et achats de ce navigateur seront supprimés. Exporte d’abord si tu veux les garder.', 'Tout effacer', () => { const keep = { name: S.settings.name, mode: S.settings.mode, onboarded: true }; deleteImages(Object.keys(S.imgs || {})).catch(() => { }); S = seedState(); Object.assign(S.settings, keep); save(); SCANS.length = 0; go('home'); toast('Graméo est vide'); }, true);
 
 /* ---- évènements ---- */
@@ -3884,6 +3979,10 @@ function linesHTML(r, f) {
   for (const [k, l] of r.lines.entries()) {
     if ((l.group || null) !== grp) { grp = l.group || null; if (grp) out += `<div class="lgrp">${esc(grp.replace(/\n/g, ' · '))}</div>`; }
     const qq = l.qty * f;
+    if(E.isCarry(r,l)){
+      out+=`<div class="ln"><span>${esc(l.label)}<br><span class="xs muted">À prélever sur la préparation précédente</span></span><span class="qq">${q(qq,'g')}</span><span class="cc">Inclus</span></div>`;
+      continue;
+    }
     const note = l.note ? `<br><span class="xs muted">${esc(l.note)}</span>` : '';
     const link = l.link && E.rec(S, l.link) ? `<br><button class="lnk xs" data-go="recipe" data-id="${l.link}">Voir la fiche « ${esc(E.rec(S, l.link).name)} »</button>` : '';
     if (l.type === 'r') {
