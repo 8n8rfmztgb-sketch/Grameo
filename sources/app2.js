@@ -159,7 +159,7 @@ function projRecipes(p) {
 }
 function projCourses(p) {
   const rows = E.shopping(S, [p]);
-  return `<p class="muted sm">Calcul pour ce projet seul, stock pris à la date de chaque préparation. La <a class="lnk" data-go="courses">liste globale</a> regroupe tous les projets sans compter deux fois le stock.</p>${shopTable(rows, true)}`;
+  return `<p class="muted sm">Calcul pour ce projet seul, stock pris à la date de chaque préparation. La <a class="lnk" data-go="courses">liste globale</a> regroupe tous les projets sans compter deux fois le stock.</p>${typeof subsPanel === 'function' ? subsPanel(p) : ''}${shopTable(rows, true, p)}`;
 }
 function projPlanning(p) {
   const tasks = [...p.tasks].sort(taskSort), days = [...new Set(tasks.map(t => t.day))].sort(), stale = p.items.length && p.planSig !== planSig(p);
@@ -199,9 +199,9 @@ function staleRefs(p) {
     if (freq === 'projet') return d !== T; return E.daysBetween(d, T) > +freq;
   });
 }
-function shopTable(rows, showAll) {
+function shopTable(rows, showAll, proj) {
   const vis = rows.filter(r => showAll || r.missing > 0);
-  return `<div class="list">${vis.map(r => { const ing = E.ing(S, r.ingId), u = ing.unit; return `<div class="row" data-go="ing" data-id="${r.ingId}"><span class="av ${r.missing > 0 ? '' : ''}" style="${r.missing > 0 ? 'background:var(--am2);color:var(--am)' : 'background:var(--sa2);color:var(--sa)'}">${ico(r.missing > 0 ? 'cart' : 'check')}</span><span class="t"><b>${esc(ing.name)}</b><span>Besoin ${q(r.need, u)} dès le ${fd(r.date)} · stock ${q(r.stock, u)}${r.missing > 0 ? ` · <b style="color:var(--am)">manque ${q(r.missing, u)}</b>` : ''}</span>${r.missing > 0 && r.ref ? `<span>${r.packs} × ${esc(r.ref.name)}${r.after != null ? ' · reste ' + q(r.after, u) + ' après fabrication' : ''}</span>` : ''}</span><span class="v">${r.missing > 0 ? (r.spend == null ? 'prix ?' : eur(r.spend)) : '<span class="chip g">ok</span>'}<small>${E.ingUnitPrice(S, r.ingId) == null ? 'coût inconnu' : eur(r.need * E.ingUnitPrice(S, r.ingId)) + ' consommés'}</small></span></div>`; }).join('') || '<div class="empty">Rien à acheter.</div>'}</div>
+  return `<div class="list">${vis.map(r => { const ing = E.ing(S, r.ingId), u = ing.unit; return `<div class="row" data-go="ing" data-id="${r.ingId}"><span class="av ${r.missing > 0 ? '' : ''}" style="${r.missing > 0 ? 'background:var(--am2);color:var(--am)' : 'background:var(--sa2);color:var(--sa)'}">${ico(r.missing > 0 ? 'cart' : 'check')}</span><span class="t"><b>${esc(ing.name)}</b><span>${r.ind ? `Quelques gouttes dès le ${fd(r.date)} · ${r.stock > 0 ? 'en stock : ' + q(r.stock, u) : '<b style="color:var(--am)">à acheter</b>'}` : `Besoin ${q(r.need, u)} dès le ${fd(r.date)} · stock ${q(r.stock, u)}${r.missing > 0 ? ` · <b style="color:var(--am)">manque ${q(r.missing, u)}</b>` : ''}`}</span>${r.missing > 0 && r.ref ? `<span>${r.packs} × ${esc(r.ref.name)}${r.after != null ? ' · reste ' + q(r.after, u) + ' après fabrication' : ''}</span>` : ''}</span><span class="v">${r.missing > 0 ? (r.spend == null ? 'prix ?' : eur(r.spend)) : '<span class="chip g">ok</span>'}<small>${E.ingUnitPrice(S, r.ingId) == null ? 'coût inconnu' : eur(r.need * E.ingUnitPrice(S, r.ingId)) + ' consommés'}</small>${proj ? `<small><button class="lnk" data-act="subStart" data-id="${r.ingId}" data-p="${proj.id}">Remplacer</button></small>` : ''}</span></div>`; }).join('') || '<div class="empty">Rien à acheter.</div>'}</div>
   <div class="kpis" style="margin-top:10px"><div class="kpi"><b>${eur(vis.some(r => r.missing > 0 && r.spend == null) ? null : vis.reduce((a, r) => a + (r.spend || 0), 0))}</b><span>Dépense en magasin</span></div><div class="kpi"><b>${eur(rows.some(r => E.ingUnitPrice(S, r.ingId) == null) ? null : rows.reduce((a, r) => a + r.need * E.ingUnitPrice(S, r.ingId), 0))}</b><span>Coût des matières consommées</span></div></div>`;
 }
 /* simulateur de prix réutilisable */

@@ -17,6 +17,14 @@ function stepSplit(t) {
 }
 const sentences = t => String(t || '').replace(/([.!?])\s+(?=[A-ZÀÂÄÉÈÊËÎÏÔÖÛÜÇŒ0-9«(])/g, '$1\n').split(/\n+/).map(s => s.trim()).filter(Boolean);
 // étapes de même titre = même étape ; les textes différents restent attribués à leur recette
+/* une recette d'un projet tient compte des remplacements choisis pour ce projet */
+function partNeeds(p, opt) { const n = E.expand(S, p.recipeId, p.factor, null, opt); return p.kind === 'item' && P(p.projectId) ? E.applySubs(S, P(p.projectId), n) : n; }
+function subsNote(f) {
+  const seen = new Map(); for (const ni of f.per || []) for (const x of ni.subbed || []) seen.set(x.from, x);
+  if (!seen.size) return '';
+  const nm = id => esc((E.ing(S, id) || {}).name || '?');
+  return `<div class="note a" style="margin-top:10px"><b>Remplacé pour ce projet</b> : ${[...seen.values()].map(x => `${nm(x.from)} → ${x.to.map(t => nm(t.id)).join(' + ')}`).join(' · ')}. Les pesées en tiennent compte ; le texte des étapes reste celui de la recette.</div>`;
+}
 function partSteps(p, ni, part) {
   const remaining={...ni.preps};
   const out = [], add = (rid, f, depth) => { const x = E.rec(S, rid); if (!x) return;
@@ -82,7 +90,7 @@ function fabCalc() {
   const f = FAB, avail = E.prepAvail(S), n = { ing: {}, preps: {}, errors: [] }; f.per = [];
   f.parts = f.parts.filter(p => E.rec(S, p.recipeId));
   f.parts.forEach(p => { p.factor = partFactor(p);
-    const ni = E.expand(S, p.recipeId, p.factor, null, p.kind === 'base' ? {} : { prepAvail: avail });
+    const ni = partNeeds(p, p.kind === 'base' ? {} : { prepAvail: avail });
     for (const k in ni.ing) n.ing[k] = (n.ing[k] || 0) + ni.ing[k]; for (const k in ni.preps) n.preps[k] = (n.preps[k] || 0) + ni.preps[k]; n.errors.push(...ni.errors); f.per.push(ni); });
   f.n = n; f.r = E.rec(S, f.parts[0].recipeId); f.factor = f.parts[0].factor; f.kind = f.parts.length === 1 ? f.parts[0].kind : 'mix';
   f.recipeId = f.parts[0].recipeId; f.projectId = f.parts[0].projectId; f.itemId = f.parts[0].itemId;
@@ -171,7 +179,7 @@ function runFab(f, provisional) {
   if(f.signature && f.signature!==fabSignature(f))throw Error('Recette modifiée. Reprends la fabrication.');
   const available=E.prepAvail(S);
   for(const [i,p] of f.parts.entries()){
-    const n=E.expand(S,p.recipeId,p.factor,null,p.kind==='base'?{}:{prepAvail:available});
+    const n=partNeeds(p,p.kind==='base'?{}:{prepAvail:available});
     if(JSON.stringify(n.preps)!==JSON.stringify(f.per[i].preps))throw Error('Stock de préparations modifié. Revois les pesées.');
   }
   const total = f.n.ing, prev = JSON.stringify(S), out = [];
@@ -237,9 +245,10 @@ function renderFab(top) {
     ${f.kind !== 'base' ? `<button class="btn w" style="margin-top:10px" data-act="fabChoose" data-add="1">${ico('plus')} Mélanger avec une autre recette</button>` : ''}
     ${mix ? `<div class="note g" style="margin-top:10px">Quantités additionnées. ${common} étape${common > 1 ? 's' : ''} en commun regroupée${common > 1 ? 's' : ''}, ${N - common} propre${N - common > 1 ? 's' : ''} à une recette. Dans une étape commune, ce qui diffère est indiqué avec la couleur de sa recette.</div>` : ''}
     ${f.n.errors.length ? `<div class="note r" style="margin-top:10px">${f.n.errors.map(esc).join('<br>')}</div>` : ''}
+    ${subsNote(f)}
     ${Object.keys(f.n.preps).length ? `<div class="note g" style="margin-top:10px">Depuis ton stock : ${Object.keys(f.n.preps).map(id => recName(id) + ' ' + q(f.n.preps[id], 'g')).join(', ')}. Leurs ingrédients ne sont pas redéduits.</div>` : ''}
     <div class="sec"><h2>Pesées${mix ? ' (total)' : ''}</h2><span class="muted sm">${done}/${ids.length}</span></div>
-    <div class="list">${ids.map(id => { const ing = E.ing(S, id), v = f.actual[id] ?? f.n.ing[id], st = E.stock(S, id), parts = mix ? f.per.map((ni, i) => ni.ing[id] ? dot(i) + q(f.splits?.[id]?.[i]??ni.ing[id], ing.unit) : '').filter(Boolean).join(' · ') : ''; return `<div class="fing ${f.ck[id] ? 'on' : ''}"><button class="ck ${f.ck[id] ? 'on' : ''}" style="border:2px solid var(--ln);cursor:pointer" data-act="fck" data-id="${id}" aria-label="Pesé : ${esc(ing.name)}">${ico('check', 3)}</button><span class="nm"><b style="font-size:16.5px">${esc(ing.name)}</b><br><span class="xs muted">${parts ? parts + '<br>' : ''}stock ${q(st, ing.unit)}${st < v ? ' · <span style="color:var(--rd)">insuffisant</span>' : ''}</span></span><span style="text-align:right"><span class="big">${q(v, ing.unit)}</span><br><button class="lnk xs" data-act="fadj" data-id="${id}">quantité réelle</button></span></div>`; }).join('')}</div>
+    <div class="list">${ids.map(id => { const ing = E.ing(S, id), v = f.actual[id] ?? f.n.ing[id], st = E.stock(S, id), parts = mix ? f.per.map((ni, i) => ni.ing[id] ? dot(i) + q(f.splits?.[id]?.[i]??ni.ing[id], ing.unit) : '').filter(Boolean).join(' · ') : ''; return `<div class="fing ${f.ck[id] ? 'on' : ''}"><button class="ck ${f.ck[id] ? 'on' : ''}" style="border:2px solid var(--ln);cursor:pointer" data-act="fck" data-id="${id}" aria-label="Pesé : ${esc(ing.name)}">${ico('check', 3)}</button><span class="nm"><b style="font-size:16.5px">${esc(ing.name)}</b><br><span class="xs muted">${parts ? parts + '<br>' : ''}stock ${q(st, ing.unit)}${st < v ? ' · <span style="color:var(--rd)">insuffisant</span>' : ''}</span></span><span style="text-align:right"><span class="big">${qi(v, ing)}</span><br><button class="lnk xs" data-act="fadj" data-id="${id}">quantité réelle</button></span></div>`; }).join('')}</div>
     ${sh.length ? `<div class="note a" style="margin-top:12px">Stock insuffisant pour ${sh.map(ingName).map(esc).join(', ')}. Tu pourras corriger à la validation, à la fin.</div>` : ''}
     <button class="btn p w fdone" style="margin-top:18px" data-act="fabSteps">${N ? `${nd ? 'Reprendre les étapes' : 'C’est prêt : voir les étapes'} (${N})` : 'Terminer'} ${ico('play')}</button>`;
   } else if (f.phase === 'steps' && N) {

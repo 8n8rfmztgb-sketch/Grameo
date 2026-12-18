@@ -235,9 +235,21 @@ const E = (() => {
   E.RESERVING = ['réservé', 'en cours'];
   E.prodDate = p => p.prodDate || p.date;                       // date de fabrication du projet
   E.itemDate = (p, it) => (it && it.date) || E.prodDate(p);      // date réelle de la préparation
+  /* remplacements propres à un projet (p.subs) : { from, to:[{ id, per }] } ; per = quantité du remplaçant pour 1 unité de l'ingrédient d'origine.
+     Un remplaçant à per 0 (colorant « quelques gouttes ») doit être présent mais n'est pas déduit. */
+  E.applySubs = (S, p, n) => {
+    for (const s of (p && p.subs) || []) {
+      if (!Object.prototype.hasOwnProperty.call(n.ing, s.from)) continue;
+      const v = n.ing[s.from]; delete n.ing[s.from];
+      for (const t of s.to || []) n.ing[t.id] = (n.ing[t.id] || 0) + v * (+t.per || 0);
+      (n.subbed ||= []).push(s);
+    }
+    return n;
+  };
+  E.itemNeeds = (S, p, it, opt = {}, factor = it.factor) => E.applySubs(S, p, E.expand(S, it.recipeId, factor, null, opt));
   E.projectNeeds = (S, p, opt = {}) => {
     const out = { ing: {}, preps: {}, errors: [] };
-    for (const it of p.items) if (!it.done) E.expand(S, it.recipeId, it.factor, out, opt);
+    for (const it of p.items) if (!it.done) { const n = E.itemNeeds(S, p, it, opt); for (const k in n.ing) out.ing[k] = (out.ing[k] || 0) + n.ing[k]; for (const k in n.preps) out.preps[k] = (out.preps[k] || 0) + n.preps[k]; out.errors.push(...n.errors); }
     for (const x of p.extras || []) if (!x.done) out.ing[x.ingId] = (out.ing[x.ingId] || 0) + x.qty;
     return out;
   };
@@ -256,7 +268,7 @@ const E = (() => {
     const sim = Object.assign({}, S, { moves: [], lots: S.lots.map(l => Object.assign({}, l)), preps: S.preps.map(l => Object.assign({}, l)) });
     let last = T;
     for (const e of list) {
-      last = e.d; const n = e.x ? { ing: { [e.x.ingId]: e.x.qty }, preps: {}, errors: [] } : E.expand(sim, e.it.recipeId, e.it.factor, null, { prepAvail: E.prepAvail(sim, e.d) });
+      last = e.d; const n = e.x ? { ing: { [e.x.ingId]: e.x.qty }, preps: {}, errors: [] } : E.itemNeeds(sim, e.p, e.it, { prepAvail: E.prepAvail(sim, e.d) });
       const P = per[e.p.id]; if(e.it) (P.byItem ||= {})[e.it.id]=n; P.errors.push(...n.errors);
       for (const [k, v] of Object.entries(n.preps)) { const c = E.consumePrep(sim, k, v, { today: e.d }); P.taken.push(...c.taken); P.preps[k] = (P.preps[k] || 0) + v; P.prepCost += c.cost; if (c.unknown && !P.prepUnknown.includes(k)) P.prepUnknown.push(k); }
       for (const [k, v] of Object.entries(n.ing)) {
@@ -284,13 +296,13 @@ const E = (() => {
     const { ing, per, shortage, remaining, first } = E.allNeeds(S, projects), rows = [];
     for (const id in ing) {
       if (E.untracked(S, id)) continue;
-      const need = ing[id], missing = shortage[id] || 0, stock = E.stock(S, id), ref = E.favRef(S, id);
+      const ind = !!(E.ing(S, id) || {}).ind, stock = E.stock(S, id), need = ind ? 0 : ing[id], missing = ind ? (stock > 1e-9 ? 0 : 1) : shortage[id] || 0, ref = E.favRef(S, id);
       let packs = 0, spend = 0, after = remaining[id];
       if (missing > 1e-9) {
         if (ref && ref.size > 0) { packs = Math.ceil(missing / ref.size - 1e-9); const lp = E.lastPrice(ref); spend = lp ? packs * (lp.normalPrice ?? lp.price) : null; after = remaining[id] + packs * ref.size - missing; }
         else { spend = null; after = null; }
       }
-      rows.push({ ingId: id, need, stock, covered: need - missing, missing, ref, packs, spend, after, date: first[id], by: Object.keys(per).filter(pid => per[pid].ing[id]) });
+      rows.push({ ingId: id, need, ind, stock, covered: need - missing, missing, ref, packs, spend, after, date: first[id], by: Object.keys(per).filter(pid => id in per[pid].ing) });
     }
     rows.sort((a, b) => (b.missing > 0) - (a.missing > 0) || (E.ing(S, a.ingId).name).localeCompare(E.ing(S, b.ingId).name));
     return rows;
@@ -371,7 +383,7 @@ const E = (() => {
     if (!it) throw new Error('Élément introuvable');
     if (it.done) throw new Error('Préparation déjà validée : aucune nouvelle déduction.');
     if (p.status === 'annulé') throw new Error('Projet annulé');
-    const n = E.expand(S, it.recipeId, it.factor, null, { prepAvail: E.prepAvail(S) }), actual = opt.actual || {};
+    const n = E.itemNeeds(S, p, it, { prepAvail: E.prepAvail(S) }), actual = opt.actual || {};
     if (opt.provisional) { const c = E.checkBatch(S, n, actual); if (c.errors.length || c.invalid.length) E.validateBatch(S, n, actual); } else E.validateBatch(S, n, actual);
     const prod = { id: E.uid('pr'), date: E.today(), projectId, itemId, recipeId: it.recipeId, factor: it.factor, label: (E.rec(S, it.recipeId) || {}).name || '', taken: [], pending: [], regs: [], provisional: !!opt.provisional, cost: 0, costKnown: true, status: 'validée' };
     runBatch(S, n, actual, prod);
@@ -444,7 +456,7 @@ const E = (() => {
   };
   E.recipeAllergens = (S, recipeId) => E.allergensOf(S, Object.keys(E.expand(S, recipeId, 1).ing));
   E.projectAllergens = (S, p) => {
-    const ids = new Set(); for (const it of p.items) Object.keys(E.expand(S, it.recipeId, 1).ing).forEach(x => ids.add(x));
+    const ids = new Set(); for (const it of p.items) Object.keys(E.itemNeeds(S, p, it, {}, 1).ing).forEach(x => ids.add(x));
     (p.extras || []).forEach(x => ids.add(x.ingId));
     // Par précaution, cumuler recette, lots prévus et fabrications déjà effectuées.
     const a=E.allergensOf(S,[...ids]), active=E.activeProjects(S);
@@ -464,7 +476,7 @@ const E = (() => {
   };
   E.checkFree = (S, p, key) => { // ne garantit jamais l'absence
     const a = E.projectAllergens(S, p), present = [], traces = [];
-    const ids = new Set(); for (const it of p.items) Object.keys(E.expand(S, it.recipeId, 1).ing).forEach(x => ids.add(x)); (p.extras || []).forEach(x => ids.add(x.ingId));
+    const ids = new Set(); for (const it of p.items) Object.keys(E.itemNeeds(S, p, it, {}, 1).ing).forEach(x => ids.add(x)); (p.extras || []).forEach(x => ids.add(x.ingId));
     for (const id of ids) { const v = E.ingAlg(S, id).alg[key]; if (v === 'P') present.push(id); else if (v === 'T') traces.push(id); }
     if(a.res[key]==='P'&&!present.length)present.push('lot');
     if(a.res[key]==='T'&&!traces.length)traces.push('lot');

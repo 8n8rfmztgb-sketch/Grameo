@@ -4,6 +4,7 @@ function load(f,from,to){
  const s=fs.readFileSync(f+'.js','utf8'),i=s.indexOf(from),j=to?s.indexOf(to,i+1):s.length;
  a.ok(i>=0&&j>i);vm.runInContext(s.slice(i,j),ctx);
 }
+load('app1','function qst','function q(v, unit)');ctx.nf=(v)=>String(v);
 load('ai','const BASE_ING','const AI_RECIPES');
 load('ai_ui','function baseMatch','function adoptAI');
 load('catalog','function catPage','function catReport');

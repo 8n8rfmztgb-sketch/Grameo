@@ -24,7 +24,7 @@ function linesHTML(r, f) {
     }
     const ing = E.ing(S, l.id); if (!ing) continue;
     const up = E.ingUnitPrice(S, l.id);
-    const qtxt = l.qs ? 'QS' : l.unk ? '?' : l.disp ? q(l.disp.qty * f, l.disp.unit) : q(qq, ing.unit);
+    const qtxt = ing.ind ? 'quelques gouttes' : l.qs ? 'QS' : l.unk ? '?' : l.disp ? q(l.disp.qty * f, l.disp.unit) : q(qq, ing.unit);
     const sub = l.disp && !l.qs && !l.unk ? `<br><span class="xs muted">≈ ${q(qq, ing.unit)} pour les stocks</span>` : ing.pieceW && ing.unit === 'pc' && qq ? `<br><span class="xs muted">≈ ${q(qq * ing.pieceW, 'g')}</span>` : '';
     out += `<div class="ln" data-go="ing" data-id="${l.id}" style="cursor:pointer"><span>${gloss(l.label || ing.name)}${sub}${note}${link}${methodBtns(l.label || ing.name, r.id, ['methode_beurre'])}</span><span class="qq">${qtxt}</span><span class="cc">${l.qs || l.unk ? '—' : up == null ? 'prix ?' : eur(up * qq)}</span></div>`;
   }

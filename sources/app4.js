@@ -281,6 +281,7 @@ function productReview() {
   <label class="f"><span>Nom</span><input class="i ${uns('name')}" id="pdN" value="${esc(d.name || '')}" placeholder="non visible"></label>
   <div class="grid2"><label class="f"><span>Marque</span><input class="i ${uns('brand')}" id="pdB" value="${esc(d.brand || '')}" placeholder="non visible"></label><label class="f"><span>Magasin</span><input class="i ${uns('store')}" id="pdS" value="${esc(d.store || '')}" placeholder="non identifié"></label>
   <label class="f"><span>Contenance</span><input class="i ${uns('size')}" inputmode="decimal" id="pdQ" value="${d.size ?? ''}"></label><label class="f"><span>Unité</span><select class="i" id="pdU">${['g', 'ml', 'pc'].map(u => `<option ${d.unit === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label>
+  <label class="f"><span>Paquets dans l’article</span><input class="i" inputmode="numeric" id="pdBg" value="${d.bags || ''}" placeholder="1"></label><label class="f"><span>Pièces dans l’article</span><input class="i" inputmode="numeric" id="pdPc" value="${d.pcs || ''}" placeholder="ex. 24 biscuits"></label>
   <label class="f"><span>Prix affiché (€)</span><input class="i ${uns('price')}" inputmode="decimal" id="pdP" value="${d.price != null ? String(d.price).replace('.', ',') : ''}"></label><label class="f"><span>Prix au kg/L ${d.kgShown != null ? '(étiquette)' : '(calculé)'}</span><input class="i ${d.kgShown != null ? uns('kgShown') : ''}" inputmode="decimal" id="pdK" ${d.kgShown != null ? 'data-manual="1"' : ''} value="${d.kgShown != null ? d.kgShown : calcKg != null ? String(E.r2(calcKg)).replace('.', ',') : ''}"></label>
   <label class="f"><span>Code-barres</span><input class="i ${uns('barcode')}" inputmode="numeric" id="pdC" value="${esc(d.barcode || '')}" placeholder="non visible"></label><label class="f"><span>Promotion</span><input class="i" id="pdPr" value="${esc(d.promo || '')}" placeholder="aucune visible"></label></div>
   <label class="f"><span>Composition</span><textarea class="i ${uns('composition')}" id="pdCo" placeholder="non visible">${esc(d.composition || '')}</textarea></label>
@@ -325,7 +326,7 @@ function pdKcHTML(price, size, unit, shown) {
   if (shown > 0 && Math.abs(c - shown) / shown > .03) return `<div class="note r" style="margin-top:10px">Incohérence : ${eur(price)} pour ${q(size, unit)} donne ${eur(c)}${per}, l’étiquette indique ${eur(shown)}${per}. Vérifie le poids ou le prix.</div>`;
   return `<div class="note g" style="margin-top:10px">${shown > 0 ? 'Cohérent avec l’étiquette : ' : 'Prix calculé : '}<b>${eur(c)}${per}</b> (${eur(price)} pour ${q(size, unit)}).</div>`;
 }
-function pdXHTML(price, size, unit, n) { if (!(size > 0)) return ''; return `${n} × ${q(size, unit)} = <b>${q(size * n, unit)}</b> en stock${price > 0 ? ` · ${n} × ${eur(price)} = <b>${eur(E.r2(price * n))}</b>` : ''}`; }
+function pdXHTML(price, size, unit, n) { if (!(size > 0)) return ''; const bg = numv('pdBg') > 1 ? numv('pdBg') * n : 0, pc = numv('pdPc') > 0 ? numv('pdPc') * n : 0; return `${n} × ${q(size, unit)} = <b>${q(size * n, unit)}</b>${pc ? ' · ' + q(pc, 'pc') : ''}${bg ? ' · ' + nf(bg, 1) + ' paquets' : ''} en stock${price > 0 ? ` · ${n} × ${eur(price)} = <b>${eur(E.r2(price * n))}</b>` : ''}`; }
 function pdCalc() {
   const x = $('#pdXc'); if (x) x.innerHTML = pdXHTML(numv('pdP'), numv('pdQ'), val('pdU'), Math.max(1, Math.round(numv('pdX') || 1)));
   const k = $('#pdK'), o = $('#pdKc'); if (!k || !o) return;
@@ -362,19 +363,23 @@ function pickOptions(list, pre, fam, newName, all) {
    <option value="new" ${!pre && !list.length ? 'selected' : ''}>+ Nouvel ingrédient${newName ? ' « ' + esc(newName) + ' »' : ''}</option>
    ${all ? '' : '<option value="all">Afficher tous les ingrédients (A→Z)…</option>'}`;
 }
-document.addEventListener('input', e => { const t = e.target; if (!t || !t.id) return; if (t.id === 'pdK') t.dataset.manual = t.value.trim() ? '1' : ''; if (['pdP', 'pdQ', 'pdK', 'pdX'].includes(t.id)) pdCalc(); if (['pdQ', 'pdC', 'pdN'].includes(t.id)) pdUnitNote(); if (t.id === 'pdCo' && PH && PH.res) { const o = $('#pdAl'); if (o) o.innerHTML = pdAlHTML(PH.res.allergens, PH.res.traces, t.value); } });
+document.addEventListener('input', e => { const t = e.target; if (!t || !t.id) return; if (t.id === 'pdK') t.dataset.manual = t.value.trim() ? '1' : ''; if (['pdP', 'pdQ', 'pdK', 'pdX'].includes(t.id)) pdCalc(); if (['pdQ', 'pdC', 'pdN', 'pdPc'].includes(t.id)) pdUnitNote(); if (['pdBg', 'pdPc'].includes(t.id)) pdCalc(); if (t.id === 'pdCo' && PH && PH.res) { const o = $('#pdAl'); if (o) o.innerHTML = pdAlHTML(PH.res.allergens, PH.res.traces, t.value); } });
 document.addEventListener('click', e => { const x = e.target.closest && e.target.closest('[data-for="pdX"]'); if (!x) return; const i = $('#pdX'); if (i) { i.value = Math.max(1, Math.round(numv('pdX') || 1) + +x.dataset.step); pdCalc(); } });
 document.addEventListener('change', e => { const t = e.target; if (!t || !t.id) return; if (t.id === 'pdU') pdCalc(); if (t.id === 'pdU' || t.id === 'pdI') pdUnitNote();
   if (t.id === 'pdI' && t.value === 'all') { t.innerHTML = pickOptions([...S.ings].sort(byFr), '', t.dataset.fam, t.dataset.new, true); t.value = ''; } });
 function readProductForm() {
-  const d = Object.assign({}, PH.res, { name: val('pdN').trim(), brand: val('pdB').trim(), store: val('pdS').trim(), size: numv('pdQ'), unit: val('pdU'), price: numv('pdP'), kgShown: $('#pdK') && $('#pdK').dataset.manual ? numv('pdK') : null, barcode: val('pdC').trim() || null, promo: val('pdPr').trim(), composition: val('pdCo').trim() });
+  const d = Object.assign({}, PH.res, { name: val('pdN').trim(), brand: val('pdB').trim(), store: val('pdS').trim(), size: numv('pdQ'), unit: val('pdU'), price: numv('pdP'), kgShown: $('#pdK') && $('#pdK').dataset.manual ? numv('pdK') : null, barcode: val('pdC').trim() || null, promo: val('pdPr').trim(), composition: val('pdCo').trim(), bags: Math.max(0, Math.round(numv('pdBg') || 0)), pcs: Math.max(0, Math.round(numv('pdPc') || 0)) });
   if (!/^\d+(?:[.,]\d{1,2})?$/.test(val('pdP').trim()) || !/^\d+(?:[.,]\d+)?$/.test(val('pdQ').trim()) || !d.name || !(d.size > 0) || !Number.isFinite(d.price) || d.price < 0 || !Number.isFinite(d.size)) throw new Error('Nom, contenance et prix sont nécessaires.');
   return d;
 }
 /* g ↔ ml : 1 ml compté comme 1 g (crème, lait…), affiché avant l'enregistrement ; les pièces ne se convertissent jamais */
 const GML = ['g', 'ml'];
 function unitTarget(d, ingId) { if (ingId && ingId !== 'new' && ingId !== 'all') return E.ing(S, ingId); const r = matchRef(d); return r ? E.ing(S, r.ingId) : null; }
-function alignUnit(d, ing) { if (ing && d.unit !== ing.unit && GML.includes(d.unit) && GML.includes(ing.unit)) { d.fromUnit = d.unit; d.unit = ing.unit; } return d; }
+function alignUnit(d, ing) {
+  if (ing && d.unit !== ing.unit && GML.includes(d.unit) && GML.includes(ing.unit)) { d.fromUnit = d.unit; d.unit = ing.unit; }
+  else if (ing && ing.unit === 'pc' && GML.includes(d.unit) && d.pcs > 0) { d.pieceW = d.size / d.pcs; d.fromUnit = d.unit; d.unit = 'pc'; d.size = d.pcs; }
+  return d;
+}
 function pdUnitNote() {
   const o = $('#pdUn'); if (!o) return;
   const u = val('pdU'), sz = numv('pdQ'), ing = unitTarget({ barcode: val('pdC').trim() || null, name: val('pdN').trim(), brand: val('pdB').trim(), store: val('pdS').trim(), unit: u, size: sz }, val('pdI'));
@@ -382,7 +387,8 @@ function pdUnitNote() {
   const nm = '« ' + esc(ing.name) + ' »', pcs = x => x === 'pc' ? 'en pièces' : 'en ' + x;
   o.innerHTML = GML.includes(u) && GML.includes(ing.unit)
     ? `<div class="note a" style="margin-top:8px">${nm} se compte ${pcs(ing.unit)} : ${sz > 0 ? `<b>${q(sz, u)}</b> seront comptés comme <b>${q(sz, ing.unit)}</b>` : `1 ${u} sera compté comme 1 ${ing.unit}`}. Juste pour la crème, le lait ou l’eau ; pour l’huile ou le miel, mets plutôt le poids indiqué sur l’emballage.</div>`
-    : `<div class="note r" style="margin-top:8px">${nm} se compte ${pcs(ing.unit)} : choisis l’unité ${esc(ing.unit)} ou un autre ingrédient.</div>`;
+    : ing.unit === 'pc' && GML.includes(u) && numv('pdPc') > 0 ? `<div class="note a" style="margin-top:8px">${nm} se compte en pièces : l’article sera compté <b>${q(numv('pdPc'), 'pc')}</b>${sz > 0 ? ` (${q(sz, u)})` : ''}.</div>`
+    : `<div class="note r" style="margin-top:8px">${nm} se compte ${pcs(ing.unit)} : choisis l’unité ${esc(ing.unit)}${ing.unit === 'pc' ? ', ou indique le nombre de pièces dans l’article' : ''}, ou un autre ingrédient.</div>`;
 }
 /* allergènes repérés dans la composition (en plus de ceux lus) : mieux vaut signaler un allergène de trop qu'en oublier un.
    Exclus : beurre de cacao, noix de coco, lait de coco, noix de muscade, beurre de karité… */
@@ -434,7 +440,9 @@ function saveProduct(d, ingId) {
     ref = { id: E.uid('r'), ingId, name: d.name, brand: d.brand || '', store: d.store || '', size: d.size, unit: E.ing(S, ingId).unit, barcode: d.barcode || '', tag: '', prices: [], confirmedAt: '', composition: d.composition || '', promo: d.promo || '' };
     S.refs.push(ref); const ing = E.ing(S, ingId); if (!ing.fav) ing.fav = ref.id;
   } else { if (d.barcode && !ref.barcode) ref.barcode = d.barcode; if (d.composition) ref.composition = d.composition; }
+  if (d.bags > 1) ref.bags = d.bags; if (d.pcs > 0) ref.pcs = d.pcs;
   const ing=E.ing(S,ref.ingId);
+  if (ing && !(ing.pieceW > 0)) { if (d.pieceW > 0) ing.pieceW = Math.round(d.pieceW * 100) / 100; else if (d.pcs > 0 && ing.unit !== 'pc' && d.unit === ing.unit) ing.pieceW = Math.round(d.size / d.pcs * 100) / 100; }
   if(!ing||ing.unit!==d.unit) throw Error(ing ? `« ${ing.name} » se compte ${ing.unit === 'pc' ? 'en pièces' : 'en ' + ing.unit} : choisis cette unité ou un autre ingrédient.` : 'Ingrédient introuvable.');
   if(fresh || (d.composition && d.composition!==before) || d.allergens?.length || d.traces?.length){
     const alg={...ing.alg,...ref.alg};

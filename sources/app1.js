@@ -27,6 +27,19 @@ const eur = (x, d = 2) => x == null || isNaN(x) ? '—' : x.toLocaleString('fr-F
 const nf = (x, d = 0) => x == null || isNaN(x) ? '—' : x.toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: d });
 const pct = (x, d = 0) => x == null || !isFinite(x) ? '—' : (x > 0 ? '+' : '') + (x * 100).toLocaleString('fr-FR', { maximumFractionDigits: d }) + ' %';
 const U = { g: 'g', ml: 'ml', pc: 'pièce' };
+/* stock en pots (colorants) et équivalences : pièces et paquets d'après la fiche produit */
+function qst(v, ing) { return ing && ing.ind ? nf(v, 1) + (Math.abs(v) >= 2 ? ' pots' : ' pot') : q(v, ing && ing.unit); }
+function stockAlt(ing, v) {
+  if (!ing || ing.ind || !(v > 0)) return '';
+  const out = [];
+  if (ing.unit !== 'pc' && ing.pieceW > 0) out.push(q(v / ing.pieceW, 'pc'));
+  if (ing.unit === 'pc' && ing.pieceW > 0) out.push(q(v * ing.pieceW, 'g'));
+  const ref = E.refsOf(S, ing.id).find(r => r.bags > 1 && r.size > 0 && r.unit === ing.unit);
+  if (ref) { const b = v / (ref.size / ref.bags); out.push(nf(b, 1) + (b >= 2 ? ' paquets' : ' paquet')); }
+  return out.length ? '≈ ' + out.join(' · ') : '';
+}
+/* colorant et autres ingrédients « à avoir » : quantité indicative, jamais pesée */
+function qi(v, ing) { return ing && ing.ind ? 'quelques gouttes' : q(v, ing && ing.unit); }
 function q(v, unit) {
   if (v == null || isNaN(v)) return '—';
   if (unit === 'pc') return nf(v, 1) + (Math.abs(v) >= 2 ? ' pièces' : ' pièce');
