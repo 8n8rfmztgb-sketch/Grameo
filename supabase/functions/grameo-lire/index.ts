@@ -113,17 +113,19 @@ Deno.serve(async (req) => {
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const t0 = Date.now();
   let last = "";
-  for (const model of MODELS) {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      if (Date.now() - t0 > 110_000) break;
+  // un modèle qui ne répond pas en 30 s est abandonné tout de suite pour le suivant (avant : 2 × 55 s sur le même)
+  models: for (const model of MODELS) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const left = 120_000 - (Date.now() - t0);
+      if (left < 8_000) break models;
       try {
-        const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 55_000);
+        const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), Math.min(30_000, left));
         const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
           method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, body: JSON.stringify(payload), signal: ctl.signal,
         }).finally(() => clearTimeout(to));
         const j = await r.json().catch(() => ({}));
         const msg = String(j?.error?.message || "");
-        if (r.status === 503 || r.status === 500 || /high demand|overloaded|unavailable/i.test(msg)) { last = "busy"; await wait(1500 * (attempt + 1)); continue; }
+        if (r.status === 503 || r.status === 500 || /high demand|overloaded|unavailable/i.test(msg)) { last = "busy"; console.log(JSON.stringify({ task: body.task, model, status: r.status })); await wait(1500); continue; }
         if (r.status === 429) { last = last === "busy" ? "busy" : "quota"; break; }
         if (r.status === 404) { if (!last) last = "model"; break; }
         if (!r.ok) { last = (msg || "HTTP " + r.status).slice(0, 200); break; }
@@ -139,7 +141,7 @@ Deno.serve(async (req) => {
         try { data = JSON.parse(text); } catch { const a = text.indexOf("{"), b = text.lastIndexOf("}"); try { data = JSON.parse(text.slice(a, b + 1)); } catch { last = "json"; break; } }
         console.log(JSON.stringify({ task: body.task, model, attempt, ms: Date.now() - t0, photos: imgs.length }));
         return out(req, 200, { ok: true, model, data });
-      } catch (e) { last = (e as Error).name === "AbortError" ? "busy" : String((e as Error).message || e).slice(0, 200); }
+      } catch (e) { if ((e as Error).name === "AbortError") { last = "busy"; console.log(JSON.stringify({ task: body.task, model, slow: Date.now() - t0 })); break; } last = String((e as Error).message || e).slice(0, 200); }
     }
   }
   console.log(JSON.stringify({ task: body.task, fail: last, ms: Date.now() - t0, photos: imgs.length }));

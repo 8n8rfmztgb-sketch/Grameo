@@ -2125,7 +2125,7 @@ function productReview() {
   <label class="f"><span>Code-barres</span><input class="i ${uns('barcode')}" inputmode="numeric" id="pdC" value="${esc(d.barcode || '')}" placeholder="non visible"></label><label class="f"><span>Promotion</span><input class="i" id="pdPr" value="${esc(d.promo || '')}" placeholder="aucune visible"></label></div>
   <label class="f"><span>Composition</span><textarea class="i ${uns('composition')}" id="pdCo" placeholder="non visible">${esc(d.composition || '')}</textarea></label>
   ${aiMode() ? `<button class="btn w" style="margin-top:8px" data-act="pdCompo" ${PH.compoBusy ? 'disabled' : ''}>${ico('cam')}${PH.compoBusy ? 'Lecture de la composition…' : d.composition ? 'Relire la composition en photo' : 'Lire la composition en photo'}</button>` : ''}
-  <div class="sm" style="margin-top:8px">Allergènes : ${d.allergens.length ? d.allergens.map(a => `<span class="chip r">${esc(a)}</span>`).join(' ') : '<span class="muted">aucun lu</span>'} · Traces : ${d.traces.length ? d.traces.map(a => `<span class="chip a">${esc(a)}</span>`).join(' ') : '<span class="muted">aucune lue</span>'}</div>
+  <div class="sm" id="pdAl" style="margin-top:8px">${pdAlHTML(d.allergens, d.traces, d.composition)}</div>
   <div id="pdKc">${pdKcHTML(d.price, d.size, d.unit, d.kgShown)}</div>
   <label class="f"><span>Ingrédient générique</span><select class="i" id="pdI" data-fam="${esc(pk.fam)}" data-new="${esc(pk.newName)}">${pickOptions(pk.related, pk.pre, pk.fam, pk.newName)}</select></label><div id="pdUn"></div>
   ${!pk.pre && pk.related.length ? `<p class="xs muted" style="margin:4px 0 0">Choisis parmi tes ${esc(pk.fam)}${/[sx]$/i.test(pk.fam) ? '' : 's'} pour éviter un doublon, ou crée un nouvel ingrédient s’il n’y est pas.</p>` : ''}
@@ -2202,7 +2202,7 @@ function pickOptions(list, pre, fam, newName, all) {
    <option value="new" ${!pre && !list.length ? 'selected' : ''}>+ Nouvel ingrédient${newName ? ' « ' + esc(newName) + ' »' : ''}</option>
    ${all ? '' : '<option value="all">Afficher tous les ingrédients (A→Z)…</option>'}`;
 }
-document.addEventListener('input', e => { const t = e.target; if (!t || !t.id) return; if (t.id === 'pdK') t.dataset.manual = t.value.trim() ? '1' : ''; if (['pdP', 'pdQ', 'pdK', 'pdX'].includes(t.id)) pdCalc(); if (['pdQ', 'pdC', 'pdN'].includes(t.id)) pdUnitNote(); });
+document.addEventListener('input', e => { const t = e.target; if (!t || !t.id) return; if (t.id === 'pdK') t.dataset.manual = t.value.trim() ? '1' : ''; if (['pdP', 'pdQ', 'pdK', 'pdX'].includes(t.id)) pdCalc(); if (['pdQ', 'pdC', 'pdN'].includes(t.id)) pdUnitNote(); if (t.id === 'pdCo' && PH && PH.res) { const o = $('#pdAl'); if (o) o.innerHTML = pdAlHTML(PH.res.allergens, PH.res.traces, t.value); } });
 document.addEventListener('click', e => { const x = e.target.closest && e.target.closest('[data-for="pdX"]'); if (!x) return; const i = $('#pdX'); if (i) { i.value = Math.max(1, Math.round(numv('pdX') || 1) + +x.dataset.step); pdCalc(); } });
 document.addEventListener('change', e => { const t = e.target; if (!t || !t.id) return; if (t.id === 'pdU') pdCalc(); if (t.id === 'pdU' || t.id === 'pdI') pdUnitNote();
   if (t.id === 'pdI' && t.value === 'all') { t.innerHTML = pickOptions([...S.ings].sort(byFr), '', t.dataset.fam, t.dataset.new, true); t.value = ''; } });
@@ -2224,8 +2224,47 @@ function pdUnitNote() {
     ? `<div class="note a" style="margin-top:8px">${nm} se compte ${pcs(ing.unit)} : ${sz > 0 ? `<b>${q(sz, u)}</b> seront comptés comme <b>${q(sz, ing.unit)}</b>` : `1 ${u} sera compté comme 1 ${ing.unit}`}. Juste pour la crème, le lait ou l’eau ; pour l’huile ou le miel, mets plutôt le poids indiqué sur l’emballage.</div>`
     : `<div class="note r" style="margin-top:8px">${nm} se compte ${pcs(ing.unit)} : choisis l’unité ${esc(ing.unit)} ou un autre ingrédient.</div>`;
 }
+/* allergènes repérés dans la composition (en plus de ceux lus) : mieux vaut signaler un allergène de trop qu'en oublier un.
+   Exclus : beurre de cacao, noix de coco, lait de coco, noix de muscade, beurre de karité… */
+// limites de mot compatibles avec les lettres accentuées et les anciens iPhone (pas de lookbehind)
+const algRe = w => new RegExp('(^|[^\\p{L}])(' + w + ')(?![\\p{L}])', 'u');
+const ALG_WORDS = [
+  ['gluten', algRe('bl[ée]s?|froment|seigle|orge|avoine|[ée]peautre|kamut|gluten')],
+  ['crustaces', algRe('crustac[ée]s?|crevettes?|crabes?|homards?|langoustines?|langoustes?|[ée]crevisses?')],
+  ['oeufs', algRe('œufs?|oeufs?|ovoproduits?|albumine')],
+  ['poissons', algRe('poissons?|anchois|thon|saumon|morue|cabillaud|sardines?|colin|merlu')],
+  ['arachides', algRe('arachides?|cacahu[èe]tes?')],
+  ['soja', algRe('soja')],
+  ['lait', algRe('lait|laitiers?|beurre|cr[èe]me|fromages?|lactose|lactos[ée]rum|babeurre|mascarpone|yaourt|cas[ée]ines?|cas[ée]inates?')],
+  ['fruits_coque', algRe('fruits? [àa] coques?|amandes?|noisettes?|noix|pistaches?|cajou|p[ée]can|macadamia')],
+  ['celeri', algRe('c[ée]leri')],
+  ['moutarde', algRe('moutarde')],
+  ['sesame', algRe('s[ée]same')],
+  ['sulfites', algRe('sulfites?|disulfites?|m[ée]tabisulfites?|anhydride sulfureux')],
+  ['lupin', algRe('lupin')],
+  ['mollusques', algRe('mollusques?|moules?|hu[îi]tres?|calmars?|seiches?|escargots?|poulpes?|coquilles? saint-jacques')],
+];
+function algFromText(text) {
+  const t = String(text || '').toLowerCase().replace(/[’']/g, ' ')
+    .replace(/beurre de (cacao|karit[ée])|(noix|lait|cr[èe]me) de coco|noix de muscade|sans (gluten|lactose|lait)/g, ' ');
+  const cut = t.search(/peut contenir|traces? (de|d |éventuelles)|fabriqu[ée] dans un atelier/);
+  const main = cut < 0 ? t : t.slice(0, cut), rest = cut < 0 ? '' : t.slice(cut);
+  const al = ALG_WORDS.filter(([, re]) => re.test(main)).map(([k]) => k);
+  return { allergens: al, traces: ALG_WORDS.filter(([k, re]) => re.test(rest) && !al.includes(k)).map(([k]) => k) };
+}
+function algMerge(allergens, traces, composition) {
+  const f = algFromText(composition), al = [...new Set([...(allergens || []), ...f.allergens])];
+  return { allergens: al, traces: [...new Set([...(traces || []), ...f.traces])].filter(a => !al.includes(a)), added: f.allergens.filter(a => !(allergens || []).includes(a)), addedT: f.traces.filter(a => !(traces || []).includes(a) && !al.includes(a)) };
+}
+function pdAlHTML(allergens, traces, composition) {
+  const m = algMerge(allergens, traces, composition), nm = k => (E.ALG.find(([a]) => a === k) || [k, k])[1];
+  const chip = (k, c, add) => `<span class="chip ${c}">${esc(nm(k))}${add ? ' *' : ''}</span>`;
+  return `Allergènes : ${m.allergens.length ? m.allergens.map(a => chip(a, 'r', m.added.includes(a))).join(' ') : '<span class="muted">aucun lu</span>'} · Traces : ${m.traces.length ? m.traces.map(a => chip(a, 'a', m.addedT.includes(a))).join(' ') : '<span class="muted">aucune lue</span>'}`
+    + (m.added.length || m.addedT.length ? '<div class="xs muted" style="margin-top:4px">* repéré dans la composition, ajouté par prudence : vérifie sur l’emballage.</div>' : '');
+}
 function saveProduct(d, ingId) {
   alignUnit(d, unitTarget(d, ingId));
+  { const m = algMerge(d.allergens, d.traces, d.composition); d.allergens = m.allergens; d.traces = m.traces; }
   let ref = matchRef(d);
   if(!ref && d.barcode && S.refs.some(x=>x.barcode===d.barcode))throw Error('Code-barres déjà utilisé. Vérifie les références archivées ou en double.');
   if(ref && (ref.unit!==d.unit || ref.size!==d.size)) throw Error('Conditionnement différent pour ce code-barres. Vérifie la fiche.');
