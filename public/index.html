@@ -64,6 +64,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 @media(prefers-reduced-motion:reduce){.tmabell svg{animation:none}}
 .qstep{display:grid;grid-template-columns:52px minmax(0,110px) 52px;gap:8px;align-items:center}.qstep .ib{width:52px;height:48px;border-radius:14px;border:1px solid var(--ln);background:var(--sf);font:600 24px/1 system-ui,-apple-system,sans-serif;color:var(--ch)}.qstep .i{text-align:center;font-size:20px;font-weight:650}
 .seg.stockTabs button{padding-inline:10px;font-size:13px}
+.row .home-choice{display:inline-flex;align-items:center;gap:6px;min-height:40px;font-size:13px;text-align:left;color:var(--sa);line-height:1.2}
+.home-choice i{width:15px;height:15px;border:1.5px solid currentColor;border-radius:4px;flex-shrink:0}
 </style>
 </head>
 <body>
@@ -729,7 +731,7 @@ const E = (() => {
   E.reserved=(S,ingId,exceptId)=>E.reservations(S,exceptId)[ingId]||0;
   E.activeProjects = S => S.projects.filter(p => E.ACTIVE.includes(p.status)).sort((a, b) => a.date.localeCompare(b.date));
   /* simulation commune aux besoins, aux courses et aux coûts : préparation par préparation, à sa date réelle */
-  E.simulate = (S, projects) => {
+  E.simulate = (S, projects, homeRows = null) => {
     const T = E.today(), ing = {}, per = {}, shortage = {}, first = {}, list = [];
     for (const p of projects) {
       per[p.id] = { ing: {}, preps: {}, prepCost: 0, prepUnknown: [], errors: [], taken: [] };
@@ -744,6 +746,13 @@ const E = (() => {
       const P = per[e.p.id]; if(e.it) (P.byItem ||= {})[e.it.id]=n; P.errors.push(...n.errors);
       for (const [k, v] of Object.entries(n.preps)) { const c = E.consumePrep(sim, k, v, { today: e.d }); P.taken.push(...c.taken); P.preps[k] = (P.preps[k] || 0) + v; P.prepCost += c.cost; if (c.unknown && !P.prepUnknown.includes(k)) P.prepUnknown.push(k); }
       for (const [k, v] of Object.entries(n.ing)) {
+        // Only shopping passes a collector. Actual usage, costs and inventory stay independent.
+        if (homeRows && S.homeItems?.[e.p.id]?.includes(k)) {
+          let row = homeRows.find(r => r.pid === e.p.id && r.ingId === k);
+          if (!row) homeRows.push(row = {pid:e.p.id, ingId:k, need:0, name:e.p.name});
+          row.need += v;
+          continue;
+        }
         ing[k] = (ing[k] || 0) + v; P.ing[k] = (P.ing[k] || 0) + v; if (!first[k]) first[k] = e.d;
         if(E.ing(S,k)?.ind&&!E.stock(sim,k,e.d))shortage[k]=1;
         const use=E.consume(sim,k,v,{today:e.d}); P.taken.push(...use.taken); shortage[k]=(shortage[k]||0)+use.short;
@@ -753,9 +762,13 @@ const E = (() => {
     return { ing, per, shortage, remaining, first };
   };
   /* besoins simulés préparation par préparation, à la date où chacune sera faite (lots datés et dates limites respectés) */
-  E.buyList = S => {
-    const rows=E.shopping(S);
+  E.buyList = (S, homeRows = []) => {
+    const rows=E.shopping(S, undefined, homeRows);
     for(const [id,x] of Object.entries(S.shop||{})){
+      if(x?.manual && x.atHome && E.ing(S,id)){
+        homeRows.push({ingId:id, pid:'', name:'Ajout manuel'});
+        continue;
+      }
       if(!x?.manual || !E.ing(S,id) || rows.some(r=>(r.ingId===id || (x.refId&&r.ref?.id===x.refId)) && r.missing>0))continue;
       const ref=E.ref(S,x.refId)||E.favRef(S,id),price=E.lastPrice(ref);
       const add={ingId:id,ref,manual:true,stock:E.stock(S,id),missing:ref?.size||1,packs:1,spend:price?(price.normalPrice??price.price):null};
@@ -765,8 +778,8 @@ const E = (() => {
     return rows;
   };
   E.allNeeds = (S, projects) => E.simulate(S, projects || E.activeProjects(S));
-  E.shopping = (S, projects) => {
-    const { ing, per, shortage, remaining, first } = E.allNeeds(S, projects), rows = [];
+  E.shopping = (S, projects, homeRows = []) => {
+    const { ing, per, shortage, remaining, first } = E.simulate(S, projects || E.activeProjects(S), homeRows), rows = [];
     for (const id in ing) {
       if (E.untracked(S, id)) continue;
       const ind = !!(E.ing(S, id) || {}).ind, stock = E.stock(S, id), need = ind ? 0 : ing[id], missing = ind ? (shortage[id] ? 1 : 0) : shortage[id] || 0, ref = E.favRef(S, id);
@@ -1329,6 +1342,10 @@ function runTests() {
     const p = proj(S, 'p', [['tarte', 1], ['tarte', 1]], 'réservé', D(6)); p.items[0].date = D(1); p.items[1].date = D(5);
     const c = E.projectCost(S, p), sh = E.shopping(S).find(r => r.ingId === 'creme');
     ok('Z · Coût du projet calculé aux mêmes dates que les courses', near(c.food, 1.5) && near(c.prepCost, 1) && near(sh.need, 500) && near(c.rows.find(r => r.id === 'creme').qty, sh.need), `préparation en stock 1 € (avant sa DLC) + 500 ml de crème à acheter 0,50 €`); }
+  { const s=base(); rec(s,'test',[['i','sucre',100]]);
+    const p=proj(s,'a',[['test',1]]); proj(s,'b',[['test',2]]);
+    s.homeItems={a:['sucre']}; const h=[];
+    ok('Courses · Déjà chez moi reste propre au projet',E.buyList(s,h)[0].need===200 && h[0].need===100 && E.projectSpend(s,p)===0 && E.projectCost(s,p).food===0.1 && !s.lots.length,'Stock et coût inchangés'); }
   // AA
   { const st = { ings: [], refs: [], recipes: [], imgs: { a1: {}, b2: {} } }, img = 'data:image/webp;base64,AAAA';
     const good = E.checkBackup({ state: st, images: { a1: img, b2: img }, manifest: { count: 2, missing: [] } });
@@ -1821,9 +1838,56 @@ function projRecipes(p) {
   <div class="sec"><h2>Fournitures et emballages</h2><button class="lnk" data-act="addSupply" data-id="${p.id}">Ajouter</button></div>
   <div class="list">${(p.supplies || []).map((s, i) => `<div class="row" style="cursor:default"><span class="t"><b>${esc(s.name)}</b><span>${s.qty} × ${eur(s.cost)}</span></span><span class="v">${eur(s.qty * s.cost)}</span><button class="ib" data-act="rmSupply" data-id="${p.id}" data-i="${i}" aria-label="Retirer">${ico('trash')}</button></div>`).join('') || '<div class="empty sm">Aucune fourniture.</div>'}</div>`;
 }
+function homeButton(r, pid = '') {
+  if (!(r.missing > 0)) return '';
+  const label = r.by?.length > 1 && !pid ? 'Déjà chez moi…' : 'Déjà chez moi';
+  return `<button class="lnk home-choice" data-act="homeChoose" data-id="${esc(r.ingId)}" data-p="${esc(pid)}" aria-label="${label} · ${esc(ingName(r.ingId))}"><i aria-hidden="true"></i>${label}</button>`;
+}
+function homePanel(rows) {
+  if (!rows.length) return '';
+  return `<div class="sec"><h2 style="font-size:18px">Déjà chez moi · ${rows.length}</h2></div>
+    <div class="list">${rows.map(r => {
+      const i=E.ing(S,r.ingId);
+      return `<div class="row"><span class="ck on">${ico('check',3)}</span><span class="t"><b>${esc(i.name)}</b><span>${esc(r.name)}${r.need ? ' · '+q(r.need,i.unit) : ''}</span></span>
+      <button class="lnk" style="min-height:44px" data-act="homeRestore" data-id="${esc(r.ingId)}" data-p="${esc(r.pid)}" aria-label="Remettre à acheter · ${esc(i.name)}">À racheter</button></div>`;
+    }).join('')}</div><p class="xs muted">Exclus des achats pour cette liste. Le stock et les prix restent inchangés.</p>`;
+}
+function markHome(id,pids) {
+  commit('Déjà chez moi · stock inchangé',()=>{
+    for (const pid of pids) {
+      if (!pid) { if (S.shop[id]?.manual) S.shop[id].atHome=true; continue; }
+      const ids=((S.homeItems ||= {})[pid] ||= []);
+      if(!ids.includes(id)) ids.push(id);
+    }
+    if(S.shop[id] && !E.buyList(S).some(r=>r.ingId===id && r.missing>0)) S.shop[id].checked=false;
+  });
+}
+ACT.homeChoose=el=>{
+  const {id,p}=el.dataset;
+  if(p) return markHome(id,[p]);
+  const r=E.buyList(S).find(r=>r.ingId===id && r.missing>0);
+  if(!r)return;
+  const ids=[...(r.by||[])];
+  if(S.shop[id]?.manual && !S.shop[id].atHome)ids.push('');
+  if(ids.length===1)return markHome(id,ids);
+  sheet('Déjà chez moi',()=>`<p class="sm">Pour quelle liste as-tu déjà cet ingrédient ?</p>
+    <div class="list">${ids.map(pid=>`<button class="row" data-act="homeTarget" data-id="${esc(id)}" data-p="${esc(pid)}">${pid?esc(S.projects.find(p=>p.id===pid)?.name):'Ajout manuel'}</button>`).join('')}</div>
+    <button class="btn w" data-act="homeTarget" data-id="${esc(id)}" data-all="1" style="margin-top:12px">Toutes ces listes</button>`);
+};
+ACT.homeTarget=el=>{
+  const {id,p,all}=el.dataset;
+  const ids=all?Array.from(el.parentElement.querySelectorAll('[data-act="homeTarget"][data-p]'),b=>b.dataset.p):[p];
+  closeSheet(); if(ids.length)markHome(id,ids);
+};
+ACT.homeRestore=el=>commit('De nouveau dans la liste',()=>{
+  const {id,p}=el.dataset;
+  if(!p) {delete S.shop[id].atHome;return;}
+  S.homeItems[p]=S.homeItems[p].filter(k=>k!==id);
+  if(!S.homeItems[p].length)delete S.homeItems[p];
+});
 function projCourses(p) {
-  const rows = E.shopping(S, [p]);
-  return `<p class="muted sm">Calcul pour ce projet seul, stock pris à la date de chaque préparation. La <a class="lnk" data-go="courses">liste globale</a> regroupe tous les projets sans compter deux fois le stock.</p>${typeof subsPanel === 'function' ? subsPanel(p) : ''}${shopTable(rows, true, p)}`;
+  const home=[], rows = E.shopping(S, [p],home);
+  return `<p class="muted sm">Calcul pour ce projet seul, stock pris à la date de chaque préparation. La <a class="lnk" data-go="courses">liste globale</a> regroupe tous les projets sans compter deux fois le stock.</p>${typeof subsPanel === 'function' ? subsPanel(p) : ''}${shopTable(rows, true, p,home)}${homePanel(home)}`;
 }
 function projPlanning(p) {
   const tasks = [...p.tasks].sort(taskSort), days = [...new Set(tasks.map(t => t.day))].sort(), stale = p.items.length && p.planSig !== planSig(p);
@@ -1863,10 +1927,11 @@ function staleRefs(p) {
     if (freq === 'projet') return d !== T; return E.daysBetween(d, T) > +freq;
   });
 }
-function shopTable(rows, showAll, proj) {
+function shopTable(rows, showAll, proj,home=[]) {
+  const materials=rows.concat(home);
   const vis = rows.filter(r => showAll || r.missing > 0);
-  return `<div class="list">${vis.map(r => { const ing = E.ing(S, r.ingId), u = ing.unit; return `<div class="row" ${ing.virtual?(ing.ind?'data-act="colorants"':'data-act="newIng"'):'data-go="ing"'} data-id="${r.ingId}"><span class="av ${r.missing > 0 ? '' : ''}" style="${r.missing > 0 ? 'background:var(--am2);color:var(--am)' : 'background:var(--sa2);color:var(--sa)'}">${ico(r.missing > 0 ? 'cart' : 'check')}</span><span class="t"><b>${esc(ing.name)}</b><span>${r.ind ? `Quelques gouttes dès le ${fd(r.date)} · ${!r.missing ? 'en stock : ' + qst(r.stock,ing) : '<b style="color:var(--am)">à acheter</b>'}` : `Besoin ${q(r.need, u)} dès le ${fd(r.date)} · stock ${q(r.stock, u)}${r.missing > 0 ? ` · <b style="color:var(--am)">manque ${q(r.missing, u)}</b>` : ''}`}</span>${r.missing > 0 && r.ref ? `<span>${r.packs} × ${esc(r.ref.name)}${r.after != null ? ' · reste ' + q(r.after, u) + ' après fabrication' : ''}</span>` : ''}</span><span class="v">${r.missing > 0 ? (r.spend == null ? 'prix ?' : eur(r.spend)) : '<span class="chip g">ok</span>'}<small>${r.ind?'À doser':E.ingUnitPrice(S, r.ingId) == null ? 'coût inconnu' : eur(r.need * E.ingUnitPrice(S, r.ingId)) + ' consommés'}</small>${proj&&!ing.virtual ? `<small><button class="lnk" data-act="subStart" data-id="${r.ingId}" data-p="${proj.id}">Remplacer</button></small>` : ''}</span></div>`; }).join('') || '<div class="empty">Rien à acheter.</div>'}</div>
-  <div class="kpis" style="margin-top:10px"><div class="kpi"><b>${eur(vis.some(r => r.missing > 0 && r.spend == null) ? null : vis.reduce((a, r) => a + (r.spend || 0), 0))}</b><span>Dépense en magasin</span></div><div class="kpi"><b>${eur(rows.some(r => E.ingUnitPrice(S, r.ingId) == null) ? null : rows.reduce((a, r) => a + r.need * E.ingUnitPrice(S, r.ingId), 0))}</b><span>Coût des matières consommées</span></div></div>`;
+  return `<div class="list">${vis.map(r => { const ing = E.ing(S, r.ingId), u = ing.unit; return `<div class="row" ${ing.virtual?(ing.ind?'data-act="colorants"':'data-act="newIng"'):'data-go="ing"'} data-id="${r.ingId}"><span class="av ${r.missing > 0 ? '' : ''}" style="${r.missing > 0 ? 'background:var(--am2);color:var(--am)' : 'background:var(--sa2);color:var(--sa)'}">${ico(r.missing > 0 ? 'cart' : 'check')}</span><span class="t"><b>${esc(ing.name)}</b><span>${r.ind ? `Quelques gouttes dès le ${fd(r.date)} · ${!r.missing ? 'en stock : ' + qst(r.stock,ing) : '<b style="color:var(--am)">à acheter</b>'}` : `Besoin ${q(r.need, u)} dès le ${fd(r.date)} · stock ${q(r.stock, u)}${r.missing > 0 ? ` · <b style="color:var(--am)">manque ${q(r.missing, u)}</b>` : ''}`}</span>${r.missing > 0 && r.ref ? `<span>${r.packs} × ${esc(r.ref.name)}${r.after != null ? ' · reste ' + q(r.after, u) + ' après fabrication' : ''}</span>` : ''}${homeButton(r,proj?.id)}</span><span class="v">${r.missing > 0 ? (r.spend == null ? 'prix ?' : eur(r.spend)) : '<span class="chip g">ok</span>'}<small>${r.ind?'À doser':E.ingUnitPrice(S, r.ingId) == null ? 'coût inconnu' : eur(r.need * E.ingUnitPrice(S, r.ingId)) + ' consommés'}</small>${proj&&!ing.virtual ? `<small><button class="lnk" data-act="subStart" data-id="${r.ingId}" data-p="${proj.id}">Remplacer</button></small>` : ''}</span></div>`; }).join('') || '<div class="empty">Rien à acheter.</div>'}</div>
+  <div class="kpis" style="margin-top:10px"><div class="kpi"><b>${eur(vis.some(r => r.missing > 0 && r.spend == null) ? null : vis.reduce((a, r) => a + (r.spend || 0), 0))}</b><span>Dépense en magasin</span></div><div class="kpi"><b>${eur(materials.some(r => E.ingUnitPrice(S, r.ingId) == null) ? null : materials.reduce((a, r) => a + r.need * E.ingUnitPrice(S, r.ingId), 0))}</b><span>Coût des matières consommées</span></div></div>`;
 }
 /* simulateur de prix réutilisable */
 function priceSim(k, d) {
@@ -2064,14 +2129,15 @@ function drawChart(ref) {
 /* ---- courses globales ---- */
 VIEWS.courses = (embedded=false) => {
   embedded=embedded===true;
-  const rows = E.buyList(S), show = R.sub === 'tout', miss = rows.filter(r => r.missing > 0);
+  const home=[], rows = E.buyList(S,home), show = R.sub === 'tout', miss = rows.filter(r => r.missing > 0);
   const done = miss.filter(r => (S.shop[r.ingId] || {}).checked).length;
   const byStore = Object.create(null); for (const r of (show ? rows : miss)) (byStore[r.ref ? r.ref.store : 'Sans magasin'] = byStore[r.ref ? r.ref.store : 'Sans magasin'] || []).push(r);
   return `${embedded?'':`<div style="display:flex;align-items:center;gap:6px;margin-top:8px"><button class="ib" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button></div>
   <div class="hd" style="margin-top:0"><div><h1>Courses</h1><p>${E.activeProjects(S).length} projets à venir · ${miss.length} articles</p>${orn()}</div></div>`}<p class="sm muted" style="margin-top:-6px">Stock calculé à la date de chaque préparation : un produit qui sera périmé ce jour-là n’est pas compté.</p>
   <div class="panel" style="padding:16px"><div style="display:flex;justify-content:space-between;align-items:baseline"><b style="font:650 30px var(--ti)" class="num">${eur(miss.some(r => r.spend == null && !(S.shop[r.ingId] || {}).checked) ? null : miss.filter(r => !(S.shop[r.ingId] || {}).checked).reduce((a, r) => a + r.spend, 0))}</b><span class="muted">reste à acheter</span></div>${miss.some(r => r.spend == null) ? '<div class="note a" style="margin-top:8px">Certains prix sont inconnus : total non calculé.</div>' : ''}<div class="bar" style="margin:10px 0 4px"><i style="width:${miss.length ? done / miss.length * 100 : 100}%"></i></div><span class="sm muted">${done}/${miss.length} cochés · total prévu ${eur(miss.some(r => r.spend == null) ? null : miss.reduce((a, r) => a + r.spend, 0))}</span></div>
   ${embedded?'':`  <div class="seg" style="margin:14px 0"><button aria-pressed="${!show}" data-go="courses">À acheter</button><button aria-pressed="${show}" data-go="courses" data-sub="tout">Tout afficher</button></div>`}
-  ${Object.entries(byStore).map(([st, rs]) => `<div class="sec"><h2 style="font-size:17px">${esc(st)}</h2></div><div class="list">${rs.map(r => { const ing = E.ing(S, r.ingId), c = (S.shop[r.ingId] || {}).checked; return `<div class="row ${c ? 'done' : ''}" ${r.missing > 0 ? `data-act="shopck" data-id="${r.ingId}"` : ''}>${r.missing > 0 ? `<span class="ck ${c ? 'on' : ''}">${ico('check', 3)}</span>` : `<span class="ck on">${ico('check', 3)}</span>`}<span class="t"><b>${r.missing > 0 && r.ref ? r.packs + ' × ' : ''}${esc(r.ref ? r.ref.name : ing.name)}</b><span>${r.manual?'Ajout manuel':r.ind?`Quelques gouttes dès le ${fd(r.date)}`:`Besoin ${q(r.need, ing.unit)} dès le ${fd(r.date)}`} · stock ${q(r.stock, ing.unit)} · ${r.manual?(r.ref?'1 paquet':'format à préciser'):r.missing > 0 ? (r.ind ? 'à acheter' : 'manque ' + q(r.missing, ing.unit)) : 'suffisant'}</span></span><span class="v">${r.missing > 0 ? eur(r.spend) : ''}${!r.manual && (r.by||[]).length ? `<small><button class="lnk" data-act="subStart" data-id="${r.ingId}">Remplacer</button></small>` : ''}${r.manual?`<small><button class="lnk" data-act="unlistManual" data-id="${r.ingId}">Retirer</button></small>`:''}${!r.ref?`<small><button class="lnk" data-act="newRef" data-id="${r.ingId}">Ajouter un format</button></small>`:c ? `<small><button class="lnk" data-act="buy" data-id="${r.ref ? r.ref.id : ''}" data-packs="${r.packs}">Confirmer l’achat</button></small>` : ''}</span></div>`; }).join('')}</div>`).join('') || '<div class="note g">Rien à acheter pour le moment.</div>'}
+  ${Object.entries(byStore).map(([st, rs]) => `<div class="sec"><h2 style="font-size:17px">${esc(st)}</h2></div><div class="list">${rs.map(r => { const ing = E.ing(S, r.ingId), c = (S.shop[r.ingId] || {}).checked; return `<div class="row ${c ? 'done' : ''}" ${r.missing > 0 ? `data-act="shopck" data-id="${r.ingId}"` : ''}>${r.missing > 0 ? `<span class="ck ${c ? 'on' : ''}">${ico('check', 3)}</span>` : `<span class="ck on">${ico('check', 3)}</span>`}<span class="t"><b>${r.missing > 0 && r.ref ? r.packs + ' × ' : ''}${esc(r.ref ? r.ref.name : ing.name)}</b><span>${r.manual?'Ajout manuel':r.ind?`Quelques gouttes dès le ${fd(r.date)}`:`Besoin ${q(r.need, ing.unit)} dès le ${fd(r.date)}`} · stock ${q(r.stock, ing.unit)} · ${r.manual?(r.ref?'1 paquet':'format à préciser'):r.missing > 0 ? (r.ind ? 'à acheter' : 'manque ' + q(r.missing, ing.unit)) : 'suffisant'}</span>${homeButton(r)}</span><span class="v">${r.missing > 0 ? eur(r.spend) : ''}${!r.manual && (r.by||[]).length ? `<small><button class="lnk" data-act="subStart" data-id="${r.ingId}">Remplacer</button></small>` : ''}${r.manual?`<small><button class="lnk" data-act="unlistManual" data-id="${r.ingId}">Retirer</button></small>`:''}${!r.ref?`<small><button class="lnk" data-act="newRef" data-id="${r.ingId}">Ajouter un format</button></small>`:c ? `<small><button class="lnk" data-act="buy" data-id="${r.ref ? r.ref.id : ''}" data-packs="${r.packs}">Confirmer l’achat</button></small>` : ''}</span></div>`; }).join('')}</div>`).join('') || '<div class="note g">Rien à acheter pour le moment.</div>'}
+  ${homePanel(home)}
   <div class="btns" style="margin-top:14px"><button class="btn" data-act="copyList">${ico('copy')} Copier la liste</button><button class="btn" data-act="ticket">${ico('receipt')} Rapprocher un ticket</button></div>
   <p class="xs muted">Cocher un article ne modifie pas le stock. « Confirmer l’achat » ou l’import du ticket crée l’entrée en stock, une seule fois.</p>`;
 };
