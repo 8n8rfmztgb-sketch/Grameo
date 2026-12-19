@@ -726,7 +726,7 @@ const E = (() => {
     const apply=s=>{
       if (!Object.prototype.hasOwnProperty.call(n.ing, s.from)) return;
       const v = n.ing[s.from]; delete n.ing[s.from];
-      for (const t of s.to || []) n.ing[t.id] = (n.ing[t.id] || 0) + v * (+t.per || 0);
+      for (const t of s.to || []) n.ing[t.id] = (n.ing[t.id] || 0) + (s.partial ? +(v * t.per).toFixed(9) : v * (+t.per || 0));
       (n.subbed ||= []).push(s);
     };
     if(!rules.length)return E.colorize(S,n);
@@ -777,13 +777,43 @@ const E = (() => {
         }
         ing[k] = (ing[k] || 0) + v; P.ing[k] = (P.ing[k] || 0) + v; if (!first[k]) first[k] = e.d;
         if(E.ing(S,k)?.ind&&!E.stock(sim,k,e.d))shortage[k]=1;
-        const use=E.consume(sim,k,v,{today:e.d}); P.taken.push(...use.taken); shortage[k]=(shortage[k]||0)+use.short;
+        const use=E.consume(sim,k,v,{today:e.d}); P.taken.push(...use.taken); (P.gaps ||= {})[k]=(P.gaps[k]||0)+use.short; shortage[k]=(shortage[k]||0)+use.short;
       }
     }
     const remaining = Object.fromEntries(Object.keys(ing).map(k => [k, E.stock(sim, k, last)]));
     return { ing, per, shortage, remaining, first };
   };
   /* besoins simulés préparation par préparation, à la date où chacune sera faite (lots datés et dates limites respectés) */
+  // Remplacement partiel au même poids ou volume. Les simulations ne touchent jamais les lots réels.
+  E.gapPlan=(S,p,from,target,amount,global=false)=>{
+    const original=E.ing(S,from);
+    if(!original||original.ind||!['g','ml'].includes(original.unit))return null;
+    const base={...p,subs:(p.subs||[]).filter(rule=>rule.from!==from)};
+    const active=E.activeProjects(S);
+    const projects=global&&active.some(x=>x.id===p.id)?active:[p];
+    const simulate=(ps,project)=>E.simulate(S,ps.map(x=>x.id===p.id?project:x),[]);
+    const row=simulate(projects,base).per[p.id];
+    const need=row.ing[from], gap=+(row.gaps?.[from]||0).toFixed(6);
+    if(!(need>0&&gap>0)||(p.extras||[]).some(x=>!x.done&&x.ingId===from))return null;
+    const plan={need,gap,base};
+    if(!target)return plan;
+    const ing=E.ing(S,target);
+    if(!ing||ing.ind||ing.untracked||ing.unit!==original.unit||target===from||base.subs.some(x=>x.from===target))
+      throw Error('Choisis un autre produit de même unité, sans remplacement en cours.');
+    if(S.homeItems?.[p.id]?.includes(target))throw Error('Retire d’abord ce produit de « Déjà chez moi ».');
+    const qty=amount??gap;
+    if(!Number.isFinite(qty)||qty<=0||qty>gap+1e-7)throw Error('Vérifie la quantité à remplacer.');
+    const kept=Math.max(0,need-qty);
+    const to=kept>1e-8?[{id:from,per:kept/need}]:[];
+    to.push({id:target,per:qty/need});
+    const rule={from,to,at:E.today(),partial:true};
+    const trial={...base,subs:[...base.subs,rule]};
+    const all=active.some(x=>x.id===p.id)?active:[p];
+    const sim=simulate(all,trial);
+    const missing=Object.entries(sim.shortage).filter(([k])=>E.baseId(S,k)===E.baseId(S,target)).reduce((a,[,v])=>a+v,0);
+    const extra=Math.max(0,(sim.shortage[target]||0)-(simulate(all,base).shortage[target]||0));
+    return {...plan,qty,kept,rule,missing,free:Math.max(0,qty-extra)};
+  };
   E.buyList = (S, homeRows = []) => {
     const rows=E.shopping(S, undefined, homeRows);
     for(const [id,x] of Object.entries(S.shop||{})){
@@ -5699,7 +5729,7 @@ function subProjects(ingId) { return E.activeProjects(S).filter(p => subNeedOf(p
 ACT.subStart = el => {
   const id = el.dataset.id, ps = el.dataset.p ? [P(el.dataset.p)].filter(Boolean) : subProjects(id);
   if (!ps.length) return toast('Aucun projet en cours n’utilise cet ingrédient.');
-  SUB = { from: id, pid: ps.length === 1 ? ps[0].id : '', choose: ps.map(p => p.id), rows: [{ id: '', qty: '', unit: '' }], scope: 'project' };
+  SUB = { global:!el.dataset.p, from: id, pid: ps.length === 1 ? ps[0].id : '', choose: ps.map(p => p.id), rows: [{ id: '', qty: '', unit: '' }], scope: 'project' };
   sheet('Remplacer', subBody);
 };
 function subKeep() {
@@ -5711,7 +5741,7 @@ function subChoices(query='') {
   const words=E.norm(query).split(/\s+/).filter(Boolean), rows=[];
   const from=E.ing(S,SUB.from);
   function add(i,id,ref){
-    if(id===SUB.from)return;
+    if(id===SUB.from || (SUB.partial && (i.ind||i.untracked||i.unit!==from.unit)))return;
     const qty=E.stock(S,id);
     if(!SUB.catalog && !(qty>1e-9))return;
     const name=ref?.name||i.name;
@@ -5754,16 +5784,57 @@ ACT.subChoose=el=>{
   const ing=E.ing(S,id),from=E.ing(S,SUB.from);
   if(!ing||id===SUB.from)return toast('Choisis un autre produit.');
   if(row.id!==id){
-    const need=subNeedOf(P(SUB.pid),SUB.from);
+    const need=SUB.partial?SUB.gap:subNeedOf(P(SUB.pid),SUB.from);
     Object.assign(row,{id,unit:ing.unit,qty:!i&&!ing.ind&&from.unit===ing.unit&&need>0?String(+need.toFixed(5)):''});
   }
   sheetBack();
+};
+ACT.subMode=el=>{
+  SUB.partial=el.dataset.mode==='gap';
+  SUB.scope='project'; SUB.rows=[{id:'',qty:'',unit:''}];refreshSheet(true);
+};
+function gapPanel(s,p,from,plan) {
+  const row=s.rows[0], dest=row.id&&E.ing(S,row.id), fmt=v=>q(v,from.unit);
+  s.gap=plan.gap;
+  return `<div class="panel" style="padding:14px"><b>${esc(from.name)}</b>
+    <p>Besoin ${fmt(plan.need)} · manque <b>${fmt(plan.gap)}</b></p>
+    <button class="btn w" data-act="subOpen" data-i="0">${dest?esc(dest.name):'Choisir dans mon stock'}</button>
+    ${dest?`<label class="f"><span>Quantité à remplacer (${from.unit})</span><input class="i" inputmode="decimal" id="sbQ0" value="${esc(row.qty)}"></label><div id="gapPreview" aria-live="polite">${gapPreview(row.qty)}</div>`:''}
+    <p class="sm muted">Seulement pour ${esc(p.name)}. Les quantités sont déduites à la validation de la fabrication.</p>
+    <button class="btn p w" data-act="gapSave" ${dest?'':'disabled'}>Valider le remplacement</button>
+    <button class="lnk" data-act="subMode" data-mode="all">Remplacer la totalité</button></div>`;
+}
+function gapCurrent(v){
+  const s=SUB, amount=Number(String(v).trim().replace(',','.'));
+  const plan=E.gapPlan(S,P(s.pid),s.from,s.rows[0].id,amount,s.global);
+  if(!plan||Math.abs(s.gap-plan.gap)>1e-6)throw Error('Le besoin a changé. Rouvre la liste.');
+  return plan;
+}
+function gapPreview(v) {
+  try {
+    const plan=gapCurrent(v), from=E.ing(S,SUB.from), dest=E.ing(S,SUB.rows[0].id), fmt=x=>q(x,from.unit);
+    return `<p class="sm">${esc(from.name)} · ${fmt(plan.kept)}<br>${esc(dest.name)} · ${fmt(plan.qty)}</p>
+      ${plan.gap-plan.qty>1e-6?`<p class="sm">Reste à acheter sur le produit initial · ${fmt(plan.gap-plan.qty)}</p>`:''}
+      ${plan.missing>1e-6?`<div class="note a">Il manquera ${fmt(plan.missing)} de ${esc(dest.name)} sur les projets en cours.${plan.free>1e-6&&plan.free<plan.qty-1e-6?`<button class="lnk" data-act="gapFree">Utiliser seulement ${fmt(plan.free)}</button>`:''}</div>`:'<div class="note g">Stock du remplaçant suffisant.</div>'}`;
+  }catch(e){return '<div class="note a">'+esc(e.message)+'</div>'}
+}
+document.addEventListener('input',e=>{if(SUB?.partial&&e.target.id==='sbQ0'&&$('#gapPreview'))$('#gapPreview').innerHTML=gapPreview(e.target.value)});
+ACT.gapFree=()=>{const v=gapCurrent(val('sbQ0')).free; SUB.rows[0].qty=String(+v.toFixed(6));refreshSheet()};
+ACT.gapSave=()=>{
+  const p=P(SUB.pid);let plan;
+  try{plan=gapCurrent(val('sbQ0'))}catch(e){return toast(e.message)}
+  if(commit('Remplacement enregistré',()=>{p.subs=[...plan.base.subs,plan.rule]}))closeSheet();
 };
 function subBody() {
   const s = SUB, from = E.ing(S, s.from);
   if (!from) return '<div class="note r">Ingrédient introuvable.</div>';
   if (!s.pid) return `<p class="muted sm">« ${esc(from.name)} » sert dans plusieurs projets. Lequel modifier ?</p><div class="list">${s.choose.map(id => `<button class="row" data-act="subPick" data-id="${id}"><span class="t"><b>${esc(P(id).name)}</b><span>${fdl(P(id).date)} · besoin ${qi(subNeedOf(P(id), s.from), from)}</span></span></button>`).join('')}</div>`;
   const p = P(s.pid), need = subNeedOf(p, s.from), cur = (p.subs || []).find(x => x.from === s.from);
+  const plan=E.gapPlan(S,p,s.from,null,null,s.global);
+  if(plan && (s.partial??(plan.gap<plan.need-1e-6&&!cur))){
+    s.partial=true;return gapPanel(s,p,from,plan);
+  }
+  s.partial=false;
   const rows = s.rows.map((r, i) => {
     const ing = r.id && r.id !== 'new' ? E.ing(S, r.id) : null, us = ing ? subUnits(ing) : [];
     const qty = ing && !ing.ind ? `<div class="grid2" style="margin-top:6px"><label class="f"><span>Quantité pour ce projet</span><input class="i" inputmode="decimal" id="sbQ${i}" value="${esc(r.qty)}" placeholder="ex. ${from.unit === ing.unit && need ? nf(need, 1) : ''}"></label><label class="f"><span>Unité</span><select class="i" id="sbU${i}">${us.map(([k, l]) => `<option value="${k}" ${r.unit === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div>` : ing ? '<p class="xs muted" style="margin:6px 0 0">Colorant : quelques gouttes, le pot n’est pas compté comme vidé.</p>' : '';
@@ -5772,6 +5843,7 @@ function subBody() {
   }).join('');
   const recs = subRecipes(p, s.from);
   return `<div class="panel" style="padding:12px 14px"><span class="muted sm">${esc(p.name)} · ${fdl(p.date)}</span><br><b>${esc(from.name)}</b> <span class="muted">· besoin ${need == null ? '—' : qi(need, from)}</span>${cur ? `<div class="note a" style="margin-top:8px">Déjà remplacé par ${cur.to.map(t => esc((E.ing(S, t.id) || {}).name || '?')).join(' + ')} : le nouveau choix prend sa place.</div>` : ''}</div>
+  ${plan?`<button class="btn w" data-act="subMode" data-mode="gap">Remplacer le manque · ${q(plan.gap,from.unit)}</button>`: ''}
   ${rows}
   <button class="btn w" style="margin-top:10px" data-act="subAdd">${ico('plus')} Ajouter un autre ingrédient (ex. colorant)</button>
   <div class="sec"><h2 style="font-size:17px">Où remplacer</h2></div>
