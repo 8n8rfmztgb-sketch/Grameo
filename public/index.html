@@ -66,6 +66,14 @@ button,input,select,textarea{font:inherit;color:inherit}
 .seg.stockTabs button{padding-inline:10px;font-size:13px}
 .row .home-choice{display:inline-flex;align-items:center;gap:6px;min-height:40px;font-size:13px;text-align:left;color:var(--sa);line-height:1.2}
 .home-choice i{width:15px;height:15px;border:1.5px solid currentColor;border-radius:4px;flex-shrink:0}
+.stock-entry+.stock-entry{border-top:1px solid var(--ln)}
+.stock-entry .row{padding-bottom:7px}
+.stock-plus{display:flex;align-items:center;gap:8px;margin:10px 0 0}
+.stock-entry .stock-plus{margin:0;padding:0 16px 10px}
+.stock-plus span{flex:1;font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.stock-plus small{display:block;color:var(--mu);font-weight:400;font-size:12px}
+.stock-plus .btn{min-width:54px;min-height:44px;background:var(--fl2);color:var(--nv);font-size:16px;touch-action:manipulation}
+.stock-plus .btn:active{background:var(--nv);color:var(--cr)}
 </style>
 </head>
 <body>
@@ -339,6 +347,20 @@ const E = (() => {
     return d;
   };
 
+  // Inventaire physique : aucune dépense, aucun relevé de prix.
+  E.quickStock = (S, id, refId, count, {size,dlc='',loc}={}) => {
+    const i=S.ings.find(x=>x.id===id), ref=refId && E.ref(S,refId);
+    if(!i || i.untracked || !Number.isSafeInteger(count) || count<1)throw Error('Quantité invalide.');
+    if(refId && (!ref || ref.archived || ref.ingId!==id || ref.unit!==i.unit))throw Error('Vérifie la référence.');
+    const qty=count*(ref ? ref.size : i.unit==='pc' ? 1 : size);
+    if(!Number.isFinite(qty)||qty<=0||qty>Number.MAX_SAFE_INTEGER)throw Error('Précise le contenu d’un paquet.');
+    E.checkExpiry(dlc,E.today());
+    const note='Inventaire manuel', unitCost=ref ? E.unitPrice(ref) : null;
+    const lot=E.addLot(S,{ingId:id,refId:refId||'',qty,unitCost,note,dlc,loc});
+    lot.inventory=true;
+    E.move(S,{type:'correction',ingId:id,qty,lotId:lot.id,note});
+    return lot;
+  };
   /* ---- achats ---- */
   E.buy = (S, refId, { packs = 1, total, date, store, dlc, loc, purchaseId, kind = 'payé', received, lotNo, bulk=false } = {}) => {
     const ref = E.ref(S, refId); if (!ref) throw new Error('Référence inconnue');
@@ -1346,6 +1368,12 @@ function runTests() {
     const p=proj(s,'a',[['test',1]]); proj(s,'b',[['test',2]]);
     s.homeItems={a:['sucre']}; const h=[];
     ok('Courses · Déjà chez moi reste propre au projet',E.buyList(s,h)[0].need===200 && h[0].need===100 && E.projectSpend(s,p)===0 && E.projectCost(s,p).food===0.1 && !s.lots.length,'Stock et coût inchangés'); }
+  { const s=base(); s.ings.push({id:'violet',name:'Colorant violet',unit:'pc',ind:true});
+    s.refs.push({id:'pot',ingId:'violet',size:1,unit:'pc',prices:[],barcode:''});
+    E.quickStock(s,'violet','pot',1); E.quickStock(s,'violet','pot',2);
+    ok('Stock sans code-barres',E.stock(s,'violet')===3 && E.stock(s,'ref_pot')===3 && s.moves.length===2 && !s.purchases.length && s.lots[0].unitCost===null,'+1 puis +2 pots sans prix');
+    E.quickStock(s,'sucre','r_sucre',2);
+    ok('Stock par format',E.stock(s,'sucre')===2000 && E.ref(s,'r_sucre').prices.length===1 && !s.purchases.length,'2 × 1 kg sans nouvel achat'); }
   // AA
   { const st = { ings: [], refs: [], recipes: [], imgs: { a1: {}, b2: {} } }, img = 'data:image/webp;base64,AAAA';
     const good = E.checkBackup({ state: st, images: { a1: img, b2: img }, manifest: { count: 2, missing: [] } });
@@ -2015,6 +2043,36 @@ VIEWS.stocks = () => {
   return `<div class="hd"><div><h1>Stocks</h1><p>${S.ings.length ? `Valeur ${eur(E.stockValue(S))} · ${S.lots.filter(l => E.usable(l)).length} lots disponibles` : 'Produits, prix, achats et matériel'}</p>${orn()}</div><button class="btn p" data-go="shop">${ico('cam')} Mode magasin</button></div>
   <div class="seg stockTabs" style="margin-bottom:14px">${tabs.map(([k, l]) => `<button aria-pressed="${tab === k}" data-go="stocks" data-sub="${k}">${l}</button>`).join('')}</div>${body}`;
 };
+function stockButtons(i,ref,detail=false) {
+  if(i.untracked || i.virtual)return '';
+  const pick=!detail && E.refsOf(S,i.id).length>1;
+  const unit=i.ind?'pot':'pièce';
+  const format=pick?'Choisir le format':ref ? (i.ind && ref.size===1 ? '1 pot'+(ref.bottleMl?' · '+ref.bottleMl+' ml':'') : q(ref.size,i.unit)) : i.unit==='pc'?'1 '+unit:'Format à préciser';
+  return `<div class="stock-plus">
+    <span>${detail?'Ajouter au stock':'Stock'} · ${esc(format)}${detail&&ref?'<small>'+esc(ref.name)+'</small>':''}</span>
+    ${[1,2].map(n=>`<button type="button" class="btn" data-act="stockPlus" data-id="${esc(i.id)}" data-ref="${pick?'':esc(ref?.id||'')}" data-count="${n}" aria-label="Ajouter ${n} × ${esc(format)} de ${esc(i.name)} au stock">+${n}</button>`).join('')}
+  </div>${detail?`<div class="xs muted" style="margin:0 0 14px">Sans dépense. ${ref?`<button class="lnk" data-act="buy" data-id="${esc(ref.id)}">Enregistrer plutôt un achat</button>`:''}</div>`:''}`;
+}
+ACT.stockPlus=el=>{
+  const {id,ref,count}=el.dataset, i=S.ings.find(x=>x.id===id), n=Number(count);
+  if(!i || i.untracked)return;
+  const refs=E.refsOf(S,id);
+  if(!ref && refs.length>1){
+    return sheet('Quel format ajouter ?',()=>`<div class="list">${refs.map(r=>`<button class="row" data-act="stockFormat" data-id="${esc(id)}" data-ref="${esc(r.id)}" data-count="${n}"><span class="t"><b>${esc(r.name)}</b><span>${esc(r.store||r.brand||'')} · ${n} × ${q(r.size,i.unit)}</span></span></button>`).join('')}</div>`);
+  }
+  const r=refs.find(x=>x.id===ref);
+  if((ref&&!r)||(!ref&&refs.length))return toast('Référence modifiée. Rouvre la fiche.');
+  const manual=!r&&i.unit!=='pc';
+  const add=opts=>commit('Stock mis à jour · '+i.name,()=>E.quickStock(S,id,ref,n,opts));
+  if(!manual&&!i.perish)return add();
+  sheet('Ajouter au stock',()=>`<p>${esc(r?.name||i.name)} · ${n} × ${r?q(r.size,i.unit):manual?'1 paquet':'1 pièce'}</p>
+   ${manual?`<label class="f"><span>Contenu d’un paquet (${esc(i.unit)})</span><input class="i" id="stkSize" inputmode="decimal"></label>`:''}
+   <label class="f"><span>Date limite (facultatif)</span><input type="date" class="i" id="stkDlc"></label>
+   <label class="f"><span>Emplacement</span><select class="i" id="stkWhere">${['Placard','Réserve','Réfrigérateur','Congélateur','Laboratoire'].map(x=>`<option ${i.perish&&x==='Réfrigérateur'?'selected':''}>${x}</option>`).join('')}</select></label>
+   <button class="btn p w" style="margin-top:14px" id="stkConfirm">Ajouter sans dépense</button>`,
+   {mount:b=>$('#stkConfirm',b).onclick=()=>{if(add({size:manual?Number(val('stkSize').replace(',','.')):undefined,dlc:val('stkDlc'),loc:val('stkWhere')}))closeSheet();}});
+};
+ACT.stockFormat=el=>{closeSheet();ACT.stockPlus(el);};
 function stProducts(catalogue=false) {
   const idx=E.stockIndex(S), source=catalogue?idx.catalog:idx.items;
   if(catalogue&&!source.length)return '<p class="empty">Le catalogue se remplit avec tes recettes et tes produits.</p>';
@@ -2026,8 +2084,8 @@ function stProducts(catalogue=false) {
   const reserved=E.reservations(S); const row = i => { const st = E.stock(S, i.id), res = reserved[i.id]||0, av = st - res, ref = E.favRef(S, i.id), pk = ref ? perKgOf(ref) : null; const low = res > 0 && av < 0;
     const unseen=!idx.history.has(i.id), inStock=idx.tracked.has(i.id);
     const status=i.untracked?'Non suivi':unseen?(inStock?'À renseigner':'Catalogue'):st<=0?(idx.expired.has(i.id)?'Lot périmé':'Épuisé'):res>0?'Dispo '+q(av,i.unit):'Disponible';
-    return `<button class="row" data-go="ing" data-id="${i.id}"><span class="av">${esc(i.name.slice(0, 2))}</span><span class="t"><b>${esc(i.name)}</b><span>${ref ? esc(ref.store) + ' · ' + eur(pk) + perUnitLabel(i.unit) : 'Aucune référence'}${res > 0 ? ' · réservé ' + q(res, i.unit) : ''}${stockAlt(i, st) ? ' · ' + stockAlt(i, st) : ''}</span></span><span class="v">${i.untracked||unseen?'':qst(st,i)}<small style="${low ? 'color:var(--rd)' : ''}">${status}</small></span></button>`; };
-  return `<p class="sm muted">${catalogue?'Tous les ingrédients de tes recettes et de tes achats. Ouvre une fiche pour l’ajouter à tes stocks.':'Tes achats et les produits que tu as choisis de suivre.'}</p><input class="i" id="sq" placeholder="Rechercher (ex. sucre, choco…)" value="${esc(qy)}" data-act-in="sq" style="margin-bottom:12px">
+    return `<div class="stock-entry"><button class="row" data-go="ing" data-id="${i.id}"><span class="av">${esc(i.name.slice(0, 2))}</span><span class="t"><b>${esc(i.name)}</b><span>${ref ? esc(ref.store) + ' · ' + eur(pk) + perUnitLabel(i.unit) : 'Aucune référence'}${res > 0 ? ' · réservé ' + q(res, i.unit) : ''}${stockAlt(i, st) ? ' · ' + stockAlt(i, st) : ''}</span></span><span class="v">${i.untracked||unseen?'':qst(st,i)}<small style="${low ? 'color:var(--rd)' : ''}">${status}</small></span></button>${stockButtons(i,ref)}</div>`; };
+  return `<p class="sm muted">${catalogue?'Tous les ingrédients de tes recettes et de tes achats. Ouvre une fiche pour l’ajouter à tes stocks.':'Les boutons +1 et +2 ajoutent des formats entiers sans dépense. Pour noter le prix payé, utilise Achat.'}</p><input class="i" id="sq" placeholder="Rechercher (ex. sucre, choco…)" value="${esc(qy)}" data-act-in="sq" style="margin-bottom:12px">
   <div class="btns" style="margin-bottom:14px"><button class="btn" data-act="newIng">${ico('plus')} Produit</button><button class="btn" data-act="buy">${ico('cart')} Achat</button><button class="btn" data-act="inventory">${ico('check')} Inventaire</button><button class="btn" data-act="consumeQuick">${ico('scale')} Consommation</button><button class="btn" data-act="colorants">${ico('plus')} Colorants</button></div>
   ${qy ? `<div class="list">${list.map(row).join('') || '<div class="empty">Aucun résultat.</div>'}</div>` : cats.map(c => `<div class="sec" style="margin-top:16px"><h2 style="font-size:16px">${esc(c)}</h2></div><div class="list">${list.filter(i => i.cat === c).map(row).join('')}</div>`).join('')}`;
 }
@@ -2083,13 +2141,14 @@ VIEWS.ing = () => {
   const product=E.pinned(S,R.id);
   if(product){ R.ref=product.id; R.id=product.ingId; }
   const i = E.ing(S, R.id); if (!i) return '<div class="empty">Introuvable.</div>';
-  const refs = E.refsOf(S, i.id), st = E.stock(S, i.id), res = E.reserved(S, i.id), sel = E.ref(S, R.ref) || E.favRef(S, i.id);
+  const refs = E.refsOf(S, i.id), st = E.stock(S, i.id), res = E.reserved(S, i.id), sel = refs.find(r=>r.id===R.ref) || E.favRef(S, i.id);
   const ps = sel ? E.priceStats(sel) : null, lots = S.lots.filter(l => l.ingId === i.id && l.qty > 0);
   const needs = E.aggregateNeeds(S,E.allNeeds(S).ing)[i.id] || 0, recs = S.recipes.filter(r => r.lines.some(l => l.type !== 'r' && l.id === i.id));
   if (ps) afterRender.push(() => drawChart(sel));
   return `<div style="display:flex;align-items:center;gap:6px;margin-top:8px"><button class="ib" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button><span class="chip">${esc(i.cat)}</span>${i.perish ? '<span class="chip a">périssable · FEFO</span>' : '<span class="chip">FIFO</span>'}</div>
   <h1 style="font-size:clamp(30px,7vw,42px);margin:8px 0 14px">${esc(i.name)}</h1>
   ${stockPinButton(i)}
+  ${stockButtons(i,sel,true)}
   <div class="kpis"><div class="kpi"><b>${qst(st, i)}</b><span>En stock${stockAlt(i, st) ? '<br>' + stockAlt(i, st) : ''}</span></div><div class="kpi"><b>${q(res, i.unit)}</b><span>Réservé</span></div><div class="kpi"><b style="${st - res < 0 ? 'color:var(--rd)' : ''}">${q(st - res, i.unit)}</b><span>Disponible</span></div><div class="kpi"><b>${q(needs, i.unit)}</b><span>Besoin projets à venir</span></div></div>
   <div class="sec"><h2>Références du produit</h2><button class="lnk" data-act="newRef" data-id="${i.id}">Ajouter</button></div>
   <div class="list">${refs.map(r => { const k = perKgOf(r), lp = E.lastPrice(r); return `<div class="row" data-go="ing" data-id="${i.id}" data-ref="${r.id}" style="${sel && sel.id === r.id ? 'background:var(--fl2)' : ''}"><span class="av" style="${i.fav === r.id ? 'background:var(--ch);color:var(--bg)' : ''}">${ico('star')}</span><span class="t"><b>${esc(r.name)}</b><span>${esc(r.brand)} · ${esc(r.store)} · ${q(r.size, r.unit)}${r.tag ? ' · ' + esc(r.tag) : ''}</span></span><span class="v">${lp ? eur(lp.price) : '—'}<small>${eur(k)}${perUnitLabel(r.unit)}</small></span></div>`; }).join('') || '<div class="empty">Aucune référence.</div>'}</div>
@@ -3939,7 +3998,7 @@ ACT.consumeQuick = el => { const id0 = el && el.dataset && el.dataset.id;
  sheet('Déclarer une consommation', () => `<label class="f"><span>Produit</span><select class="i" id="csI">${options.map(i => `<option value="${i.id}" ${i.id === id0 ? 'selected' : ''}>${esc(i.name)} · ${q(E.stock(S, i.id), i.unit)}</option>`).join('')}</select></label><div class="grid2"><label class="f"><span>Quantité</span><input class="i" inputmode="decimal" id="csQ" placeholder="en g, ml ou pièces"></label><label class="f"><span>Motif</span><select class="i" id="csT"><option value="utilisation perso">Utilisation personnelle</option><option value="perte">Perte</option><option value="péremption">Péremption</option><option value="essai">Essai technique</option></select></label></div><button class="btn p w" style="margin-top:12px" id="csGo">Déduire du stock</button>`, { mount: b => $('#csGo', b).onclick = () => { const qn = numv('csQ'); if (!(qn > 0)) return; if(qn>E.stock(S,val('csI')))return toast('Stock insuffisant. Vérifie la quantité.'); commit('Consommation enregistrée', () => { const c = E.consume(S, val('csI'), qn, { type: val('csT') }); if (c.short) setTimeout(() => toast('Stock insuffisant : manque ' + q(c.short, E.ing(S, val('csI')).unit) + ' signalé'), 600); }); closeSheet(); } }); };
 ACT.weigh = el => { const i = E.ing(S, el.dataset.id); sheet('Peser le reste · ' + i.name, () => `<p class="muted sm">Stock théorique : ${q(E.stock(S, i.id), i.unit)}.</p><label class="f"><span>Quantité réellement présente (${i.unit})</span><input class="i" inputmode="decimal" id="wgQ"></label><label class="f">Date limite si ajout de stock<input type="date" class="i" id="wgD"></label><button class="btn p w" style="margin-top:12px" id="wgGo">Corriger</button>`, { mount: b => $('#wgGo', b).onclick = () => { const v = numv('wgQ'); if (v == null || v < 0) return; commit('Stock corrigé (mouvement tracé)', () => E.correct(S, i.id, v, 'pesée',val('wgD'))) && closeSheet(); } }); };
 ACT.finished = el => commit('Produit terminé : stock à zéro', () => E.correct(S, el.dataset.id, 0, 'produit terminé'));
-ACT.lot = el => { const l = S.lots.find(x => x.id === el.dataset.id), i = E.ing(S, l.ingId); sheet('Lot · ' + i.name, () => `<table class="t"><tbody><tr><td>Reste</td><td class="n">${q(l.qty, i.unit)} / ${q(l.init, i.unit)}</td></tr><tr><td>Coût du lot</td><td class="n">${l.unitCost == null ? 'inconnu' : eur(l.unitCost * (i.unit === 'pc' ? 1 : 1000)) + perUnitLabel(i.unit)}</td></tr><tr><td>Acheté</td><td class="n">${fd(l.date)}</td></tr><tr><td>Ouvert</td><td class="n">${l.opened ? fd(l.opened) : '—'}</td></tr><tr><td>Date limite</td><td class="n">${l.dlc ? fd(l.dlc) : 'non renseignée'}</td></tr><tr><td>Référence</td><td class="n">${esc((E.ref(S, l.refId) || {}).name || '—')}</td></tr></tbody></table>${(() => { const used = S.productions.filter(p => (p.taken || []).some(t => t.lotId === l.id)); return used.length ? `<p class="sm" style="margin:10px 0 0">Utilisé dans : ${used.map(p => `<button class="lnk" data-act="prod" data-id="${p.id}">${esc(p.label || recName(p.recipeId))} (${fd(p.date)})</button>`).join(' · ')}</p>` : ''; })()}
+ACT.lot = el => { const l = S.lots.find(x => x.id === el.dataset.id), i = E.ing(S, l.ingId); sheet('Lot · ' + i.name, () => `<table class="t"><tbody><tr><td>Reste</td><td class="n">${q(l.qty, i.unit)} / ${q(l.init, i.unit)}</td></tr><tr><td>${l.inventory&&l.unitCost!=null?'Coût estimé':'Coût du lot'}</td><td class="n">${l.unitCost == null ? 'inconnu' : eur(l.unitCost * (i.unit === 'pc' ? 1 : 1000)) + perUnitLabel(i.unit)}</td></tr><tr><td>${l.inventory?'Inventorié':'Acheté'}</td><td class="n">${fd(l.date)}</td></tr><tr><td>Ouvert</td><td class="n">${l.opened ? fd(l.opened) : '—'}</td></tr><tr><td>Date limite</td><td class="n">${l.dlc ? fd(l.dlc) : 'non renseignée'}</td></tr><tr><td>Référence</td><td class="n">${esc((E.ref(S, l.refId) || {}).name || '—')}</td></tr></tbody></table>${(() => { const used = S.productions.filter(p => (p.taken || []).some(t => t.lotId === l.id)); return used.length ? `<p class="sm" style="margin:10px 0 0">Utilisé dans : ${used.map(p => `<button class="lnk" data-act="prod" data-id="${p.id}">${esc(p.label || recName(p.recipeId))} (${fd(p.date)})</button>`).join(' · ')}</p>` : ''; })()}
   <div class="grid2"><label class="f"><span>Peser ce lot (${i.unit})</span><input class="i" inputmode="decimal" id="ltQ" value="${E.r2(l.qty)}"></label><label class="f"><span>Emplacement</span><select class="i" id="ltL">${['Placard', 'Réserve', 'Réfrigérateur', 'Congélateur', 'Laboratoire'].map(x => `<option ${x === l.loc ? 'selected' : ''}>${x}</option>`).join('')}</select></label><label class="f"><span>Date limite</span><input class="i" type="date" id="ltD" value="${l.dlc}"></label><label class="f"><span>N° de lot fournisseur</span><input class="i" id="ltN" value="${esc(l.lotNo || '')}"></label></div>
   <div class="btns" style="margin-top:12px"><button class="btn p" id="ltGo">Enregistrer</button><button class="btn" id="ltO">${l.opened ? 'Déjà ouvert' : 'Ouvrir le paquet'}</button><button class="btn" data-act="lotOffer" data-id="${l.id}">${l.offer?'Promo · '+esc(l.offer.label):'Promo'}</button><button class="btn" data-act="lotCost" data-id="${l.id}">${l.unitCost == null ? 'Renseigner le coût' : 'Corriger le coût'}</button><button class="btn d" id="ltP">Perte / jeté</button></div><p class="xs muted">Seul ce lot est modifié. Chaque correction crée un mouvement tracé.</p>`,
   { mount: b => { $('#ltGo', b).onclick = () => commit('Lot mis à jour', () => { const nq = numv('ltQ'); if (nq != null && Math.abs(nq - l.qty) > 1e-9) { E.move(S, { type: 'correction', ingId: l.ingId, qty: nq - l.qty, note: 'pesée du lot' }); l.qty = Math.max(0, nq); } if (val('ltL') !== l.loc) E.transfer(S, l.id, val('ltL')); E.checkExpiry(val('ltD'),l.date);l.dlc = val('ltD'); l.lotNo = val('ltN').trim(); }) && closeSheet();
