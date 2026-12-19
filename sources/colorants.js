@@ -4,7 +4,7 @@
 const COLORS = ['Blanc', 'Noir', 'Rouge', 'Jaune', 'Bleu', 'Vert', 'Orange', 'Rose', 'Violet', 'Marron', 'Doré', 'Argenté'];
 let COL = null;
 ACT.colorants = () => { COL = { picks: {}, ml:'', rate:'', other: '', price: '', store: '', brand: '', date: E.today() }; sheet('Lot de colorants', colBody); };
-function colKeep() { if (!COL) return; for (const k of ['ml','rate','price', 'store', 'brand', 'date', 'other']) { const e = $('#co_' + k); if (e) COL[k] = e.value; } }
+function colKeep() { if (!COL) return; for (const k of ['dlc','lot','ml','rate','price', 'store', 'brand', 'date', 'other']) { const e = $('#co_' + k); if (e) COL[k] = e.value; } }
 function colTotal() { return Object.values(COL.picks).reduce((a, n) => a + n, 0); }
 function colBody() {
   const c = COL, n = colTotal(), price = parseFloat(String(c.price).replace(',', '.')), per = n && price >= 0 ? price / n : null;
@@ -17,6 +17,7 @@ function colBody() {
   <p class="xs muted">Sans mesure, 20 gouttes/ml est une estimation. Pour ajuster, compte les gouttes nécessaires pour remplir 1 ml. Sans volume, seul le suivi en pots est disponible.</p>
   <div class="grid2"><label class="f"><span>Prix du lot (€)</span><input class="i" inputmode="decimal" id="co_price" value="${esc(c.price)}" placeholder="ex. 12,90"></label><label class="f"><span>Magasin</span><input class="i" id="co_store" value="${esc(c.store)}"></label>
   <label class="f"><span>Marque</span><input class="i" id="co_brand" value="${esc(c.brand)}" placeholder="facultatif"></label><label class="f"><span>Date d’achat</span><input class="i" type="date" id="co_date" value="${esc(c.date)}"></label></div>
+  <div class="grid2"><label class="f">Date limite commune<input type="date" class="i" id="co_dlc" value="${esc(c.dlc||'')}"></label><label class="f">N° de lot commun<input class="i" id="co_lot" placeholder="Facultatif" value="${esc(c.lot||'')}"></label></div>
   <div class="sec"><h2 style="font-size:17px">Couleurs</h2><span class="muted sm">${n} pot${n > 1 ? 's' : ''}</span></div>
   <div style="display:flex;flex-wrap:wrap;gap:8px">${[...new Set([...COLORS, ...Object.keys(c.picks)])].map(k => `<button class="chip ${c.picks[k] ? 'g' : ''}" style="min-height:40px;padding:0 14px;font-size:14px" data-act="colTap" data-k="${esc(k)}">${esc(k)}${c.picks[k] ? ' ×' + c.picks[k] : ''}</button>`).join('')}</div>
   <div style="display:flex;gap:8px;margin-top:10px"><input class="i" id="co_other" value="${esc(c.other)}" placeholder="Couleur spéciale (ex. bleu canard)"><button class="btn" data-act="colOther">${ico('plus')} Ajouter</button></div>
@@ -51,7 +52,7 @@ ACT.colSave = () => {
       let ref = S.refs.find(r => r.ingId === ing.id && r.size===1 && (r.bottleMl||0)===vol && (r.dropsMl||20)===(rate||20) && !r.archived && E.norm(r.name) === E.norm(nm) && E.norm(r.store || '') === E.norm(c.store || ''));
       if (!ref) { ref = { id: E.uid('r'), ingId: ing.id, name: nm, brand: c.brand.trim(), store: c.store.trim(), size: 1, unit: 'pc', barcode: '', tag: '', prices: [], confirmedAt: '', composition: '', promo: '' }; S.refs.push(ref); if (!ing.fav) ing.fav = ref.id; }
       if(vol)Object.assign(ref,{bottleMl:vol,dropsMl:rate||20,calibrated:!!rate||!!ref.calibrated});
-      E.buy(S, ref.id, { packs, total: per * packs, date, store: c.store, purchaseId:pur.id });
+      E.buy(S, ref.id, { packs, total: per * packs, date,dlc:c.dlc||'',lotNo:c.lot||'',store: c.store, purchaseId:pur.id });
       const lineTotal=E.r2(E.r2((allocated+packs)*per)-E.r2(allocated*per));allocated+=packs;
       pur.lines.push({ refId: ref.id, packs, total: lineTotal });
     }

@@ -23,10 +23,10 @@ function linesHTML(r, f) {
       continue;
     }
     const ing = E.ing(S, l.id); if (!ing) continue;
-    const up = E.ingUnitPrice(S, l.id);
+    const up = E.ingUnitPrice(S, E.lineKey(l)),chosen=l.refId&&E.ref(S,l.refId);
     const qtxt = ing.ind ? 'quelques gouttes' : l.qs ? 'QS' : l.unk ? '?' : l.disp ? q(l.disp.qty * f, l.disp.unit) : q(qq, ing.unit);
     const sub = l.disp && !l.qs && !l.unk ? `<br><span class="xs muted">≈ ${q(qq, ing.unit)} pour les stocks</span>` : ing.pieceW && ing.unit === 'pc' && qq ? `<br><span class="xs muted">≈ ${q(qq * ing.pieceW, 'g')}</span>` : '';
-    out += `<div class="ln" data-go="ing" data-id="${l.id}" style="cursor:pointer"><span>${gloss(l.label || ing.name)}${sub}${note}${link}${methodBtns(l.label || ing.name, r.id, ['methode_beurre'])}</span><span class="qq">${qtxt}</span><span class="cc">${l.qs || l.unk ? '—' : up == null ? 'prix ?' : eur(up * qq)}</span></div>`;
+    out += `<div class="ln" data-go="ing" data-id="${l.id}" style="cursor:pointer"><span>${gloss(l.label || ing.name)}${l.refId?`<br><span class="sm muted">${chosen&&!chosen.archived?esc([chosen.name,chosen.brand,chosen.store].filter(Boolean).join(' · ')):'Produit à choisir'}</span>`:''}${sub}${note}${link}${methodBtns(l.label || ing.name, r.id, ['methode_beurre'])}</span><span class="qq">${qtxt}</span><span class="cc">${l.qs || l.unk ? '—' : up == null ? 'prix ?' : eur(up * qq)}</span></div>`;
   }
   return `<style>.lgrp{padding:12px 16px 4px;font:700 12px/1.3 var(--tx, inherit);letter-spacing:.06em;text-transform:uppercase;color:var(--ca)}</style><div class="list">${out}</div>`;
 }

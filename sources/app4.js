@@ -16,6 +16,7 @@ VIEWS.assistant = () => {
 function actCard(m) {
   const a = m.act;
   return `<div class="act"><span class="chip ${a.status === 'fait' ? 'g' : a.status === 'annulé' ? 'r' : 'a'}">${a.status === 'fait' ? 'Appliqué' : a.status === 'annulé' ? 'Annulé' : 'À confirmer'}</span><b style="margin-top:6px">${esc(a.title)}</b><span class="sm muted">${esc(a.detail || '')}</span>
+  ${a.status==='attente'&&['buy','set'].includes(a.kind)?`<label class="f">Date limite du nouveau lot (facultatif)<input class="i" type="date" id="actExpiry_${esc(a.id)}"></label>`:''}
   ${a.status === 'attente' ? `<div class="btns" style="margin-top:10px">${(a.choices || [['ok', 'Confirmer']]).map(([k, l]) => `<button class="btn ${k === 'no' ? '' : 'p'}" style="min-height:40px" data-act="actDo" data-id="${a.id}" data-k="${k}">${esc(l)}</button>`).join('')}<button class="btn" style="min-height:40px" data-act="actDo" data-id="${a.id}" data-k="no">Annuler</button></div>` : ''}</div>`;
 }
 function pushAct(act) { act.id = E.uid('a'); act.status = 'attente'; S.chat.push({ role: 'act', act }); }
@@ -57,7 +58,7 @@ function localAssistant(t) {
   if (/assez de/.test(n) && (m = n.match(/assez de (.+?) pour (.+)/))) {
     const ing = findI(m[1]); const r = S.recipes.map(x => ({ x, s: E.match(m[2].replace(/^(deux|2) /, ''), x.name) })).filter(x => x.s).sort((a, b) => b.s - a.s)[0];
     if (!ing || !r) return 'Je n’ai pas reconnu l’ingrédient ou la recette.'; const mult = /deux|2/.test(m[2]) ? 2 : 1;
-    const need = (E.expand(S, r.x.id, mult).ing[ing.id] || 0), av = E.stock(S, ing.id) - E.reserved(S, ing.id);
+    const need = (E.aggregateNeeds(S,E.expand(S, r.x.id, mult).ing)[ing.id] || 0), av = E.stock(S, ing.id) - E.reserved(S, ing.id);
     return `${r.x.name} ×${mult} demande ${q(need, ing.unit)} de ${ing.name}. Disponible (hors réservations) : ${q(av, ing.unit)}. ${av >= need ? 'C’est suffisant.' : 'Il manque ' + q(need - av, ing.unit) + '.'}`;
   }
   if (/reste|stock|combien.*(de|d )/.test(n) && !/coute|cout/.test(n)) {
@@ -83,12 +84,12 @@ function localAssistant(t) {
   if (/devis/.test(n)) { const p = E.activeProjects(S)[0]; if (p) { pushAct({ kind: 'quote', projectId: p.id, title: `Créer un devis pour « ${p.name} »`, detail: 'Lignes et prix proposés à partir des coûts et de ton taux de marque visé, modifiables en brouillon.' }); return 'À confirmer ci-dessous.'; } }
   return 'Je comprends surtout : stocks restants, achats (« j’ai acheté 2 kg de farine à 1,80 € »), utilisations, produits terminés, coûts, adaptations de recettes, comparaisons de prix, courses, planning et devis.';
 }
-function applyAct(a, k) {
+function applyAct(a, k,dlc='') {
   if (k === 'no') { a.status = 'annulé'; return; }
-  if (a.kind === 'buy') { const ref = E.ref(S, a.refId), ing = E.ing(S, ref.ingId); const total = k === 'unit' ? a.price * a.qty / (ing.unit === 'pc' ? 1 : 1000) : a.price; E.buy(S, a.refId, { packs: a.qty / ref.size, bulk:ing.unit!=="pc", total }); }
+  if (a.kind === 'buy') { const ref = E.ref(S, a.refId), ing = E.ing(S, ref.ingId); const total = k === 'unit' ? a.price * a.qty / (ing.unit === 'pc' ? 1 : 1000) : a.price; E.buy(S, a.refId, { packs: a.qty / ref.size, bulk:ing.unit!=="pc", dlc,total }); }
   if (a.kind === 'zero') E.correct(S, a.ingId, 0, 'produit terminé');
   if (a.kind === 'use') { const c = E.consume(S, a.ingId, a.qty, { type: 'utilisation perso' }); if (c.short) toast('Stock insuffisant : ' + q(c.short, E.ing(S, a.ingId).unit) + ' signalés comme manquants.'); }
-  if (a.kind === 'set') E.correct(S, a.ingId, a.qty, 'déclaration assistant');
+  if (a.kind === 'set') E.correct(S, a.ingId, a.qty, 'déclaration assistant',dlc);
   if (a.kind === 'price') E.recordPrice(S, a.refId, a.price, 'relevé', { src: 'assistant' });
   if (a.kind === 'quote') { const x = makeQuote(E.proj(S, a.projectId)); setTimeout(() => go('quote', x.id), 50); }
   a.status = 'fait';
@@ -275,7 +276,7 @@ function productReview() {
   const d = PH.res, uns = k => d.unsure.includes(k) || d[k] == null ? 'unc' : '';
   const calcKg = d.price && d.size ? d.price / d.size * (d.unit === 'pc' ? 1 : 1000) : null, incoherent = calcKg && d.kgShown && Math.abs(calcKg - d.kgShown) / d.kgShown > .03;
   const ref = matchRef(d), pk = ingPick(d, ref);
-  setTimeout(pdUnitNote, 0);
+  setTimeout(()=>{pdUnitNote();if($('#pdExpiry'))offerInputs(d.offerDraft||{});},0);
   return `${PH.src === 'off' ? '<div class="note a"><b>Open Food Facts</b> : fiche collaborative trouvée par le code-barres, à vérifier sur l’emballage. Le prix et le magasin n’y figurent pas : complète-les.</div>' : PH.src === 'manual' ? '<div class="note">Saisie à la main : le code-barres lu est déjà rempli.</div>' : PH.sim ? '<div class="note a"><b>Simulation</b> : réponse prédéfinie, ta photo n’a pas été analysée.</div>' : (PH.src === 'cloud' ? '<div class="note g">Lu par l’IA Gemini. Vérifie les champs surlignés avant d’enregistrer.</div>' : '<div class="note g">Analysé par Claude. Vérifie les champs surlignés.</div>')}
   ${PH.imgs.length ? `<div style="display:flex;gap:8px;margin-top:10px">${PH.imgs.map(im => `<img src="${im.url}" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:10px">`).join('')}</div>` : ''}
   <label class="f"><span>Nom</span><input class="i ${uns('name')}" id="pdN" value="${esc(d.name || '')}" placeholder="non visible"></label>
@@ -283,22 +284,27 @@ function productReview() {
   <label class="f"><span>Contenance</span><input class="i ${uns('size')}" inputmode="decimal" id="pdQ" value="${d.size ?? ''}"></label><label class="f"><span>Unité</span><select class="i" id="pdU">${['g', 'ml', 'pc'].map(u => `<option ${d.unit === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label>
   <label class="f"><span>Paquets dans l’article</span><input class="i" inputmode="numeric" id="pdBg" value="${d.bags || ''}" placeholder="1"></label><label class="f"><span>Pièces dans l’article</span><input class="i" inputmode="numeric" id="pdPc" value="${d.pcs || ''}" placeholder="ex. 24 biscuits"></label>
   <label class="f"><span>Prix affiché (€)</span><input class="i ${uns('price')}" inputmode="decimal" id="pdP" value="${d.price != null ? String(d.price).replace('.', ',') : ''}"></label><label class="f"><span>Prix au kg/L ${d.kgShown != null ? '(étiquette)' : '(calculé)'}</span><input class="i ${d.kgShown != null ? uns('kgShown') : ''}" inputmode="decimal" id="pdK" ${d.kgShown != null ? 'data-manual="1"' : ''} value="${d.kgShown != null ? d.kgShown : calcKg != null ? String(E.r2(calcKg)).replace('.', ',') : ''}"></label>
-  <label class="f"><span>Code-barres</span><input class="i ${uns('barcode')}" inputmode="numeric" id="pdC" value="${esc(d.barcode || '')}" placeholder="non visible"></label><label class="f"><span>Promotion</span><input class="i" id="pdPr" value="${esc(d.promo || '')}" placeholder="aucune visible"></label></div>
+  <label class="f"><span>Code-barres</span><input class="i ${uns('barcode')}" inputmode="numeric" id="pdC" value="${esc(d.barcode || '')}" placeholder="non visible"></label><label class="f"><span>Note sur l’offre</span><input class="i" id="pdPr" value="${esc(d.promo || '')}" placeholder="aucune visible"></label></div>
   <label class="f"><span>Composition</span><textarea class="i ${uns('composition')}" id="pdCo" placeholder="non visible">${esc(d.composition || '')}</textarea></label>
   ${aiMode() ? `<button class="btn w" style="margin-top:8px" data-act="pdCompo" ${PH.compoBusy ? 'disabled' : ''}>${ico('cam')}${PH.compoBusy ? 'Lecture de la composition…' : d.composition ? 'Relire la composition en photo' : 'Lire la composition en photo'}</button>` : ''}
   <div class="sm" id="pdAl" style="margin-top:8px">${pdAlHTML(d.allergens, d.traces, d.composition)}</div>
   <div id="pdKc">${pdKcHTML(d.price, d.size, d.unit, d.kgShown)}</div>
-  <label class="f"><span>Ingrédient générique</span><select class="i" id="pdI" data-fam="${esc(pk.fam)}" data-new="${esc(pk.newName)}">${pickOptions(pk.related, pk.pre, pk.fam, pk.newName)}</select></label><div id="pdUn"></div>
-  ${!pk.pre && pk.related.length ? `<p class="xs muted" style="margin:4px 0 0">Choisis parmi tes ${esc(pk.fam)}${/[sx]$/i.test(pk.fam) ? '' : 's'} pour éviter un doublon, ou crée un nouvel ingrédient s’il n’y est pas.</p>` : ''}
+  <label class="f"><span>Ingrédient générique</span><input class="i" id="pdFamily" list="pdFamilies" maxlength="70" autocomplete="off" placeholder="Ex. Beurre, Farine, Sucre" value="${esc(pk.newName)}" data-auto="${esc(pk.newName)}" ${ref?'readonly':''}></label>
+  <datalist id="pdFamilies">${[...new Set(['Beurre','Farine','Sucre',...S.ings.map(i=>E.familyOf(i))])].sort((a,b)=>a.localeCompare(b,'fr')).map(n=>`<option value="${esc(n)}"></option>`).join('')}</datalist>
+  <input type="hidden" id="pdI" value="${esc(pk.pre)}"><div id="pdUn"></div>
+  <p class="xs muted" style="margin-top:5px">${ref?'Référence déjà enregistrée.':'Vérifie la famille. Le nom commercial et la marque restent sur le produit.'}</p>
   ${ref ? `<div class="note g" style="margin-top:10px">Produit connu : <b>${esc(ref.name)}</b>. Sa fiche sera mise à jour, sans doublon.</div>` : '<div class="note" style="margin-top:10px">Nouvelle référence : elle sera créée sous l’ingrédient choisi.</div>'}
   <div class="f" style="margin-top:12px"><span>Quantité achetée (pour « Acheté »)</span>${qtyStepper('pdX', 1)}</div><div id="pdXc" class="xs muted" style="margin-top:4px">${pdXHTML(d.price, d.size, d.unit, 1)}</div>
+  ${offerFields('pd',d.offerDraft||{})}
+  <div class="grid2"><label class="f">Date limite du lot<input class="i" type="date" id="pdExpiry"  value="${esc(d.stockExpiry||'')}"></label><label class="f">N° de lot<input class="i" id="pdLot" placeholder="Facultatif" value="${esc(d.stockLot||'')}"></label></div>
+  <div class="xs muted">Facultatif · seulement pour l’achat. Si les dates diffèrent, enregistre chaque lot séparément.</div>
   <div class="btns" style="margin-top:14px"><button class="btn" data-act="pdSave" data-k="price">Enregistrer le prix seulement</button><button class="btn" data-act="pdSave" data-k="list">Ajouter aux courses</button><button class="btn s" data-act="pdSave" data-k="buy">Acheté : ajouter au stock</button></div>
   <p class="xs muted">Une photo en rayon n’est jamais un achat : seul le dernier bouton crée une entrée en stock.</p>`;
 }
 /* composition en photo : seuls la composition, les allergènes et les traces sont remplis ; le reste de la fiche ne bouge pas */
 function pdKeep() {
   const d = PH.res, k = $('#pdK');
-  Object.assign(d, { name: val('pdN').trim(), brand: val('pdB').trim(), store: val('pdS').trim(), size: numv('pdQ') || null, unit: val('pdU'), price: val('pdP').trim() ? numv('pdP') : null, barcode: val('pdC').trim() || null, promo: val('pdPr').trim(), composition: val('pdCo').trim() });
+  Object.assign(d, { offerDraft:readOffer(),stockExpiry:val('pdExpiry'),stockLot:val('pdLot'),family:val('pdFamily').trim(), name: val('pdN').trim(), brand: val('pdB').trim(), store: val('pdS').trim(), size: numv('pdQ') || null, unit: val('pdU'), price: val('pdP').trim() ? numv('pdP') : null, barcode: val('pdC').trim() || null, promo: val('pdPr').trim(), composition: val('pdCo').trim() });
   if (k && k.dataset.manual) d.kgShown = numv('pdK');
   return { ing: val('pdI'), n: val('pdX') };
 }
@@ -307,7 +313,7 @@ ACT.pdCompo = async () => {
   const fs = await pickFiles('image/*', false); if (!fs.length) return;
   let img; try { const c = await compress(fs[0], 1600, .85); img = { url: c.dataUrl, blob: c.blob }; } catch (e) { return toast(e.message || 'Photo illisible.'); }
   const keep = pdKeep(); PH.compoBusy = true; refreshSheet();
-  const back = () => setTimeout(() => { const i = $('#pdI'); if (i && keep.ing && [...i.options].some(o => o.value === keep.ing)) i.value = keep.ing; const x = $('#pdX'); if (x && keep.n) x.value = keep.n; pdCalc(); pdUnitNote(); }, 0);
+  const back = () => setTimeout(() => { const i = $('#pdI'); if (i && keep.ing) i.value = keep.ing; const x = $('#pdX'); if (x && keep.n) x.value = keep.n; pdCalc(); pdUnitNote(); }, 0);
   try {
     const v = await readImages('product', [img.blob]) || {}, d = PH.res;
     const comp = typeof v.composition === 'string' ? v.composition.trim() : '';
@@ -328,47 +334,55 @@ function pdKcHTML(price, size, unit, shown) {
 }
 function pdXHTML(price, size, unit, n) { if (!(size > 0)) return ''; const bg = numv('pdBg') > 1 ? numv('pdBg') * n : 0, pc = numv('pdPc') > 0 ? numv('pdPc') * n : 0; return `${n} × ${q(size, unit)} = <b>${q(size * n, unit)}</b>${pc ? ' · ' + q(pc, 'pc') : ''}${bg ? ' · ' + nf(bg, 1) + ' paquets' : ''} en stock${price > 0 ? ` · ${n} × ${eur(price)} = <b>${eur(E.r2(price * n))}</b>` : ''}`; }
 function pdCalc() {
+  if($('#offerBox'))offerPreview();
   const x = $('#pdXc'); if (x) x.innerHTML = pdXHTML(numv('pdP'), numv('pdQ'), val('pdU'), Math.max(1, Math.round(numv('pdX') || 1)));
   const k = $('#pdK'), o = $('#pdKc'); if (!k || !o) return;
   const p = numv('pdP'), sz = numv('pdQ'), u = val('pdU'), c = p > 0 && sz > 0 ? p / sz * (u === 'pc' ? 1 : 1000) : null;
   if (!k.dataset.manual) k.value = c != null ? String(E.r2(c)).replace('.', ',') : '';
   o.innerHTML = pdKcHTML(p, sz, u, k.dataset.manual ? numv('pdK') : null);
 }
-/* ingrédient générique : seulement les ingrédients de la même famille, triés A→Z, le bon déjà choisi */
-const PK_STOP = new Set(['le', 'la', 'les', 'de', 'du', 'des', 'd', 'l', 'en', 'au', 'aux', 'a', 'et', 'pour', 'avec', 'sans', 'bio', 'un', 'une', 'paquet', 'sachet', 'boite', 'pot', 'kg', 'g', 'ml', 'cl', 'l', 'lot', 'pack']);
-const pkStem = w => w.length > 3 ? w.replace(/(s|x)$/, '') : w;
-const ingFamily = name => (E.norm(name).split(' ').filter(x => x.length > 1 && !PK_STOP.has(x) && !/\d/.test(x))[0] || '');
 // nom sans la contenance : « Farine de blé T45 1 kg » → « Farine de blé T45 »
 const prodBaseName = n => (String(n || '').replace(/\s*[-–,]?\s*\d+(?:[.,]\d+)?\s*(?:kg|g|gr|ml|cl|l)\b.*$/i, '').replace(/\s*[x×]\s*\d+.*$/i, '').trim() || String(n || '').trim());
 const byFr = (a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' });
-function ingPick(d, ref) {
-  const name = d.name || '', fam = ingFamily(name), fs = pkStem(fam), rel = new Map();
-  const fi = name ? E.findIng(S, name) : [];
-  fi.forEach(i => rel.set(i.id, i));
-  // même famille = même premier mot (« Sucre glace », « Sucre semoule »), pas « Cacao non sucré »
-  if (fs) S.ings.forEach(i => { if (pkStem(ingFamily(i.name)) === fs || (i.syn || []).some(x => pkStem(ingFamily(x)) === fs)) rel.set(i.id, i); });
-  // produits déjà rangés : un autre « sucre en poudre » va sous le même ingrédient
-  const byRef = S.refs.map(r => ({ r, s: E.match(name, r.name) })).filter(x => x.s > 0 && ingFamily(x.r.name) === fam).sort((a, b) => b.s - a.s).map(x => x.r.ingId).filter(id => E.ing(S, id));
-  byRef.forEach(id => rel.set(id, E.ing(S, id)));
-  if (ref && E.ing(S, ref.ingId)) rel.set(ref.ingId, E.ing(S, ref.ingId));
-  const related = [...rel.values()].sort(byFr);
-  const pre = ref ? ref.ingId : byRef[0] || (fi[0] && fi[0].id) || (related.length === 1 ? related[0].id : '');
-  const newName = prodBaseName(name).slice(0, 60);
-  return { fam, related, pre, newName };
+function ingPick(d,ref){
+  const current=ref&&E.ing(S,ref.ingId);
+  const title=prodBaseName(d.name),brand=E.norm(d.brand);
+  const stripped=brand&&E.norm(title).startsWith(brand+' ')?E.norm(title).slice(brand.length+1):'';
+  const family=current?E.familyOf(current):d.family||E.familyName(title,d.genericName)||E.familyName(stripped)||prodBaseName(d.genericName||title);
+  const newName=String(family||'').trim().slice(0,70);
+  const exact=current||S.ings.find(i=>newName&&E.norm(i.name)===E.norm(newName));
+  return {newName,pre:exact?.id||(newName?'new':'')};
 }
-function pickOptions(list, pre, fam, newName, all) {
-  const opt = i => `<option value="${i.id}" ${i.id === pre ? 'selected' : ''}>${esc(i.name)}</option>`;
-  return `${!pre ? `<option value="" disabled ${list.length ? 'selected' : ''}>— Choisis l’ingrédient —</option>` : ''}
-   ${list.length ? `<optgroup label="${all ? 'Tous les ingrédients (A→Z)' : 'Proches de « ' + esc(fam) + ' » (A→Z)'}">${list.map(opt).join('')}</optgroup>` : ''}
-   <option value="new" ${!pre && !list.length ? 'selected' : ''}>+ Nouvel ingrédient${newName ? ' « ' + esc(newName) + ' »' : ''}</option>
-   ${all ? '' : '<option value="all">Afficher tous les ingrédients (A→Z)…</option>'}`;
+function syncFamily(){
+  const input=$('#pdFamily'),hidden=$('#pdI');if(!input||!hidden)return;
+  const d={name:val('pdN'),brand:val('pdB'),size:numv('pdQ'),unit:val('pdU'),store:val('pdS'),barcode:val('pdC').trim()};
+  const ref=matchRef(d),automatic=ingPick({...d,genericName:PH.res.genericName},ref);
+  if(ref||input.readOnly||input.value===input.dataset.auto){
+    input.value=automatic.newName;input.dataset.auto=input.value;
+  }
+  input.readOnly=!!ref;
+  const family=input.value.trim();
+  hidden.value=family&&E.norm(family)?ingPick({...d,family},ref).pre:'';
 }
+function exactIngredient(name,unit){
+  name=String(name||'').trim();
+  if(!E.norm(name))throw Error('Indique le nom de l’ingrédient.');
+  const existing=S.ings.find(i=>E.norm(i.name)===E.norm(name));
+  if(existing)return existing;
+  const ing={id:E.uid('i'),name:name[0].toUpperCase()+name.slice(1),unit,cat:'Divers',syn:[],alg:{},algDoc:false,tech:{},fav:'',perish:['beurre','creme','lait','mascarpone','yaourt'].includes(E.norm(name))};
+  S.ings.push(ing);return ing;
+}
+document.addEventListener('input',e=>{
+  if(['pdN','pdB','pdS','pdC','pdQ','pdFamily'].includes(e.target?.id)){
+    if(e.target.id==='pdFamily')e.target.dataset.auto='\u0001';
+    syncFamily();pdUnitNote();
+  }
+});
 document.addEventListener('input', e => { const t = e.target; if (!t || !t.id) return; if (t.id === 'pdK') t.dataset.manual = t.value.trim() ? '1' : ''; if (['pdP', 'pdQ', 'pdK', 'pdX'].includes(t.id)) pdCalc(); if (['pdQ', 'pdC', 'pdN', 'pdPc'].includes(t.id)) pdUnitNote(); if (['pdBg', 'pdPc'].includes(t.id)) pdCalc(); if (t.id === 'pdCo' && PH && PH.res) { const o = $('#pdAl'); if (o) o.innerHTML = pdAlHTML(PH.res.allergens, PH.res.traces, t.value); } });
 document.addEventListener('click', e => { const x = e.target.closest && e.target.closest('[data-for="pdX"]'); if (!x) return; const i = $('#pdX'); if (i) { i.value = Math.max(1, Math.round(numv('pdX') || 1) + +x.dataset.step); pdCalc(); } });
-document.addEventListener('change', e => { const t = e.target; if (!t || !t.id) return; if (t.id === 'pdU') pdCalc(); if (t.id === 'pdU' || t.id === 'pdI') pdUnitNote();
-  if (t.id === 'pdI' && t.value === 'all') { t.innerHTML = pickOptions([...S.ings].sort(byFr), '', t.dataset.fam, t.dataset.new, true); t.value = ''; } });
+document.addEventListener('change',e=>{if(e.target?.id==='pdU'){syncFamily();pdCalc();pdUnitNote();}});
 function readProductForm() {
-  const d = Object.assign({}, PH.res, { name: val('pdN').trim(), brand: val('pdB').trim(), store: val('pdS').trim(), size: numv('pdQ'), unit: val('pdU'), price: numv('pdP'), kgShown: $('#pdK') && $('#pdK').dataset.manual ? numv('pdK') : null, barcode: val('pdC').trim() || null, promo: val('pdPr').trim(), composition: val('pdCo').trim(), bags: Math.max(0, Math.round(numv('pdBg') || 0)), pcs: Math.max(0, Math.round(numv('pdPc') || 0)) });
+  const d = Object.assign({}, PH.res, { family:val('pdFamily').trim(), name: val('pdN').trim(), brand: val('pdB').trim(), store: val('pdS').trim(), size: numv('pdQ'), unit: val('pdU'), price: numv('pdP'), kgShown: $('#pdK') && $('#pdK').dataset.manual ? numv('pdK') : null, barcode: val('pdC').trim() || null, promo: val('pdPr').trim(), composition: val('pdCo').trim(), bags: Math.max(0, Math.round(numv('pdBg') || 0)), pcs: Math.max(0, Math.round(numv('pdPc') || 0)) });
   if (!/^\d+(?:[.,]\d{1,2})?$/.test(val('pdP').trim()) || !/^\d+(?:[.,]\d+)?$/.test(val('pdQ').trim()) || !d.name || !(d.size > 0) || !Number.isFinite(d.price) || d.price < 0 || !Number.isFinite(d.size)) throw new Error('Nom, contenance et prix sont nécessaires.');
   return d;
 }
@@ -442,7 +456,7 @@ function saveProduct(d, ingId) {
   if(ref && (ref.unit!==d.unit || ref.size!==d.size)) throw Error('Conditionnement différent pour ce code-barres. Vérifie la fiche.');
   const fresh=!ref, before=ref?.composition||'';
   if (!ref) {
-    if (!ingId) { const ni = ensureIng(prodBaseName(d.name), d.unit); ingId = ni.id; }
+    if (!ingId) { const ni = d.family?exactIngredient(d.family,d.unit):ensureIng(prodBaseName(d.name), d.unit); ingId = ni.id; }
     ref = { id: E.uid('r'), ingId, name: d.name, brand: d.brand || '', store: d.store || '', size: d.size, unit: E.ing(S, ingId).unit, barcode: d.barcode || '', tag: '', prices: [], confirmedAt: '', composition: d.composition || '', promo: d.promo || '' };
     S.refs.push(ref); const ing = E.ing(S, ingId); if (!ing.fav) ing.fav = ref.id;
   } else { if (d.barcode && !ref.barcode) ref.barcode = d.barcode; if (d.composition) ref.composition = d.composition; }
@@ -472,12 +486,14 @@ function parseSize(label) { const m = E.norm(label).match(/(\d+(?:[.,]\d+)?)\s*(
 function prepTicket(t) {
   t.lines.forEach(l => {
     if (l.sel !== undefined) return;
-    const ing = E.findIng(S, l.label.replace(/\b(mr|barq|liq)\b/gi, ' ').replace(/\d\S*/g, ' ').replace(/\bx\b/gi, ' '))[0], sz = parseSize(l.label);
+    const family=E.familyName(l.label);
+    const ing = family?S.ings.find(i=>E.norm(i.name)===E.norm(family)):E.findIng(S, l.label.replace(/\b(mr|barq|liq)\b/gi, ' ').replace(/\d\S*/g, ' ').replace(/\bx\b/gi, ' '))[0], sz = parseSize(l.label);
     l.ingId = ing ? ing.id : ''; const refs = ing ? E.refsOf(S, ing.id) : [];
     const matches=refs.filter(r=>E.norm(r.store)===E.norm(t.store||'')&&sz&&r.unit===sz.unit&&r.size===sz.size);
-    const same=matches.length===1?matches[0]:null;
+    const same=matches.length===1&&(!family||E.norm(prodBaseName(matches[0].name))===E.norm(prodBaseName(l.label)))?matches[0]:null;
     l.sel = same ? same.id : ing ? 'new' : 'newing'; l.size = sz ? sz.size : (same ? same.size : 1); l.unit = sz ? sz.unit : ing ? ing.unit : 'pc';
-    if (!ing) { const k = baseMatch(l.label.replace(/\d\S*/g, ' '), true); if (k) { l.newName = BASE_ING[k][0]; if (!sz) l.unit = BASE_ING[k][2]; } }
+    if(family&&!ing){l.newName=family;if(!sz)l.unit=['Lait','Crème','Huile'].includes(family)?'ml':family==='Œufs'?'pc':'g';}
+    else if (!ing) { const k = baseMatch(l.label.replace(/\d\S*/g, ' '), true); if (k) { l.newName = BASE_ING[k][0]; if (!sz) l.unit = BASE_ING[k][2]; } }
   });
 }
 function ticketReview() {
@@ -493,6 +509,7 @@ function ticketReview() {
    <label class="f"><span>Total net (€)</span><input class="i" inputmode="decimal" id="tl${i}t" value="${esc(String(l.total??''))}" data-tl="${i}" data-k="total"></label></div>
    <div class="grid2"><label class="f"><span>Paquets reçus</span><input class="i" inputmode="numeric" id="tl${i}q" value="${esc(String(l.received??l.qty??1))}" data-tl="${i}" data-k="received"></label><label class="f"><span>Contenance</span><input class="i" inputmode="decimal" id="tl${i}z" value="${esc(String(l.size??1))}" data-tl="${i}" data-k="size"></label></div>
    <label class="f"><span>Unité</span><select class="i" data-tl="${i}" data-k="unit">${['g','ml','pc'].map(u=>`<option ${u===l.unit?'selected':''}>${u}</option>`).join('')}</select></label>
+   ${l.sel==='skip'?'':`<div class="grid2"><label class="f">Date limite du lot<input type="date" class="i" id="tl${i}d" data-tl="${i}" data-k="stockExpiry" value="${esc(l.stockExpiry||'')}"></label><label class="f">N° de lot<input class="i" placeholder="Facultatif" id="tl${i}b" data-tl="${i}" data-k="stockLot" value="${esc(l.stockLot||'')}"></label></div>`}
    ${l.sel === 'newing' ? `<label class="f"><span>Nom de l’ingrédient</span><input class="i" id="tl${i}n" value="${esc(l.newName || l.label.toLowerCase().replace(/^./, c => c.toUpperCase()))}" data-tl="${i}" data-k="newName"></label>` : ''}</div>`; }).join('')}
   <button class="btn s w" style="margin-top:14px" data-act="tkConfirm" ${dup === 'identique' ? 'disabled' : ''}>Confirmer : achat, lots et prix payés</button>
   <p class="xs muted">Offre « 2 achetés, 1 offert » : indique 3 paquets reçus, le prix net est réparti sur la quantité réellement reçue.</p>`;

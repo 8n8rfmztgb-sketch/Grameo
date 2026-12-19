@@ -13,9 +13,10 @@ ACT.phAnalyze = () => analyzePhotos();
 ACT.phSim = el => { PH.sim = true; PH.res = PH.mode === 'ticket' ? SIM_TICKET() : PH.mode === 'recipe' ? { name: 'Génoise chocolat (import)', portions: 8, ingredients: [{ name: 'œufs', qty: 4, unit: null }, { name: 'sucre', qty: 120, unit: 'g' }, { name: 'farine', qty: 90, unit: 'g' }, { name: 'cacao', qty: 30, unit: 'g' }], steps: ['Monter les œufs et le sucre', 'Incorporer farine et cacao', 'Cuire 25 min à 180 °C'] } : JSON.parse(JSON.stringify(DEMO[el.dataset.k || 'sucre'])); refreshSheet(true); };
 ACT.demoScan = el => { addScan(DEMO[el.dataset.k], { sim: true }); render(); };
 ACT.pdSave = el => {
+  syncFamily();
   let d; try { d = readProductForm(); } catch (e) { return toast(e.message); }
   const k = el.dataset.k, ingSel0 = val('pdI'), isShop = PH.mode === 'shop', photo = PH.imgs[0] ? PH.imgs[0].url : '';
-  if (!matchRef(d) && (!ingSel0 || ingSel0 === 'all')) { const s = $('#pdI'); if (s) s.focus(); return toast('Choisis l’ingrédient générique, ou « + Nouvel ingrédient ».'); }
+  if (!matchRef(d) && (!ingSel0 || ingSel0 === 'all')) { $('#pdFamily')?.focus();return toast('Écris le nom générique, par exemple Beurre.'); }
   const ingSel = ingSel0 === 'new' ? '' : ingSel0;
   if (isShop && k !== 'buy') { // en rayon : on affiche la carte magasin avec l’analyse
     
@@ -25,7 +26,7 @@ ACT.pdSave = el => {
   if(k==='buy'&&!/^[1-9][0-9]*$/.test(val('pdX').trim()))return toast('Nombre entier de paquets requis.');
   if(!commit(k === 'buy' ? 'Achat ajouté au stock' : k === 'list' ? 'Ajouté à tes courses' : 'Prix enregistré, stock inchangé', () => {
     const ref = saveProduct(d, ingSel);
-    if (k === 'buy') { const n = Math.max(1, Math.round(numv('pdX') || 1)); E.buy(S, ref.id, { packs: n, total: E.r2(d.price * n), store: d.store }); S.purchases.push({ id: E.uid('p'), date: E.today(), store: d.store || '', total: E.r2(d.price * n), key: '', lines: [{ refId: ref.id, packs: n, total: E.r2(d.price * n) }] }); } else E.recordPrice(S, ref.id, d.price, 'relevé', { store: d.store, src: PH.sim ? 'simulation' : 'photo' });
+    if (k === 'buy') { const n = Math.max(1, Math.round(numv('pdX') || 1)); E.offerBuy(S,ref.id,{packs:n,price:d.price,deal:readOffer(),total:E.r2(d.price*n),dlc:val('pdExpiry'),lotNo:val('pdLot').trim(),store:d.store}); } else E.recordPrice(S, ref.id, d.price, 'relevé', { store: d.store, src: PH.sim ? 'simulation' : 'photo' });
     if (k === 'list') S.shop[ref.ingId] = { checked: false, manual: true, refId:ref.id };
   }))return;
   if (PH.imgs[0] && S.settings.keepShopPhotos) { const b = PH.imgs[0].blob, rid = (matchRef(d) || {}).id; storeImage(b, 'produit').then(h => { const r = E.ref(S, rid); if (r && !r.photo) { r.photo = h; save(); } }).catch(() => { }); }
@@ -51,7 +52,7 @@ ACT.tkConfirm = async () => {
     if(l.sel==='skip')continue;
     const raw=k=>val('tl'+i+k).trim();
     if(!['p','q'].every(k=>/^[1-9]\d*$/.test(raw(k)))||+raw('q')<+raw('p')||!/^\d+(?:[.,]\d{1,2})?$/.test(raw('t'))||!/^\d+(?:[.,]\d+)?$/.test(raw('z'))||!(l.size>0))return toast('Vérifie les quantités et le prix de la ligne '+(i+1));
-    Object.assign(l,{qty:+raw('p'),received:+raw('q'),total:numv('tl'+i+'t')});
+    Object.assign(l,{stockExpiry:raw('d'),stockLot:raw('b'),qty:+raw('p'),received:+raw('q'),total:numv('tl'+i+'t')});
     const r=E.ref(S,l.sel);
     if(r&&(r.size!==l.size||r.unit!==l.unit))return toast('Format différent. Choisis une autre référence pour la ligne '+(i+1));
   }
@@ -70,12 +71,12 @@ ACT.tkConfirm = async () => {
       if (l.sel === 'skip') continue; let refId = l.sel;
       if (l.sel === 'new' || l.sel === 'newing') {
         let ingId = l.ingId;
-        if (l.sel === 'newing') ingId = ensureIng(l.newName || l.label.toLowerCase().replace(/\b\d\S*|\bx\d+/g, '').trim(), l.unit || 'pc').id;
+        if (l.sel === 'newing') ingId = l.newName&&E.familyName(l.newName)===l.newName?exactIngredient(l.newName,l.unit||'pc').id:ensureIng(l.newName || l.label.toLowerCase().replace(/\b\d\S*|\bx\d+/g, '').trim(), l.unit || 'pc').id;
         if(E.ing(S,ingId)?.unit!==l.unit)throw Error('Unité à vérifier pour '+l.label);
         const ref = { id: E.uid('r'), ingId, alg:{...E.ing(S,ingId).alg}, algDoc:false, name: l.label.toLowerCase().replace(/^./, c => c.toUpperCase()), brand: '', store: t.store, size: +l.size || 1, unit: E.ing(S, ingId).unit, barcode: '', tag: '', prices: [], confirmedAt: '' };
         S.refs.push(ref); refId = ref.id; if (!E.ing(S, ingId).fav) E.ing(S, ingId).fav = ref.id;
       }
-      lines.push({ refId, packs: +l.qty || 1, received: +(l.received || l.qty) || 1, total: +l.total });
+      lines.push({ refId,dlc:l.stockExpiry,lotNo:l.stockLot, packs: +l.qty || 1, received: +(l.received || l.qty) || 1, total: +l.total });
     }
     const pu = E.importPurchase(S, { store: t.store, date: t.date, total: t.total, fromTicket: true, photoHash, confirmDistinct:!!dup, lines });
     if (PH.imgs[0] && S.settings.keepTickets !== false) { const b = PH.imgs[0].blob; storeImage(b, 'ticket').then(h => { pu.photo = h; save(); }).catch(() => { }); }
@@ -214,6 +215,41 @@ ACT.clients = () => sheet('Clients', () => `<div class="list">${S.clients.map(c 
 ACT.newRecipe = () => recipeEditor(null);
 ACT.goRecipes = () => go('recipes');
 ACT.editRecipe = el => recipeEditor(E.rec(S, el.dataset.id));
+function recipeProducts(l,k){
+  if(l.type==='r')return '';
+  const i=E.ing(S,l.id),refs=E.familyRefs(S,i);
+  if(!refs.length&&!l.refId)return '';
+  const rows=refs.map(r=>{
+    const st=E.stock(S,E.productKey(r.id)),up=E.unitPrice(r);
+    const label=[r.name,r.brand,r.store,q(r.size,r.unit),st>0?q(st,r.unit)+' en stock':'épuisé',up==null?'prix à compléter':eur(perKgOf(r))+perUnitLabel(i.unit)].filter(Boolean).join(' · ');
+    return {r,st,label};
+  }).sort((a,b)=>Number(b.st>0)-Number(a.st>0)||a.label.localeCompare(b.label,'fr'));
+  return `<label class="f" style="margin:0 12px 12px;display:block;max-width:calc(100% - 24px)"><span>${esc(E.familyOf(i))} · produit pour cette recette</span>
+    <select class="i" data-product="${k}" style="width:100%;min-width:0;max-width:100%">
+    ${l.refId&&!refs.some(r=>r.id===l.refId)?'<option selected disabled value="">Référence indisponible · choisir</option>':''}
+    <option value="" ${!l.refId?'selected':''}>${esc(l.requiredProduct?'Choisir le produit':i.name+' · stock automatique')}</option>
+    ${rows.map(({r,label})=>`<option value="${esc(r.id)}" ${l.refId===r.id?'selected':''}>${esc(label)}</option>`).join('')}</select>
+    <span class="xs muted" data-product-info="${k}">${esc(rows.find(x=>x.r.id===l.refId)?.label||'')}</span></label>`;
+}
+function chooseRecipeProduct(l,refId){
+  if(!refId){delete l.refId;return;}
+  const ref=E.familyRefs(S,E.ing(S,l.id)).find(r=>r.id===refId);
+  if(!ref)throw Error('Ce produit est indisponible ou son unité est incompatible.');
+  if(l.id!==ref.ingId){delete l.label;delete l.disp;}
+  l.id=ref.ingId;l.refId=ref.id;
+}
+function recipeMatches(term){
+  const res=new Map(),add=i=>{
+    const key=E.norm(E.familyRefs(S,i).length?E.familyOf(i):i.name)+'|'+i.unit;
+    if(!res.has(key)||E.norm(i.name)===E.norm(term))res.set(key,i);
+  };
+  E.findIng(S,term).forEach(add);
+  for(const i of S.ings)if(E.match(term,E.familyOf(i)))add(i);
+  for(const r of S.refs)if(!r.archived&&E.match(term,[r.brand,r.name].join(' '))){
+    const i=E.ing(S,r.ingId);if(i)add(i);
+  }
+  return [...res.values()].slice(0,8);
+}
 function recipeEditor(r0) {
   const D = r0 ? JSON.parse(JSON.stringify(r0)) : { id: E.uid('rc'), name: '', cat: 'Gâteaux', base: false, yield: 0, portions: 8, lines: [], steps: [], times: {}, notes: '', version: 1, rating: 0, fav: false, archived: false, used: '', source: Object.assign({}, DEST) };
   const body = () => `<label class="f"><span>Nom</span><input class="i" id="reN" value="${esc(D.name)}"></label>
@@ -221,7 +257,7 @@ function recipeEditor(r0) {
    <label class="f"><span>Rangement</span><select class="i" id="reSrc">${destOptions(srcOf(D))}</select></label><label class="f"><span>Page du livre</span><input class="i" id="rePg" value="${esc(srcOf(D).page || '')}" placeholder="facultatif"></label>
    <label class="f"><span>Quantité produite</span><span style="display:flex;gap:6px"><input class="i" inputmode="numeric" id="reP" value="${D.portions || ''}" style="flex:1;min-width:0"><select class="i" id="rePu" style="width:auto">${['parts', 'pièces', 'personnes'].map(u => `<option ${PU(D) === u ? 'selected' : ''}>${u}</option>`).join('')}</select></span></label><label class="f"><span>Rendement (g)</span><input class="i" inputmode="decimal" id="reY" value="${D.yield || ''}" placeholder="calculé si vide"></label><label class="f"><span>Pertes de fabrication (%)</span><input class="i" inputmode="decimal" id="reLo" value="${D.loss || ''}" placeholder="0"></label></div>
    <label class="f"><span>Ingrédients et sous-recettes</span></label>
-   <div class="list" id="reL">${D.lines.map((l, i) => `<div class="row" style="cursor:default"><span class="t"><b>${esc(l.type === 'r' ? recName(l.id) : ingName(l.id))}</b><span>${l.type === 'r' ? 'sous-recette' : E.ing(S, l.id).ind ? 'colorant' : esc(U[E.ing(S, l.id).unit])}</span></span>${l.type !== 'r' && E.ing(S, l.id).ind ? '<span class="sm muted" style="width:96px;text-align:right">quelques gouttes</span>' : `<input class="i" style="width:96px" inputmode="decimal" value="${l.qty}" data-rl="${i}" id="rl${i}">`}<button class="ib" data-rlx="${i}" aria-label="Retirer">${ico('trash')}</button></div>`).join('') || '<div class="empty sm">Tape « sucre », « choco »… ci-dessous.</div>'}</div>
+   <div class="list" id="reL">${D.lines.map((l, i) => `<div class="row" style="cursor:default"><span class="t"><b>${esc(l.type === 'r' ? recName(l.id) : E.familyRefs(S,E.ing(S,l.id)).length?E.familyOf(E.ing(S,l.id)):ingName(l.id))}</b><span>${l.type === 'r' ? 'sous-recette' : E.ing(S, l.id).ind ? 'colorant' : esc(U[E.ing(S, l.id).unit])}</span></span>${l.type !== 'r' && E.ing(S, l.id).ind ? '<span class="sm muted" style="width:96px;text-align:right">quelques gouttes</span>' : `<input class="i" style="width:96px" inputmode="decimal" value="${l.qty}" data-rl="${i}" id="rl${i}">`}<button class="ib" data-rlx="${i}" aria-label="Retirer">${ico('trash')}</button></div>${recipeProducts(l,i)}`).join('') || '<div class="empty sm">Tape « sucre », « choco »… ci-dessous.</div>'}</div>
    <div style="position:relative"><input class="i" id="reQ" placeholder="Ajouter : sucre, beurre, génoise…" autocomplete="off" style="margin-top:8px"><div id="reS" class="list" style="position:absolute;left:0;right:0;z-index:3;display:none"></div></div>
    <label class="f"><span>Étapes (une par ligne, « 12 min » détecté pour les minuteurs)</span><textarea class="i" id="reSt">${esc(D.steps.map(s => s.t + (s.min ? ' (' + s.min + ' min)' : '')).join('\n'))}</textarea></label>
    <label class="f"><span>Notes</span><textarea class="i" id="reNo">${esc(D.notes)}</textarea></label>
@@ -229,14 +265,31 @@ function recipeEditor(r0) {
    <button class="btn p w" style="margin-top:14px" id="reGo">${r0 ? 'Enregistrer' : 'Créer la recette'}</button>`;
   const keep = () => { D.name = val('reN'); D.cat = val('reC'); D.base = val('reB') === '1'; D.portions = numv('reP') || 0; D.pu = val('rePu') || 'parts'; D.yield = numv('reY') || 0; D.loss = Math.min(90, Math.max(0, numv('reLo') || 0)); D.notes = val('reNo'); D.temp = numv('reT') || ''; D.dims = val('reD'); const oldSteps = D.steps || []; D.steps = val('reSt').split('\n').map(s => s.trim()).filter(Boolean).map((s, i) => { const m = s.match(/\((\d+) ?min\)$/) || s.match(/(\d+) ?min/); const t = s.replace(/\s*\(\d+ ?min\)$/, ''); const prev = oldSteps.find(o => o.t === t) || oldSteps[i]; return Object.assign({ t, min: m ? +m[1] : 0 }, prev && prev.img ? { img: prev.img } : {}, prev && prev.ded && prev.t === t ? { ded: true } : {}); }); const sv = val('reSrc'); if (sv && sv !== 'newbook') D.source = Object.assign(parseDest(sv), val('rePg').trim() ? { page: val('rePg').trim() } : {}); D.lines.forEach((l, i) => { const v = numv('rl' + i); if (v != null) { if (Math.abs(v - l.qty) > 1e-9) { delete l.disp; if (v > 0) { delete l.qs; delete l.unk; } } l.qty = v; } }); };
   sheet(r0 ? 'Modifier la recette' : 'Nouvelle recette', body, { mount: b => {
+    $$('[data-product]',b).forEach(x=>x.onchange=()=>{
+      const k=+x.dataset.product,l=D.lines[k];
+      try{chooseRecipeProduct(l,x.value);}catch(e){x.value=l.refId||'';return toast(e.message);}
+      const info=$('[data-product-info="'+k+'"]',b);
+      if(info)info.textContent=x.value?x.options[x.selectedIndex].text:'';
+    });
     const qi = $('#reQ', b), box = $('#reS', b), srcSel = $('#reSrc', b); srcSel.onchange = () => { if (srcSel.value === 'newbook') { keep(); bookEditor(null, id => { D.source = { type: 'livre', bookId: id }; refreshSheet(); }); } };
     qi.oninput = () => { const t = qi.value.trim(); if (!t) { box.style.display = 'none'; return; }
-      const ings = E.findIng(S, t).slice(0, 5), recs = S.recipes.filter(r => r.base && r.id !== D.id && E.match(t, r.name)).slice(0, 3);
-      box.innerHTML = ings.map(i => { const rf = E.favRef(S, i.id); return `<button class="row" data-add="i:${i.id}"><span class="t"><b>${esc(i.name)}</b><span>${rf ? esc(rf.brand) + ' · ' + esc(rf.store) + ' · ' + eur(perKgOf(rf)) + perUnitLabel(i.unit) : 'sans prix'}</span></span></button>`; }).join('') + recs.map(r => `<button class="row" data-add="r:${r.id}"><span class="t"><b>${esc(r.name)}</b><span>Sous-recette · ${q(r.yield, 'g')}</span></span></button>`).join('') + (ings.some(i => E.norm(i.name) === E.norm(t)) ? '' : `<button class="row" data-add="new:${esc(t)}"><span class="av">${ico('plus')}</span><span class="t"><b>Créer « ${esc(t)} »</b><span>Nouveau produit, prix à renseigner plus tard</span></span></button>`);
+      const ings = recipeMatches(t), recs = S.recipes.filter(r => r.base && r.id !== D.id && E.match(t, r.name)).slice(0, 3);
+      box.innerHTML = ings.map(i => { const refs=E.familyRefs(S,i);return `<button class="row" data-add="i:${esc(i.id)}"><span class="t"><b>${esc(refs.length?E.familyOf(i):i.name)}</b><span>${refs.length?refs.length+' produit(s) · choisir dans la recette':esc(U[i.unit])}</span></span></button>`; }).join('') + recs.map(r => `<button class="row" data-add="r:${r.id}"><span class="t"><b>${esc(r.name)}</b><span>Sous-recette · ${q(r.yield, 'g')}</span></span></button>`).join('') + (ings.some(i => E.norm(i.name) === E.norm(t)||E.norm(E.familyOf(i))===E.norm(t)) ? '' : `<button class="row" data-add="new:${esc(t)}"><span class="av">${ico('plus')}</span><span class="t"><b>Créer « ${esc(t)} »</b><span>Nouveau produit, prix à renseigner plus tard</span></span></button>`);
       box.style.display = 'block'; };
-    box.onclick = e => { const x = e.target.closest('[data-add]'); if (!x) return; let [t, id] = x.dataset.add.split(/:(.*)/); if (t === 'new') { id = ensureIng(id, 'g').id; t = 'i'; save(); } if (t === 'r' && E.wouldCycle(S, D.id, id)) return toast('Impossible : cela créerait une boucle de sous-recettes.'); keep(); D.lines.push(t !== 'r' && E.ing(S, id).ind ? { type: 'i', id, qty: 0, qs: true, note: 'quelques gouttes' } : { type: t === 'r' ? 'r' : 'i', id, qty: t === 'r' ? E.rec(S, id).yield : (E.ing(S, id).unit === 'pc' ? 1 : 100) }); refreshSheet(); };
+    box.onclick = e => { const x = e.target.closest('[data-add]'); if (!x) return; let [t, id] = x.dataset.add.split(/:(.*)/); if (t === 'new') { id = ensureIng(id, 'g').id; t = 'i'; save(); } if (t === 'r' && E.wouldCycle(S, D.id, id)) return toast('Impossible : cela créerait une boucle de sous-recettes.'); keep(); D.lines.push(t !== 'r' && E.ing(S, id).ind ? { type: 'i', id, qty: 0, qs: true, note: 'quelques gouttes' } : { type: t === 'r' ? 'r' : 'i', id, qty: t === 'r' ? E.rec(S, id).yield : (E.ing(S, id).unit === 'pc' ? 1 : 100) });
+      const l=D.lines[D.lines.length-1];
+      if(t==='i'){
+        const refs=E.familyRefs(S,E.ing(S,id));
+        if(refs.length===1&&refs[0].ingId===id)chooseRecipeProduct(l,refs[0].id);
+        else if(refs.length)l.requiredProduct=true;
+      }
+      refreshSheet(); };
     $$('[data-rlx]', b).forEach(x => x.onclick = () => { keep(); D.lines.splice(+x.dataset.rlx, 1); refreshSheet(); });
     $('#reGo', b).onclick = () => { keep(); if (!D.name.trim()) return toast('Donne un nom.'); if (!D.lines.length) return toast('Ajoute au moins un ingrédient.');
+      for(const l of D.lines)if(l.type!=='r'){
+        if((l.requiredProduct&&!l.refId)||(l.refId&&!E.familyRefs(S,E.ing(S,l.id)).some(r=>r.id===l.refId)))return toast('Choisis le produit pour '+ingName(l.id));
+      }
+      D.lines.forEach(l=>delete l.requiredProduct);
       if (!D.yield) D.yield = E.r2(D.lines.reduce((a, l) => { if (l.type === 'r') return a + l.qty; const i = E.ing(S, l.id); return a + (i.unit === 'pc' ? l.qty * (i.pieceW || 0) : l.qty * (i.density || 1)); }, 0));
       commit(r0 ? 'Recette enregistrée' : 'Recette créée', () => { if (r0) Object.assign(r0, D); else S.recipes.push(D); }); closeSheet(); go('recipe', D.id); };
   } });
@@ -253,6 +306,116 @@ ACT.toProject = el => { const rid = el.dataset.id, f = +(el.dataset.f || RF[rid]
 ACT.toProjectGo = el => { commit('Ajouté au projet', () => P(el.dataset.p).items.push({ id: E.uid('it'), recipeId: el.dataset.r, factor: +el.dataset.f, done: false })); closeSheet(); go('project', el.dataset.p, 'recettes'); };
 
 /* stocks */
+/* Promotions limitées aux paquets sélectionnés */
+function offerFields(mode,previous={}){
+  const lot=mode==='lot';
+  return `<details id="offerBox" data-mode="${mode}" style="margin:12px 0" ${lot||previous.kind?'open':''}>
+    <summary class="btn" style="cursor:pointer">Promo · ${lot?'ce lot':'cet achat'}</summary>
+    <label class="f">Type de remise<select class="i" id="ofKind">
+      ${lot?'':'<option value="">Aucune remise</option>'}
+      <option value="pair">2ᵉ à −60 % · même référence</option>
+      ${lot?'':'<option value="mixed">2ᵉ à −60 % · autre référence</option>'}
+      <option value="single" ${lot?'selected':''}>2ᵉ seul à −60 % · premier déjà compté</option>
+      <option value="percent">Autre pourcentage ou nombre de paquets</option>
+      <option value="amount">Remise exacte du ticket (€)</option>
+    </select></label>
+    <div id="ofDetails"></div><div class="note g" id="ofResult" aria-live="polite" style="margin-top:8px"></div>
+  </details>`;
+}
+function offerInputs(previous={}){
+  const box=$('#offerBox');if(!box)return;
+  if(previous.kind)$('#ofKind').value=previous.kind;
+  const kind=val('ofKind'),mode=box.dataset.mode;
+  const refId=mode==='by'?val('byR'):mode==='pd'?matchRef(PH.res)?.id:'';
+  const options=kind==='mixed'?S.refs.filter(r=>!r.archived&&r.id!==refId&&r.id!=='r_eau').sort(byFr):[];
+  $('#ofDetails').innerHTML=kind==='mixed'?`<p class="sm">Saisis un premier paquet au prix normal. Sélectionne ici le deuxième, celui remisé sur le ticket. Les deux entreront en stock.</p>
+    <label class="f">Deuxième produit à −60 %<select class="i" id="ofRef"><option value="">Choisir…</option>${options.map(r=>`<option value="${esc(r.id)}" ${r.id===previous.refId?'selected':''}>${esc([r.name,r.brand,r.store].filter(Boolean).join(' · '))} · ${q(r.size,r.unit)}</option>`).join('')}</select></label>
+    <label class="f">Prix normal du deuxième (€)<input class="i" inputmode="decimal" id="ofPrice" value="${esc(previous.price??'')}"></label>
+    <div class="grid2"><label class="f">Date limite<input class="i" type="date" id="ofDlc" value="${esc(previous.dlc||'')}"></label><label class="f">Lot du deuxième<input class="i" id="ofLot" value="${esc(previous.lotNo||'')}"></label></div>`:
+    kind==='single'?'<p class="sm">Un seul paquet remisé. Le premier a déjà été enregistré à part.</p>':
+    kind==='pair'?'<p class="sm">Indique le nombre total de paquets. Une réduction par paire complète.</p>':
+    kind?`<div class="grid2"><label class="f">Paquets remisés<input class="i" inputmode="numeric" id="ofCount" value="${esc(previous.count??1)}"></label>
+    <label class="f">${kind==='amount'?'Remise totale (€)':'Remise (%)'}<input class="i" inputmode="decimal" id="ofValue" value="${esc(kind==='amount'?previous.amount??'':previous.rate??60)}"></label></div>`:'';
+  offerPreview();
+}
+function readOffer(){
+  const kind=val('ofKind');if(!kind)return null;
+  const num=id=>/^\d+(?:[.,]\d{1,2})?$/.test(val(id).trim())?numv(id):null;
+  if(kind==='single')return {kind,count:1,rate:60};
+  if(kind==='mixed')return {kind,refId:val('ofRef'),price:num('ofPrice'),dlc:val('ofDlc'),lotNo:val('ofLot').trim()};
+  return {kind,count:Number(val('ofCount')),rate:num('ofValue'),amount:num('ofValue')};
+}
+function offerPreview(){
+  const box=$('#offerBox');if(!box)return;
+  const mode=box.dataset.mode,deal=readOffer(),out=$('#ofResult');
+  const price=numv(mode==='by'?'byU':mode==='pd'?'pdP':'lotPrice');
+  const packs=Number(val(mode==='by'?'byP':mode==='pd'?'pdX':'lotPacks'));
+  if(mode==='by'){
+    $('#byT').readOnly=!!deal;$('#byReset').disabled=!!deal;
+    $('#byI').hidden=!!deal;
+  }
+  if(mode==='pd')$('#pdXc').hidden=!!deal;
+  const summary=box.querySelector('summary');
+  summary.textContent=deal?'Promo · remise sélectionnée':'Promo · cet achat';
+  out.hidden=!deal;if(!deal)return;
+  try{
+    if(!(price>0))throw Error('Indique le prix avant remise.');
+    if(mode==='by'&&Number(val('byF')))throw Error('Enregistre les paquets offerts séparément.');
+    const mixed=deal.kind==='mixed';
+    if(mixed&&(!deal.refId||packs!==1))throw Error('Choisis le deuxième produit et indique 1 paquet pour le premier.');
+    const quote=mixed?E.offerQuote(deal.price,1,{kind:'percent',rate:60,count:1}):E.offerQuote(price,packs,deal);
+    const total=mixed?E.r2(price+quote.total):quote.total;
+    if(mode==='by')$('#byT').value=frNum(total);
+    summary.textContent='Promo · '+quote.label+' sur '+quote.count+' paquet(s)';
+    out.className='note g';
+    out.innerHTML=`${mixed?'Premier au prix normal · '+eur(price)+'<br>'+esc(E.ref(S,deal.refId)?.name)+' · ':packs>quote.count?(packs-quote.count)+' au prix normal · '+eur((packs-quote.count)*price)+'<br>':''}${quote.count} paquet(s) remisé(s) · ${eur(quote.net)}<br>Économie ${eur(quote.discount)} · <b>Total ${eur(total)}</b><br><span class="xs">Vérifie le ticket. Saisis les prix avant remise.</span>`;
+  }catch(e){if(mode==='by')$('#byT').value='';out.className='note a';out.textContent=e.message;}
+}
+document.addEventListener('change',e=>{
+  if(!$('#offerBox'))return;
+  if(e.target.id==='ofKind'){
+    if($('#byT')){$('#byT').dataset.touched='';$('#byU').oninput();}
+    offerInputs();
+  }
+  if(e.target.id==='ofRef'){
+    const lp=E.lastPrice(E.ref(S,val('ofRef')));
+    $('#ofPrice').value=lp?frNum(lp.normalPrice??lp.price):'';
+    $('#ofLot').value='';$('#ofDlc').value='';offerPreview();
+  }
+});
+document.addEventListener('input',e=>{
+  if($('#offerBox')&&['ofCount','ofValue','ofPrice','pdX','pdP','lotPrice'].includes(e.target.id))offerPreview();
+});
+ACT.lotOffer=el=>{
+  const id=el.dataset.id,l=S.lots.find(x=>x.id===id);
+  let info;try{info=E.offerInfo(S,l);}catch(e){return toast(e.message);}
+  const {ref,packs,old,link,normal}=info;
+  const before=JSON.stringify([l.paidTotal,l.unitCost,l.qty,l.init,l.offer,link?.p.total]);
+  sheet('Promo sur ce lot',()=>`<b>${esc(ref.name)}</b><p>${fd(l.date)} · ${packs} paquet(s) · ${eur(old)}${l.lotNo?' · lot '+esc(l.lotNo):''}${l.dlc?' · date limite '+fd(l.dlc):''}</p>
+   <p class="sm">Pour deux chocolats différents, ouvre uniquement le lot du chocolat remisé. Le premier reste au prix normal.</p>
+   <input type="hidden" id="lotPacks" value="${packs}">
+   <label class="f">Prix habituel par paquet (€)<input id="lotPrice" class="i" inputmode="decimal" value="${frNum(normal)}"></label>
+   ${offerFields('lot')}
+   <p class="note a">${link?'Le total de cet achat sera corrigé.':'Achat non identifié avec certitude. Seul le coût du lot sera corrigé.'} Vérifie que le ticket n’inclut pas déjà la remise. Les coûts des fabrications concernées seront recalculés.</p>
+   <button class="btn p w" id="saveOffer">${l.offer?'Modifier la remise':'Appliquer à ce lot'}</button>
+   ${l.offer?'<button class="btn w" id="eraseOffer">Retirer la promo</button>':''}`,
+   {mount:b=>{
+      const prev=l.offer;offerInputs(prev?{kind:'amount',count:packs,amount:prev.discount}:{});
+      const apply=erase=>{
+        const current=S.lots.find(x=>x.id===id);
+        if(!current||JSON.stringify([current.paidTotal,current.unitCost,current.qty,current.init,current.offer,link?.p.total])!==before)return toast('Lot modifié. Rouvre la fiche.');
+        if(erase&&!confirm('Remettre seulement ce lot à son prix habituel ?'))return;
+        if(!erase){
+          const deal=readOffer();let quote;
+          try{quote=E.offerQuote(numv('lotPrice'),packs,deal);}catch(e){return toast(e.message);}
+          if(!confirm(ref.name+' · '+fd(l.date)+'\n'+eur(old)+' → '+eur(quote.total)+' pour '+packs+' paquet(s).\n'+(link?'Total de l’achat après correction · '+eur(E.r2(link.p.total+quote.total-old)):'Aucun ticket associé avec certitude. Seul le lot sera corrigé.')+'\nConfirmer ?'))return;
+        }
+        if(commit('Prix du lot mis à jour',()=>E.correctOffer(S,id,numv('lotPrice'),erase?null:readOffer())))closeSheet();
+      };
+      $('#saveOffer',b).onclick=()=>apply(false);
+      if($('#eraseOffer',b))$('#eraseOffer',b).onclick=()=>apply(true);
+   }});
+};
 function buySheet(refId, packs, price, after) {
   if (!S.refs.some(r => !r.archived)) return sheet('Enregistrer un achat', () => `<p class="muted">Aucun produit enregistré. Crée-le d’abord : il sera ensuite proposé à chaque achat.</p><div class="btns"><button class="btn p" data-act="newIng">Saisie rapide</button><button class="btn" data-act="photo">Photo</button><button class="btn" data-act="ticket">Ticket</button></div>`);
   sheet('Enregistrer un achat', () => `<label class="f"><span>Référence</span><select class="i" id="byR">${S.refs.filter(r => !r.archived && r.id !== 'r_eau').sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' })).map(r => `<option value="${r.id}" ${r.id === refId ? 'selected' : ''}>${esc(r.name)}${r.store ? ' · ' + esc(r.store) : ''}</option>`).join('')}</select></label>
@@ -260,7 +423,8 @@ function buySheet(refId, packs, price, after) {
    <div class="grid2"><label class="f"><span>Prix d’un paquet (€)</span><input class="i" inputmode="decimal" id="byU" value=""></label><label class="f"><span>Total payé (€)</span><input class="i" inputmode="decimal" id="byT" value=""></label>
    <label class="f"><span>Paquets offerts en plus</span><input class="i" inputmode="numeric" id="byF" value="0"></label><label class="f"><span>Date</span><input class="i" type="date" id="byD" value="${E.today()}"></label>
    <label class="f"><span>Date limite (facultatif)</span><input class="i" type="date" id="byL"></label><label class="f"><span>N° de lot fournisseur</span><input class="i" id="byN" placeholder="facultatif"></label><label class="f" style="grid-column:1/-1"><span>Emplacement</span><select class="i" id="byE">${['Placard', 'Réserve', 'Réfrigérateur', 'Congélateur', 'Laboratoire'].map(x => `<option>${x}</option>`).join('')}</select></label></div>
-   <div id="byI" class="note g" style="margin-top:10px"></div><button class="btn s w" style="margin-top:12px" id="byGo">Ajouter au stock</button>`,
+   ${offerFields('by')}
+   <div id="byI"  class="note g" style="margin-top:10px"></div><button class="btn s w" style="margin-top:12px" id="byGo">Ajouter au stock</button>`,
   { mount: b => {
     const T = $('#byT', b), U = $('#byU', b);
     const setU = () => { const lp = E.lastPrice(E.ref(S, val('byR'))); if (!U.dataset.touched) U.value = price != null && val('byR') === refId ? frNum(price) : lp ? frNum(lp.normalPrice ?? lp.price) : ''; };
@@ -269,15 +433,16 @@ function buySheet(refId, packs, price, after) {
       if (!T.dataset.touched) T.value = u != null ? frNum(E.r2(u * p)) : '';
       const t = numv('byT'), qn = (p + off) * r.size, per = perUnitLabel(r.unit);
       $('#byI', b).innerHTML = `<b>${p + off} × ${q(r.size, r.unit)} = ${q(qn, r.unit)}</b> entrent en stock${off ? ` (dont ${off} offert${off > 1 ? 's' : ''})` : ''}.<br>${u != null && !T.dataset.touched ? `${p} × ${eur(u)} = <b>${eur(E.r2(u * p))}</b>` : t != null ? `Total manuel fixe <b>${eur(t)}</b>` : 'Indique le prix.'}${t != null && qn ? ` · coût réel ${eur(t / qn * (r.unit === 'pc' ? 1 : 1000))}${per}` : ''}${lp ? `<br><span class="xs muted">Dernier prix ${eur(lp.price)} le ${fd(lp.date)}</span>` : ''}`;
+      offerPreview();
     };
     T.insertAdjacentHTML('afterend','<button type="button" class="btn" id="byReset">Recalculer le total</button>'); $('#byReset',b).onclick=()=>{T.dataset.touched='';upd()};
     T.oninput = e => { e.target.dataset.touched = e.target.value.trim() ? 1 : ''; upd(); };
     U.oninput = e => { e.target.dataset.touched = 1; T.dataset.touched = ''; upd(); };
-    $('#byR', b).onchange = () => { U.dataset.touched = ''; T.dataset.touched = ''; setU(); upd(); };
+    $('#byR', b).onchange = () => { $('#ofKind').value='';offerInputs(); $('#byL').value='';$('#byN').value='';U.dataset.touched = ''; T.dataset.touched = ''; setU(); upd(); };
     ['byP', 'byF'].forEach(i => $('#' + i, b).oninput = upd);
-    stepperWire(b, 'byP', upd); setU(); upd();
+    stepperWire(b, 'byP', upd); setU(); upd();offerInputs();
     $('#byGo', b).onclick = () => { const t = numv('byT'), p = Number(val('byP')), off = Number(val('byF')); if((!T.dataset.touched&&!/^\d+(?:[.,]\d+)?$/.test(val('byU').trim()))||!val('byD')||!Number.isSafeInteger(p)||p<1||!Number.isSafeInteger(off)||off<0||!/^\d+(?:[.,]\d{1,2})?$/.test(val('byT').trim())||t<0)return toast('Vérifie la date, les paquets entiers et le total payé.'); if (t == null) return toast('Indique le prix d’un paquet ou le total payé.');
-      if(commit('Achat enregistré, stock mis à jour', () => { const ref = E.ref(S, val('byR')); E.buy(S, ref.id, { packs: p, received: p + off, total: t, date: val('byD'), dlc: val('byL'), loc: val('byE'), store: ref.store, lotNo: val('byN').trim() }); S.purchases.push({ id: E.uid('p'), date: val('byD'), store: ref.store, total: t, key: '', lines: [{ refId: ref.id, packs: p, received:p+off, total: t }] }); if (S.shop[ref.ingId]) delete S.shop[ref.ingId]; after && after(); })) closeSheet(); };
+      if(commit('Achat enregistré, stock mis à jour', () => { const ref = E.ref(S, val('byR')); E.offerBuy(S,ref.id,{packs:p,free:off,price:numv('byU'),deal:readOffer(),total:t,date:val('byD'),dlc:val('byL'),loc:val('byE'),store:ref.store,lotNo:val('byN').trim()}); after && after(); })) closeSheet(); };
   } });
 }
 /* quantité avec − et + (au moins 1) */
@@ -289,18 +454,18 @@ ACT.consumeQuick = el => { const id0 = el && el.dataset && el.dataset.id;
  const options=E.stockIndex(S).items.filter(i=>E.stock(S,i.id)>0);
  if(!options.length || (id0&&!options.some(i=>i.id===id0)))return toast('Aucun stock disponible à déduire.');
  sheet('Déclarer une consommation', () => `<label class="f"><span>Produit</span><select class="i" id="csI">${options.map(i => `<option value="${i.id}" ${i.id === id0 ? 'selected' : ''}>${esc(i.name)} · ${q(E.stock(S, i.id), i.unit)}</option>`).join('')}</select></label><div class="grid2"><label class="f"><span>Quantité</span><input class="i" inputmode="decimal" id="csQ" placeholder="en g, ml ou pièces"></label><label class="f"><span>Motif</span><select class="i" id="csT"><option value="utilisation perso">Utilisation personnelle</option><option value="perte">Perte</option><option value="péremption">Péremption</option><option value="essai">Essai technique</option></select></label></div><button class="btn p w" style="margin-top:12px" id="csGo">Déduire du stock</button>`, { mount: b => $('#csGo', b).onclick = () => { const qn = numv('csQ'); if (!(qn > 0)) return; if(qn>E.stock(S,val('csI')))return toast('Stock insuffisant. Vérifie la quantité.'); commit('Consommation enregistrée', () => { const c = E.consume(S, val('csI'), qn, { type: val('csT') }); if (c.short) setTimeout(() => toast('Stock insuffisant : manque ' + q(c.short, E.ing(S, val('csI')).unit) + ' signalé'), 600); }); closeSheet(); } }); };
-ACT.weigh = el => { const i = E.ing(S, el.dataset.id); sheet('Peser le reste · ' + i.name, () => `<p class="muted sm">Stock théorique : ${q(E.stock(S, i.id), i.unit)}.</p><label class="f"><span>Quantité réellement présente (${i.unit})</span><input class="i" inputmode="decimal" id="wgQ"></label><button class="btn p w" style="margin-top:12px" id="wgGo">Corriger</button>`, { mount: b => $('#wgGo', b).onclick = () => { const v = numv('wgQ'); if (v == null || v < 0) return; commit('Stock corrigé (mouvement tracé)', () => E.correct(S, i.id, v, 'pesée')); closeSheet(); } }); };
+ACT.weigh = el => { const i = E.ing(S, el.dataset.id); sheet('Peser le reste · ' + i.name, () => `<p class="muted sm">Stock théorique : ${q(E.stock(S, i.id), i.unit)}.</p><label class="f"><span>Quantité réellement présente (${i.unit})</span><input class="i" inputmode="decimal" id="wgQ"></label><label class="f">Date limite si ajout de stock<input type="date" class="i" id="wgD"></label><button class="btn p w" style="margin-top:12px" id="wgGo">Corriger</button>`, { mount: b => $('#wgGo', b).onclick = () => { const v = numv('wgQ'); if (v == null || v < 0) return; commit('Stock corrigé (mouvement tracé)', () => E.correct(S, i.id, v, 'pesée',val('wgD'))) && closeSheet(); } }); };
 ACT.finished = el => commit('Produit terminé : stock à zéro', () => E.correct(S, el.dataset.id, 0, 'produit terminé'));
 ACT.lot = el => { const l = S.lots.find(x => x.id === el.dataset.id), i = E.ing(S, l.ingId); sheet('Lot · ' + i.name, () => `<table class="t"><tbody><tr><td>Reste</td><td class="n">${q(l.qty, i.unit)} / ${q(l.init, i.unit)}</td></tr><tr><td>Coût du lot</td><td class="n">${l.unitCost == null ? 'inconnu' : eur(l.unitCost * (i.unit === 'pc' ? 1 : 1000)) + perUnitLabel(i.unit)}</td></tr><tr><td>Acheté</td><td class="n">${fd(l.date)}</td></tr><tr><td>Ouvert</td><td class="n">${l.opened ? fd(l.opened) : '—'}</td></tr><tr><td>Date limite</td><td class="n">${l.dlc ? fd(l.dlc) : 'non renseignée'}</td></tr><tr><td>Référence</td><td class="n">${esc((E.ref(S, l.refId) || {}).name || '—')}</td></tr></tbody></table>${(() => { const used = S.productions.filter(p => (p.taken || []).some(t => t.lotId === l.id)); return used.length ? `<p class="sm" style="margin:10px 0 0">Utilisé dans : ${used.map(p => `<button class="lnk" data-act="prod" data-id="${p.id}">${esc(p.label || recName(p.recipeId))} (${fd(p.date)})</button>`).join(' · ')}</p>` : ''; })()}
   <div class="grid2"><label class="f"><span>Peser ce lot (${i.unit})</span><input class="i" inputmode="decimal" id="ltQ" value="${E.r2(l.qty)}"></label><label class="f"><span>Emplacement</span><select class="i" id="ltL">${['Placard', 'Réserve', 'Réfrigérateur', 'Congélateur', 'Laboratoire'].map(x => `<option ${x === l.loc ? 'selected' : ''}>${x}</option>`).join('')}</select></label><label class="f"><span>Date limite</span><input class="i" type="date" id="ltD" value="${l.dlc}"></label><label class="f"><span>N° de lot fournisseur</span><input class="i" id="ltN" value="${esc(l.lotNo || '')}"></label></div>
-  <div class="btns" style="margin-top:12px"><button class="btn p" id="ltGo">Enregistrer</button><button class="btn" id="ltO">${l.opened ? 'Déjà ouvert' : 'Ouvrir le paquet'}</button><button class="btn" data-act="lotCost" data-id="${l.id}">${l.unitCost == null ? 'Renseigner le coût' : 'Corriger le coût'}</button><button class="btn d" id="ltP">Perte / jeté</button></div><p class="xs muted">Seul ce lot est modifié. Chaque correction crée un mouvement tracé.</p>`,
-  { mount: b => { $('#ltGo', b).onclick = () => commit('Lot mis à jour', () => { const nq = numv('ltQ'); if (nq != null && Math.abs(nq - l.qty) > 1e-9) { E.move(S, { type: 'correction', ingId: l.ingId, qty: nq - l.qty, note: 'pesée du lot' }); l.qty = Math.max(0, nq); } if (val('ltL') !== l.loc) E.transfer(S, l.id, val('ltL')); l.dlc = val('ltD'); l.lotNo = val('ltN').trim(); }) && closeSheet();
+  <div class="btns" style="margin-top:12px"><button class="btn p" id="ltGo">Enregistrer</button><button class="btn" id="ltO">${l.opened ? 'Déjà ouvert' : 'Ouvrir le paquet'}</button><button class="btn" data-act="lotOffer" data-id="${l.id}">${l.offer?'Promo · '+esc(l.offer.label):'Promo'}</button><button class="btn" data-act="lotCost" data-id="${l.id}">${l.unitCost == null ? 'Renseigner le coût' : 'Corriger le coût'}</button><button class="btn d" id="ltP">Perte / jeté</button></div><p class="xs muted">Seul ce lot est modifié. Chaque correction crée un mouvement tracé.</p>`,
+  { mount: b => { $('#ltGo', b).onclick = () => commit('Lot mis à jour', () => { const nq = numv('ltQ'); if (nq != null && Math.abs(nq - l.qty) > 1e-9) { E.move(S, { type: 'correction', ingId: l.ingId, qty: nq - l.qty, note: 'pesée du lot' }); l.qty = Math.max(0, nq); } if (val('ltL') !== l.loc) E.transfer(S, l.id, val('ltL')); E.checkExpiry(val('ltD'),l.date);l.dlc = val('ltD'); l.lotNo = val('ltN').trim(); }) && closeSheet();
     $('#ltO', b).onclick = () => { if (!l.opened) commit('Paquet ouvert', () => { l.opened = E.today(); }); };
     $('#ltP', b).onclick = () => commit('Perte enregistrée', () => { E.move(S, { type: 'perte', ingId: l.ingId, qty: -l.qty, cost: l.qty * (l.unitCost || 0) }); l.qty = 0; }) && closeSheet(); } }); };
 ACT.prep = el => { const p = S.preps.find(x => x.id === el.dataset.id); sheet(recName(p.recipeId), () => `<table class="t"><tbody><tr><td>Quantité</td><td class="n">${q(p.qty, 'g')} / ${q(p.init, 'g')}</td></tr><tr><td>Coût restant</td><td class="n">${eur(p.qty * p.unitCost)}</td></tr><tr><td>Fabriqué</td><td class="n">${fd(p.date)}</td></tr><tr><td>Limite renseignée</td><td class="n">${p.dlc ? fd(p.dlc) : '—'}</td></tr></tbody></table>
  <div class="grid2"><label class="f"><span>Utilisé (g)</span><input class="i" inputmode="decimal" id="ppQ"></label><label class="f"><span>Emplacement</span><select class="i" id="ppL">${['Réfrigérateur', 'Congélateur', 'Laboratoire'].map(x => `<option ${x === p.loc ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div>
  <div class="btns" style="margin-top:12px"><button class="btn p" id="ppGo">Enregistrer</button><button class="btn" data-act="labelP" data-id="${p.id}">Étiquette</button><button class="btn d" id="ppX">Jeter</button></div><p class="xs muted">Utiliser une préparation ne redéduit pas ses ingrédients.</p>`, { mount: b => { $('#ppGo', b).onclick = () => commit('Préparation mise à jour', () => { const u = numv('ppQ'); if (u > 0) E.consumePrep(S, p.recipeId, Math.min(u, p.qty)); if (val('ppL') !== p.loc) { p.loc = val('ppL'); } }) && closeSheet(); $('#ppX', b).onclick = () => commit('Préparation jetée (perte tracée)', () => { E.move(S, { type: 'perte prépa', recipeId: p.recipeId, qty: -p.qty, cost: p.qty * p.unitCost }); p.qty = 0; }) && closeSheet(); } }); };
-ACT.inventory = () => sheet('Inventaire rapide', () => `<p class="muted sm">Corrige seulement ce qui diffère, puis valide en une fois. Dernier inventaire : ${S.settings.lastInv ? fdl(S.settings.lastInv) : 'jamais'}.</p><div class="list">${E.stockIndex(S).items.map(i => `<div class="row" style="cursor:default"><span class="t"><b>${esc(i.name)}</b><span>théorique ${q(E.stock(S, i.id), i.unit)}</span></span><input class="i" style="width:100px" inputmode="decimal" id="iv_${i.id}" placeholder="${E.r2(E.stock(S, i.id))}"></div>`).join('')}</div><button class="btn p w" style="margin-top:12px" id="ivGo">Valider l’inventaire</button>`, { mount: b => $('#ivGo', b).onclick = () => { let n = 0; commit('Inventaire validé', () => { for (const i of E.stockIndex(S).items) { const v = numv('iv_' + i.id); if (v != null && v >= 0) { if (E.correct(S, i.id, v, 'inventaire')) n++; } } S.settings.lastInv = E.today(); }); closeSheet(); toast(n + ' correction(s) tracée(s)'); } });
+ACT.inventory = () => sheet('Inventaire rapide', () => `<p class="muted sm">Corrige seulement ce qui diffère, puis valide en une fois. Dernier inventaire : ${S.settings.lastInv ? fdl(S.settings.lastInv) : 'jamais'}.</p><div class="list">${E.stockIndex(S).items.map(i => `<div class="row" style="cursor:default"><span class="t"><b>${esc(i.name)}</b><span>théorique ${q(E.stock(S, i.id), i.unit)}</span><details><summary class="xs">Date si ajout</summary><input class="i" type="date" aria-label="Date limite du nouveau lot" id="ivD_${i.id}"></details></span><input class="i" style="width:100px" inputmode="decimal" id="iv_${i.id}" placeholder="${E.r2(E.stock(S, i.id))}"></div>`).join('')}</div><button class="btn p w" style="margin-top:12px" id="ivGo">Valider l’inventaire</button>`, { mount: b => $('#ivGo', b).onclick = () => { let n = 0; if(!commit('Inventaire validé', () => { for (const i of E.stockIndex(S).items) { const v = numv('iv_' + i.id); if (v != null && v >= 0) { if (E.correct(S, i.id, v, 'inventaire',val('ivD_'+i.id))) n++; } } S.settings.lastInv = E.today(); }))return; closeSheet(); toast(n + ' correction(s) tracée(s)'); } });
 ACT.newIng = () => sheet('Nouveau produit', () => `<p class="muted sm">L’essentiel suffit : le reste peut attendre.</p><label class="f"><span>Produit</span><input class="i" id="niN" placeholder="Ex. Sucre roux"></label><div class="grid2"><label class="f"><span>Unité de recette</span><select class="i" id="niU"><option value="g">grammes</option><option value="ml">millilitres</option><option value="pc">pièces</option></select></label><label class="f"><span>Catégorie</span><input class="i" id="niC" value="Divers" list="icats"><datalist id="icats">${[...new Set(S.ings.map(i => i.cat))].map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
  <label class="f"><span>Marque</span><input class="i" id="niB"></label><label class="f"><span>Magasin</span><input class="i" id="niS" value="E.Leclerc"></label><label class="f"><span>Conditionnement</span><input class="i" inputmode="decimal" id="niZ" placeholder="1000"></label><label class="f"><span>Prix (€)</span><input class="i" inputmode="decimal" id="niP"></label></div><div id="niI" class="note" style="margin-top:10px">Saisis le conditionnement et le prix.</div><button class="btn p w" style="margin-top:12px" id="niGo">Enregistrer</button>`,
  { mount: b => { const upd = () => { const z = numv('niZ'), p = numv('niP'), u = val('niU'); $('#niI', b).innerHTML = z > 0 && p != null ? `Prix ${u === 'pc' ? 'à la pièce' : u === 'g' ? 'au kg' : 'au litre'} : <b>${eur(p / z * (u === 'pc' ? 1 : 1000))}</b> · au ${u === 'pc' ? 'pièce' : u === 'g' ? 'gramme' : 'ml'} : ${eur(p / z, 4)}${u !== 'pc' ? ` · 250 ${u} : ${eur(p / z * 250)}` : ''}` : 'Saisis le conditionnement et le prix.'; }; ['niZ', 'niP', 'niU'].forEach(i => $('#' + i, b).oninput = upd);
@@ -333,12 +498,12 @@ function refEditor(ingId, r0) {
 }
 ACT.setFav = el => commit('Référence favorite', () => { const r = E.ref(S, el.dataset.id); E.ing(S, r.ingId).fav = r.id; });
 ACT.recPrice = el => { const r = E.ref(S, el.dataset.id); sheet('Nouveau relevé · ' + r.name, () => `<div class="grid2"><label class="f"><span>Prix (€)</span><input class="i" inputmode="decimal" id="rpP" value="${(E.lastPrice(r).normalPrice??E.lastPrice(r).price)}"></label><label class="f"><span>Type</span><select class="i" id="rpK"><option value="relevé">Relevé en magasin</option><option value="payé">Prix réellement payé</option></select></label><label class="f"><span>Date</span><input class="i" type="date" id="rpD" value="${E.today()}"></label><label class="f"><span>Magasin</span><input class="i" id="rpS" value="${esc(r.store)}"></label></div><button class="btn p w" style="margin-top:12px" id="rpGo">Enregistrer</button><p class="xs muted">Un relevé ne change pas la quantité en stock.</p>`, { mount: b => $('#rpGo', b).onclick = () => { const p = numv('rpP'); if (p == null) return; commit('Prix enregistré', () => E.recordPrice(S, r.id, p, val('rpK'), { date: val('rpD'), store: val('rpS') })); closeSheet(); } }); };
-ACT.editIng = el => { const i = E.ing(S, el.dataset.id); sheet('Fiche · ' + i.name, () => `<label class="f"><span>Nom</span><input class="i" id="eiN" value="${esc(i.name)}"></label><label class="f"><span>Synonymes (séparés par des virgules)</span><input class="i" id="eiS" value="${esc((i.syn || []).join(', '))}"></label>
+ACT.editIng = el => { const i = E.ing(S, el.dataset.id); sheet('Fiche · ' + i.name, () => `<label class="f"><span>Nom</span><input class="i" id="eiN" value="${esc(i.name)}"></label>${i.ind?'':`<label class="f"><span>Famille dans les recettes</span><input class="i" id="eiFamily" maxlength="70" value="${esc(i.family||'')}" placeholder="${esc(E.familyName(i.name)||i.name)}"></label><p class="xs muted">Laisse vide pour le classement automatique. Ex. Beurre pour un beurre de tourage.</p>`}<label class="f"><span>Synonymes (séparés par des virgules)</span><input class="i" id="eiS" value="${esc((i.syn || []).join(', '))}"></label>
  <div class="grid2"><label class="f"><span>Périssable (FEFO)</span><select class="i" id="eiP"><option value="0">Non</option><option value="1" ${i.perish ? 'selected' : ''}>Oui</option></select></label><label class="f"><span>Densité (g/ml)</span><input class="i" inputmode="decimal" id="eiD" value="${i.density || ''}"></label>${i.unit === 'pc' ? `<label class="f"><span>Poids moyen par pièce (g)</span><input class="i" inputmode="decimal" id="eiW" value="${i.pieceW || ''}"></label>` : ''}</div>
  <label class="f"><span>Caractéristiques (clé : valeur, une par ligne)</span><textarea class="i" id="eiT">${esc(Object.entries(i.tech || {}).map(([k, v]) => k + ' : ' + v).join('\n'))}</textarea></label>
  <label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="eiDoc" ${i.algDoc ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--ch)"> <span style="margin:0">Allergènes vérifiés sur l’emballage</span></label>
  <table class="t"><tbody>${E.ALG.map(([k, l]) => `<tr><td>${esc(l)}</td><td class="n"><select class="i" style="min-height:36px;padding:4px 8px;width:auto" id="al_${k}"><option value="">—</option><option value="P" ${i.alg[k] === 'P' ? 'selected' : ''}>Présent</option><option value="T" ${i.alg[k] === 'T' ? 'selected' : ''}>Traces</option></select></td></tr>`).join('')}</tbody></table>
- <button class="btn p w" style="margin-top:12px" id="eiGo">Enregistrer</button>`, { mount: b => $('#eiGo', b).onclick = () => { commit('Fiche enregistrée', () => { i.name = val('eiN') || i.name; i.syn = val('eiS').split(',').map(s => s.trim()).filter(Boolean); i.perish = val('eiP') === '1'; i.density = numv('eiD') || undefined; if (i.unit === 'pc') i.pieceW = numv('eiW') || undefined; i.tech = Object.fromEntries(val('eiT').split('\n').map(l => l.split(':')).filter(p => p.length > 1).map(([k, ...v]) => [k.trim(), v.join(':').trim()])); i.algDoc = $('#eiDoc').checked; i.alg = {}; for (const [k] of E.ALG) { const v = val('al_' + k); if (v) i.alg[k] = v; } }); closeSheet(); } }); };
+ <button class="btn p w" style="margin-top:12px" id="eiGo">Enregistrer</button>`, { mount: b => $('#eiGo', b).onclick = () => { commit('Fiche enregistrée', () => { i.name = val('eiN') || i.name; if(!i.ind)i.family=val('eiFamily').trim(); i.syn = val('eiS').split(',').map(s => s.trim()).filter(Boolean); i.perish = val('eiP') === '1'; i.density = numv('eiD') || undefined; if (i.unit === 'pc') i.pieceW = numv('eiW') || undefined; i.tech = Object.fromEntries(val('eiT').split('\n').map(l => l.split(':')).filter(p => p.length > 1).map(([k, ...v]) => [k.trim(), v.join(':').trim()])); i.algDoc = $('#eiDoc').checked; i.alg = {}; for (const [k] of E.ALG) { const v = val('al_' + k); if (v) i.alg[k] = v; } }); closeSheet(); } }); };
 ACT.tool = el => { const t = S.tools.find(x => x.id === (el.dataset && el.dataset.id)) || null, d = t || { name: '', cat: 'Divers', dims: '', qty: 1, reusable: true, notes: '' };
   sheet(t ? 'Matériel' : 'Nouveau matériel', () => `<label class="f"><span>Nom</span><input class="i" id="tlN" value="${esc(d.name)}"></label><div class="grid2"><label class="f"><span>Dimensions / capacité</span><input class="i" id="tlD" value="${esc(d.dims)}"></label><label class="f"><span>Quantité</span><input class="i" inputmode="numeric" id="tlQ" value="${d.qty}"></label><label class="f"><span>Puissance (W)</span><input class="i" inputmode="numeric" id="tlW" value="${d.watts || ''}"></label><label class="f"><span>Type</span><select class="i" id="tlR"><option value="1">Réutilisable</option><option value="0" ${d.reusable ? '' : 'selected'}>Consommable</option></select></label></div><label class="f"><span>Notes</span><textarea class="i" id="tlNo">${esc(d.notes || '')}</textarea></label><button class="btn p w" style="margin-top:12px" id="tlGo">Enregistrer</button>`,
   { mount: b => $('#tlGo', b).onclick = () => { if (!val('tlN').trim()) return; commit('Matériel enregistré', () => { const x = t || { id: E.uid('t'), cat: 'Divers' }; Object.assign(x, { name: val('tlN'), dims: val('tlD'), qty: numv('tlQ') || 0, watts: numv('tlW') || undefined, reusable: val('tlR') === '1', notes: val('tlNo') }); if (!t) S.tools.push(x); }); closeSheet(); } }); };
@@ -378,7 +543,7 @@ ACT.quick = () => sheet('Action rapide', () => `<style>.qg{display:grid;grid-tem
 ACT.goShop = () => { closeSheet(); go('shop'); }; ACT.goCalc = () => { closeSheet(); go('calc'); };
 ACT.say = el => sendChat(el.dataset.t);
 ACT.clearChat = () => commit('Conversation effacée', () => { S.chat = []; });
-ACT.actDo = el => { const m = S.chat.find(x => x.role === 'act' && x.act.id === el.dataset.id); if (!m) return; commit(el.dataset.k === 'no' ? 'Action annulée' : 'Action appliquée', () => applyAct(m.act, el.dataset.k), el.dataset.k !== 'no'); };
+ACT.actDo = el => { const m = S.chat.find(x => x.role === 'act' && x.act.id === el.dataset.id); if (!m) return; commit(el.dataset.k === 'no' ? 'Action annulée' : 'Action appliquée', () => applyAct(m.act, el.dataset.k, $('#actExpiry_'+m.act.id)?.value||''), el.dataset.k !== 'no'); };
 
 /* données */
 function copy(t) { try { navigator.clipboard.writeText(t).then(() => toast('Copié'), () => fallbackCopy(t)); } catch (e) { fallbackCopy(t); } }
@@ -474,7 +639,7 @@ document.addEventListener('input', e => {
   if (d.sim) updSim(d.sim);
   if (d.calc) ({ q: updQuant, e: updEnergy, b: updBread, c: updConv, t: updTour, ch: updChoc })[d.calc]();
   if (d.pat) updPattern();
-  if (d.tl != null) { const l = PH.res.lines[+d.tl]; l[d.k] = d.k === 'sel' || d.k === 'unit' || d.k === 'newName' ? t.value : numv(t.id); if (d.k === 'sel'){const r=E.ref(S,t.value);if(r){l.unit=r.unit;l.size=r.size;}refreshSheet();} }
+  if (d.tl != null) { const l = PH.res.lines[+d.tl]; l[d.k] = d.k === 'sel' || d.k === 'unit' || ['newName','stockExpiry','stockLot'].includes(d.k) ? t.value : numv(t.id); if (d.k === 'sel'){const r=E.ref(S,t.value);if(r){l.unit=r.unit;l.size=r.size;}refreshSheet();} }
 });
 document.addEventListener('change', e => {
   const t = e.target, d = t.dataset;

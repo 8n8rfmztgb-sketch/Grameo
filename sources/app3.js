@@ -77,7 +77,7 @@ function stPlaces() {
 }
 function lotRow(l) {
   const ing = E.ing(S, l.ingId), ref = E.ref(S, l.refId), exp = l.dlc && l.dlc < E.today();
-  return `<div class="row" data-act="lot" data-id="${l.id}"><span class="t"><b>${esc(ing.name)}</b><span>${esc(ref ? ref.name : 'Lot')} · acheté ${fd(l.date)}${l.opened ? ' · ouvert ' + fd(l.opened) : ''}${l.dlc ? ' · DLC ' + fd(l.dlc) : ''}</span></span><span class="v">${q(l.qty, ing.unit)}<small>${exp ? '<span class="chip r">périmé</span>' : eur(l.qty * (l.unitCost || 0))}</small></span></div>`;
+  return `<div class="row" data-act="lot" data-id="${l.id}"><span class="t"><b>${esc(ing.name)}</b><span>${esc(ref ? ref.name : 'Lot')}${l.offer?' · Promo '+esc(l.offer.label):''}${l.lotNo?' · lot '+esc(l.lotNo):''}${l.paidTotal!=null?' · payé '+eur(l.paidTotal):''} · acheté ${fd(l.date)}${l.opened ? ' · ouvert ' + fd(l.opened) : ''}${l.dlc ? ' · DLC ' + fd(l.dlc) : ''}</span></span><span class="v">${q(l.qty, ing.unit)}<small>${exp ? '<span class="chip r">périmé</span>' : eur(l.qty * (l.unitCost || 0))}</small></span></div>`;
 }
 function stPreps() {
   const ps = S.preps.filter(p => p.qty > 0);
@@ -88,7 +88,7 @@ function stPreps() {
 function stPurchases() {
   const ps = S.purchases.slice().sort((a, b) => b.date.localeCompare(a.date));
   return `<div class="btns" style="margin-bottom:12px"><button class="btn p" data-act="ticket">${ico('receipt')} Importer un ticket</button><button class="btn" data-act="buy">${ico('cart')} Saisir un achat</button></div>
-  <div class="list">${ps.map(p => `<div class="row"><span class="av">${ico('receipt')}</span><span class="t"><b>${esc(p.store)}</b><span>${fdl(p.date)} · ${p.lines.length ? p.lines.length + ' ligne(s)' : 'détail non saisi'}${p.key ? ' · ticket' : ''}</span></span><span class="v">${eur(p.total)}</span></div>`).join('')}</div>`;
+  <div class="list">${ps.map(p => `<div class="row"><span class="av">${ico('receipt')}</span><span class="t"><b>${esc(p.store)}</b><span>${fdl(p.date)} · ${p.lines.length ? p.lines.length + ' ligne(s)' : 'détail non saisi'}${p.key ? ' · ticket' : ''}${p.lines.some(l=>l.offer)?' · Promo −'+eur(p.lines.reduce((a,l)=>a+(l.offer?.discount||0),0)):''}</span></span><span class="v">${eur(p.total)}</span></div>`).join('')}</div>`;
 }
 function stCompare() {
   if (!S.ings.length) return '<div class="empty">Ajoute des produits pour comparer leurs prix.</div>';
@@ -120,10 +120,12 @@ ACT.pinStock=el=>{
  commit(tracked?'Fiche conservée au catalogue':'Produit suivi. Quantité inchangée.',()=>{i.inventoryPinned=!tracked;});
 };
 VIEWS.ing = () => {
+  const product=E.pinned(S,R.id);
+  if(product){ R.ref=product.id; R.id=product.ingId; }
   const i = E.ing(S, R.id); if (!i) return '<div class="empty">Introuvable.</div>';
   const refs = E.refsOf(S, i.id), st = E.stock(S, i.id), res = E.reserved(S, i.id), sel = E.ref(S, R.ref) || E.favRef(S, i.id);
   const ps = sel ? E.priceStats(sel) : null, lots = S.lots.filter(l => l.ingId === i.id && l.qty > 0);
-  const needs = E.allNeeds(S).ing[i.id] || 0, recs = S.recipes.filter(r => r.lines.some(l => l.type !== 'r' && l.id === i.id));
+  const needs = E.aggregateNeeds(S,E.allNeeds(S).ing)[i.id] || 0, recs = S.recipes.filter(r => r.lines.some(l => l.type !== 'r' && l.id === i.id));
   if (ps) afterRender.push(() => drawChart(sel));
   return `<div style="display:flex;align-items:center;gap:6px;margin-top:8px"><button class="ib" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button><span class="chip">${esc(i.cat)}</span>${i.perish ? '<span class="chip a">périssable · FEFO</span>' : '<span class="chip">FIFO</span>'}</div>
   <h1 style="font-size:clamp(30px,7vw,42px);margin:8px 0 14px">${esc(i.name)}</h1>

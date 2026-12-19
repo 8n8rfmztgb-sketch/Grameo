@@ -96,7 +96,7 @@ async function handleCode(code) {
   let p = null, status = 'err';
   try {
     const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 9000);
-    const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_fr,brands,quantity,product_quantity,product_quantity_unit,ingredients_text_fr,ingredients_text,allergens_tags,traces_tags`, { signal: ctl.signal });
+    const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=generic_name_fr,generic_name,product_name,product_name_fr,brands,quantity,product_quantity,product_quantity_unit,ingredients_text_fr,ingredients_text,allergens_tags,traces_tags`, { signal: ctl.signal });
     clearTimeout(to);
     if (res.status === 404) status = 'none'; else if (!res.ok) throw new Error('HTTP ' + res.status);
     else { const j = await res.json(); if (j && j.status === 1 && j.product) { p = j.product; status = 'ok'; } else status = 'none'; }
@@ -116,7 +116,7 @@ function offToRes(code, p) {
   if (size > 0) { if (u === 'g' || u === 'ml') unit = u; else if (u === 'kg') { size *= 1000; unit = 'g'; } else if (u === 'l') { size *= 1000; unit = 'ml'; } else if (u === 'cl') { size *= 10; unit = 'ml'; } }
   if (!unit) { const ps = p.quantity ? parseSize(String(p.quantity)) : null; if (ps) { size = ps.size; unit = ps.unit; } else size = null; }
   const map = t => [...new Set((t || []).map(x => OFF_ALG[x]).filter(Boolean))], al = map(p.allergens_tags);
-  return { name: String(p.product_name_fr || p.product_name || '').trim() || null, brand: String(p.brands || '').split(',')[0].trim() || null, size, unit: unit || 'g', price: null, kgShown: null, store: null, barcode: code, promo: null,
+  return { genericName:String(p.generic_name_fr||p.generic_name||"").trim(), name: String(p.product_name_fr || p.product_name || '').trim() || null, brand: String(p.brands || '').split(',')[0].trim() || null, size, unit: unit || 'g', price: null, kgShown: null, store: null, barcode: code, promo: null,
     composition: String(p.ingredients_text_fr || p.ingredients_text || '').trim() || null, allergens: al, traces: map(p.traces_tags).filter(a => !al.includes(a)), unsure: size ? [] : ['size'] };
 }
 ACT.bcCreate = el => {

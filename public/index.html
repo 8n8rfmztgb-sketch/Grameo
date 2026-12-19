@@ -198,11 +198,40 @@ const E = (() => {
   ];
 
   /* ---- accès ---- */
-  E.ing = (S, id) => S.ings.find(x => x.id === id) || virtualTint(id);
+  // La ligne garde son ingrédient d’origine. La clé de calcul isole la référence choisie.
+  E.productKey=refId=>'ref_'+refId;
+  E.pinned=(S,id)=>typeof id==='string'&&id.startsWith('ref_')&&!S.ings.some(i=>i.id===id)?E.ref(S,id.slice(4)):null;
+  E.baseId=(S,id)=>E.pinned(S,id)?.ingId||id;
+  E.lineKey=l=>l.refId&&l.type!=='r'?E.productKey(l.refId):l.id;
+  E.ing=(S,id)=>{
+    const r=E.pinned(S,id);
+    if(!r)return S.ings.find(x=>x.id===id)||virtualTint(id);
+    const i=S.ings.find(x=>x.id===r.ingId);
+    return i&&{...i,id,fav:r.id,name:[i.name,r.name,r.brand,r.store].filter(Boolean).filter((x,j,a)=>a.indexOf(x)===j).join(' · ')};
+  };
+  E.familyName=(label,hint='')=>{
+    for(const text of [label,hint]){
+      const n=E.norm(String(text||'').replace(/œ/gi,'oe'));
+      if(/^(?:pate a sucre|beurre (?:de (?!tourage\b)|d )|lait (?:de |d )|creme (?:de |d )|chocolat en poudre|sucre vanille|levure chimique|levure de boulanger|farine (?:de |d )(?!ble\b|froment\b)|chocolatine|pain |biscuit |gateau |arome |colorant )/.test(n))continue;
+      if(/^(?:la )?belle des pres (?:doux|beurre|demi sel)\b/.test(n))return 'Beurre';
+      if(/^(?:du |de la |le |la |les |l |bio )?oeufs?\b/.test(n))return 'Œufs';
+      for(const family of ['Beurre','Farine','Sucre','Chocolat','Crème','Lait','Vanille','Miel','Sel','Huile','Gélatine','Mascarpone','Cacao','Amandes','Noisettes','Pistaches','Fraises','Framboises','Citrons','Pommes','Poires','Bananes','Yaourt','Fécule','Cassonade']){
+        const root=E.norm(family).replace(/s$/,'');
+        if(new RegExp('^(?:(?:du|de la|le|la|les|l|bio) )?'+root+'s?(?: |$)').test(n))return family;
+      }
+    }
+    return '';
+  };
+  E.familyOf=i=>i.family||E.familyName(i.name)||i.name;
+  E.familyRefs=(S,i)=>i&&!i.ind&&!i.untracked?S.refs.filter(r=>{
+    if(r.archived||r.unit!==i.unit)return false;
+    const owner=E.ing(S,r.ingId);
+    return owner&&!owner.ind&&!owner.untracked&&owner.unit===i.unit&&E.norm(E.familyOf(owner))===E.norm(E.familyOf(i));
+  }):[];
   E.ref = (S, id) => S.refs.find(x => x.id === id);
   E.rec = (S, id) => S.recipes.find(x => x.id === id);
   E.proj = (S, id) => S.projects.find(x => x.id === id);
-  E.refsOf = (S, ingId) => S.refs.filter(r => r.ingId === ingId && !r.archived);
+  E.refsOf = (S, ingId) => E.pinned(S,ingId)?[E.pinned(S,ingId)].filter(r=>!r.archived):S.refs.filter(r => r.ingId === ingId && !r.archived);
 
   /* ---- prix ---- */
   E.lastPrice = ref => ref && ref.prices.length ? ref.prices[ref.prices.length - 1] : null;
@@ -230,7 +259,10 @@ const E = (() => {
   /* ---- lots & stock ---- */
   // un lot n'est utilisable qu'à partir de sa date d'entrée et jusqu'à sa date limite
   E.usable = (lot, today = E.today()) => lot.qty > 1e-9 && (!lot.date || lot.date <= today) && !(lot.dlc && lot.dlc < today);
-  E.lotsOf = (S, ingId, today) => S.lots.filter(l => l.ingId === ingId && E.usable(l, today));
+  E.lotsOf = (S, ingId, today) => {
+    const r=E.pinned(S,ingId);
+    return S.lots.filter(l=>l.ingId===(r?.ingId||ingId)&&(!r||l.refId===r.id)&&E.usable(l,today));
+  };
   // Un ingrédient d'une fiche n'est pas une entrée en stock.
   E.stockIndex = S => {
     const history=new Set(), expired=new Set(), tracked=new Set(), internal=new Set(), regular=new Set();
@@ -264,11 +296,17 @@ const E = (() => {
   E.stockValue = (S, today) => S.lots.filter(l => E.usable(l, today) && Number.isFinite(l.unitCost)).reduce((a, l) => a + l.qty * l.unitCost, 0);
   E.orderLots = (S, ingId, today) => {
     const ing = E.ing(S, ingId), ls = E.lotsOf(S, ingId, today).slice();
-    if (ing && ing.perish) ls.sort((a, b) => (a.dlc || '9999').localeCompare(b.dlc || '9999') || a.date.localeCompare(b.date));
+    if (ls.some(l=>l.dlc) || ing?.perish) ls.sort((a, b) => (a.dlc || '9999').localeCompare(b.dlc || '9999') || a.date.localeCompare(b.date));
     else ls.sort((a, b) => a.date.localeCompare(b.date) || (a.n || 0) - (b.n || 0));
     return ls;
   };
   E.move = (S, m) => { const x = Object.assign({ id: E.uid('m'), date: E.today(), at: new Date().toISOString() }, m); S.moves.push(x); return x; };
+  E.checkExpiry=(dlc,date)=>{
+    if(!dlc)return;
+    const d=new Date(dlc+'T00:00:00Z');
+    if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==dlc)throw Error('Date limite invalide.');
+    if(date&&dlc<date)throw Error('La date limite précède la date d’achat. Vérifie le lot.');
+  };
   E.addLot = (S, { ingId, refId, qty, unitCost, date, dlc, loc, purchaseId, note, lotNo }) => {
     const lot = { id: E.uid('l'), n: S.lots.length, ingId, refId, qty: +qty, init: +qty, unitCost: unitCost == null || !Number.isFinite(+unitCost) ? null : +unitCost, date: date || E.today(), dlc: dlc || '', loc: loc || 'Placard', purchaseId: purchaseId || '', opened: '', lotNo: lotNo || '', note: note || '' };
     S.lots.push(lot); return lot;
@@ -284,32 +322,139 @@ const E = (() => {
       if (rest <= 1e-9) break;
       const t = Math.min(l.qty, rest); l.qty -= t; rest -= t;
       if (!Number.isFinite(l.unitCost)) unknown = true; else cost += t * l.unitCost;
-      const al = E.lotAlg(S, l); taken.push({ ingId, lotId: l.id, qty: t, lotNo: l.lotNo || '', refId: l.refId || '', alg: al.alg, algDoc: al.doc });
+      const al = E.lotAlg(S, l); taken.push({ ingId:l.ingId, lotId: l.id, qty: t, lotNo: l.lotNo || '', refId: l.refId || '', alg: al.alg, algDoc: al.doc });
     }
     const used = qty - rest;
-    if (used > 0) E.move(S, { type: meta.type || 'conso', ingId, qty: -used, taken, unknown, cost, projectId: meta.projectId || '', prodId: meta.prodId || '', note: meta.note || '', date: meta.date });
+    if (used > 0) E.move(S, { type: meta.type || 'conso', ingId:E.baseId(S,ingId), qty: -used, taken, unknown, cost, projectId: meta.projectId || '', prodId: meta.prodId || '', note: meta.note || '', date: meta.date });
     return { taken, cost, short: rest > 1e-9 ? rest : 0, unknown };
   };
   E.transfer = (S, lotId, loc) => { const l = S.lots.find(x => x.id === lotId); const from = l.loc; l.loc = loc; E.move(S, { type: 'transfert', ingId: l.ingId, qty: 0, note: from + ' → ' + loc }); };
-  E.correct = (S, ingId, target, reason = 'correction inventaire') => {
+  E.correct = (S, ingId, target, reason = 'correction inventaire',dlc='') => {
     const cur = E.stock(S, ingId), d = target - cur;
     if (Math.abs(d) < 1e-9) return 0;
     if (d < 0) E.consume(S, ingId, -d, { type: reason === 'perte' ? 'perte' : 'correction', note: reason });
-    else { E.addLot(S, { ingId, refId: (E.favRef(S, ingId) || {}).id, qty: d, unitCost: E.ingUnitPrice(S, ingId), note: reason }); E.move(S, { type: 'correction', ingId, qty: d, note: reason }); }
+    else { E.checkExpiry(dlc,E.today());const ref=E.favRef(S,ingId);E.addLot(S, { ingId:E.baseId(S,ingId), refId: ref?.id,dlc,qty: d, unitCost: E.ingUnitPrice(S, ingId), note: reason }); E.move(S, { type: 'correction', ingId, qty: d, note: reason }); }
     return d;
   };
 
   /* ---- achats ---- */
   E.buy = (S, refId, { packs = 1, total, date, store, dlc, loc, purchaseId, kind = 'payé', received, lotNo, bulk=false } = {}) => {
     const ref = E.ref(S, refId); if (!ref) throw new Error('Référence inconnue');
+    E.checkExpiry(dlc,date||E.today());
     const recv = received ?? packs;
     if((bulk ? !(Number.isFinite(packs)&&packs>0&&recv===packs) : !Number.isSafeInteger(packs)||packs<1||!Number.isSafeInteger(recv)||recv<packs)||!Number.isFinite(total)||total<0||!Number.isFinite(ref.size)||ref.size<=0||ref.unit!==E.ing(S,ref.ingId)?.unit) throw Error('Vérifie les paquets, le total et l’unité du produit.'); // ex. 2 achetés + 1 offert => packs 2, received 3
     const qty = recv * ref.size, unitCost = total / qty;
-    E.recordPrice(S, refId, total / recv, kind, { date, store, src: purchaseId ? 'ticket' : 'achat' }).normalPrice = total / packs;
+    const paid=E.recordPrice(S, refId, total / recv, kind, { date, store, src: purchaseId ? 'ticket' : 'achat' });paid.normalPrice=total/packs;
     const lot = E.addLot(S, { ingId: ref.ingId, refId, qty, unitCost, date, dlc, loc, purchaseId, lotNo });
+    paid.lotId=lot.id;lot.packs=packs;lot.received=recv;lot.paidTotal=total;
     E.move(S, { type: 'achat', ingId: ref.ingId, qty, cost: total, note: ref.name, date: date || E.today(), lotId: lot.id });
-    if(S.shop)delete S.shop[ref.ingId];
+    if(S.shop){delete S.shop[ref.ingId];delete S.shop[E.productKey(ref.id)];}
     return lot;
+  };
+  // Offres exprimées en centimes. Une remise ne modifie jamais le tarif habituel.
+  E.offerQuote=(price,packs,deal)=>{
+    const gross=Math.round(price*100);
+    if(!Number.isFinite(price)||price<=0||Math.abs(price*100-gross)>1e-6||!Number.isSafeInteger(gross*packs)||!Number.isSafeInteger(packs)||packs<1)throw Error('Indique le prix habituel par paquet et la quantité.');
+    const count=deal.kind==='pair'?Math.floor(packs/2):deal.count;
+    if(!Number.isSafeInteger(count)||count<1||count>packs)throw Error('Vérifie le nombre de paquets remisés. Pour une paire, indique au moins deux paquets.');
+    const rate=deal.kind==='pair'?60:deal.rate;
+    if(deal.kind!=='amount'&&(!Number.isFinite(rate)||rate<=0||rate>100))throw Error('Remise attendue entre 0 et 100 %.');
+    const discount=deal.kind==='amount'?Math.round(deal.amount*100):Math.round(gross*rate/100+1e-9)*count;
+    if(!Number.isSafeInteger(discount)||discount<=0||discount>gross*count)throw Error('Vérifie la remise sur le ticket.');
+    return {normal:price,packs,count,discount:discount/100,net:(gross*count-discount)/100,total:(gross*packs-discount)/100,
+      label:deal.kind==='amount'?'-'+(discount/100).toFixed(2).replace('.',',')+' €':'−'+rate+' %'};
+  };
+  E.offerBuy=(S,refId,o)=>{
+    const r=E.ref(S,refId),p={id:E.uid('p'),date:o.date||E.today(),store:o.store||r?.store||'',key:'',lines:[],total:0};
+    if(!r||r.archived)throw Error('Choisis le produit.');
+    if(!Number.isSafeInteger(o.free??0)||(o.free??0)<0)throw Error('Nombre de paquets offerts invalide.');
+    const lines=[];
+    function append(ref,qty,total,meta,offer=null){
+      if(!qty)return;
+      if(!ref||ref.archived||!(ref.size>0)||ref.unit!==E.ing(S,ref.ingId)?.unit||!Number.isSafeInteger(qty)||qty<1||!Number.isFinite(total)||total<0)throw Error('Vérifie la référence, la quantité et le prix.');
+      E.checkExpiry(meta.dlc,p.date);
+      lines.push({refId:ref.id,packs:qty,received:qty+(meta.free||0),total,dlc:meta.dlc||'',lotNo:meta.lotNo||'',offer});
+    }
+    const deal=o.deal;
+    if(!deal)append(r,o.packs,o.total,o);
+    else{
+      if(o.free)throw Error('Enregistre les paquets offerts séparément de la remise.');
+      if(deal.kind==='mixed'){
+        const other=E.ref(S,deal.refId);
+        if(!other||other.id===refId||o.packs!==1)throw Error('Choisis une autre référence et un seul premier paquet.');
+        if(!Number.isFinite(o.price)||o.price<0||Math.abs(o.price*100-Math.round(o.price*100))>1e-6)throw Error('Indique le prix du premier paquet.');
+        const offer=E.offerQuote(deal.price,1,{kind:'percent',rate:60,count:1});
+        append(r,1,o.price,o);append(other,1,offer.net,deal,offer);
+      }else{
+        const offer=E.offerQuote(o.price,o.packs,deal);
+        append(r,o.packs-offer.count,E.r2((o.packs-offer.count)*o.price),o);
+        append(r,offer.count,offer.net,o,offer);
+      }
+    }
+    for(const line of lines){
+      const lot=E.buy(S,line.refId,{...line,date:p.date,store:p.store,loc:o.loc,purchaseId:p.id});
+      const paid=E.lastPrice(E.ref(S,line.refId));paid.src='achat';
+      if(line.offer){lot.offer=line.offer;paid.normalPrice=line.offer.normal;paid.offer=line.offer.label;}
+      line.lotId=lot.id;p.lines.push(line);p.total=E.r2(p.total+line.total);
+    }
+    S.purchases.push(p);return p;
+  };
+  E.offerInfo=(S,l)=>{
+    const ref=E.ref(S,l.refId),packs=l.received??(ref?Math.round(l.init/ref.size):0);
+    if(!ref||!Number.isFinite(l.unitCost)||!Number.isSafeInteger(packs)||packs<1||Math.abs(l.init-ref.size*packs)>1e-6||l.packs&&l.packs!==packs)
+      throw Error('Vérifie le format et le coût de ce lot. Les paquets offerts ou le vrac se corrigent avec « Corriger le coût ».');
+    const old=E.r2(l.paidTotal??l.init*l.unitCost);
+    // Les anciennes versions ne reliaient pas toujours l’achat à son lot.
+    const candidates=S.purchases.flatMap(p=>(p.lines||[]).map(line=>({p,line}))).filter(({p,line})=>
+      line.lotId?line.lotId===l.id:(!l.purchaseId||l.purchaseId===p.id)&&p.date===l.date&&line.refId===l.refId&&
+      (line.received??line.packs)===packs&&Math.abs(line.total-old)<.005);
+    const exact=candidates.filter(x=>x.line.lotId===l.id);
+    const unique=candidates.length===1&&(l.purchaseId||S.lots.filter(x=>x.date===l.date&&x.refId===l.refId&&x.init===l.init&&Math.abs(x.unitCost-l.unitCost)<1e-9).length===1);
+    const link=exact[0]||(unique?candidates[0]:null);
+    const historical=ref.prices.filter(x=>!x.lotId&&x.kind==='payé'&&x.date===l.date&&Math.abs(x.price*packs-old)<.005);
+    const paid=ref.prices.find(x=>x.lotId===l.id)||(link&&historical.length===1&&S.lots.filter(x=>x.refId===l.refId&&x.date===l.date).length===1?historical[0]:null);
+    return {ref,packs,old,link,paid,normal:l.offer?.normal??paid?.normalPrice??E.r2(old/packs)};
+  };
+  E.correctOffer=(S,id,price,deal)=>{
+    const l=S.lots.find(x=>x.id===id);if(!l)throw Error('Lot introuvable.');
+    const {ref,packs,old,link,paid}=E.offerInfo(S,l);
+    const offer=deal?E.offerQuote(price,packs,deal):null;
+    if(!offer&&!l.offer)throw Error('Ce lot ne comporte pas de remise.');
+    const count=offer?.count||packs,full=packs-count,qty=count*ref.size;
+    const net=offer?offer.net:E.r2(l.offer.normal*packs),total=offer?offer.total:net;
+    if(full&&qty>l.qty+1e-8)throw Error('La quantité remisée dépasse le stock restant. Vérifie les paquets déjà utilisés.');
+    if(full&&l.offer)throw Error('Retire d’abord la remise existante avant de séparer ce lot.');
+    const delta=E.r2(total-old);
+    if(link&&link.p.total+delta<-.001)throw Error('Le nouveau total est incohérent avec le ticket.');
+    let target=l;
+    if(full){
+      // Les utilisations antérieures restent rattachées à la partie au prix normal.
+      target={...l,id:E.uid('l'),n:S.lots.length,init:qty,qty,opened:'',packs:count,received:count,splitFrom:l.id};
+      l.qty=Math.max(0,l.qty-qty);l.init-=qty;l.received=l.packs=full;l.paidTotal=E.r2(price*full);
+      S.lots.push(target);E.setLotCost(S,l.id,price/ref.size);
+      if(paid){paid.lotId=l.id;paid.price=price;paid.normalPrice=price;}
+    }
+    target.offer=offer;target.paidTotal=net;
+    E.setLotCost(S,target.id,net/qty);
+    if(link){
+      const {p,line}=link;p.total=E.r2(p.total+delta);
+      if(full){Object.assign(line,{packs:full,received:full,lotId:l.id,total:l.paidTotal});p.lines.push({...line,packs:count,received:count,lotId:target.id,total:net,offer});}
+      else Object.assign(line,{lotId:l.id,total:net,offer});
+      target.purchaseId=l.purchaseId=p.id;
+      if(p.key)p.key=E.ticketKey(p);
+    }
+    const entry={date:l.date,price:net/count,normalPrice:offer?.normal??net/count,lotId:target.id,offer:offer?.label||'',kind:'payé',store:ref.store,src:'correction promo'};
+    if(paid&&!full)Object.assign(paid,entry);
+    else{
+      const k=ref.prices.findIndex(x=>x.date>l.date);
+      ref.prices.splice(k<0?ref.prices.length:k,0,entry);
+    }
+    for(const m of S.moves)if(m.taken?.some(t=>t.lotId===l.id)){
+      const ls=m.taken.map(t=>S.lots.find(x=>x.id===t.lotId));
+      if(ls.every(x=>Number.isFinite(x?.unitCost)))m.cost=m.taken.reduce((v,t,k)=>v+t.qty*ls[k].unitCost,0);
+    }
+    E.move(S,{type:'correction promo',ingId:l.ingId,qty:0,lotId:target.id,cost:delta,note:(offer?'Promo '+offer.label:'Promo retirée')+' · '+count+' paquet(s) · '+old+' € → '+total+' €'});
+    return target;
   };
   E.ticketKey = t => [String(t.store || '').toLowerCase().trim(), t.date, (+t.total).toFixed(2)].join('|');
   E.ticketDuplicate = (S, t) => {
@@ -321,11 +466,12 @@ const E = (() => {
   };
   E.importPurchase = (S, t) => {
     const dup=E.ticketDuplicate(S,t); if (dup==='identique'||(dup && !t.confirmDistinct)) throw new Error('Ticket déjà importé');
+    for(const l of t.lines)if(l.refId)E.checkExpiry(l.dlc,t.date||E.today());
     const p = { id: E.uid('p'), date: t.date, store: t.store, photoHash:t.photoHash||'', total: +t.total, key: t.fromTicket ? E.ticketKey(t) : '', lines: [] };
     for (const ln of t.lines) {
       if (!ln.refId) continue;
-      E.buy(S, ln.refId, { packs: ln.packs, received: ln.received, total: ln.total, date: t.date, store: t.store, purchaseId: p.id, dlc: ln.dlc, lotNo: ln.lotNo });
-      p.lines.push({ refId: ln.refId, packs: ln.packs, received:ln.received??ln.packs, total: ln.total });
+      const lot=E.buy(S, ln.refId, { packs: ln.packs, received: ln.received, total: ln.total, date: t.date, store: t.store, purchaseId: p.id, dlc: ln.dlc, lotNo: ln.lotNo });
+      p.lines.push({ lotId:lot.id,refId: ln.refId, packs: ln.packs, received:ln.received??ln.packs, dlc:ln.dlc||'',lotNo:ln.lotNo||'',total: ln.total });
     }
     S.purchases.push(p); return p;
   };
@@ -385,8 +531,82 @@ const E = (() => {
     if(!(Number.isFinite(qty)&&qty>1e-9&&Number.isFinite(ml)&&Number.isFinite(cost)))throw Error('Vérifie le réglage du flacon.');
     return {drops,qty,ml,cost:known?cost:null,remaining,estimate,lots};
   };
+  // D'abord les besoins normaux de toutes les recettes. Seul le solde
+  // des lots peut servir de complément, après les réservations.
+  E.fillPlan=(S,f)=>{
+    const sim={...S,lots:S.lots.map(l=>({...l})),moves:[]},rows=[],fills=f.parts.map(()=>[]);
+    const plans=f.per.map((n,k)=>{
+      const actual={};
+      for(const [id,v] of Object.entries(n.ing)){
+        const measured=f.actual?.[id];
+        const qty=measured!=null&&v>0?f.splits?.[id]?.[k]??measured*v/f.n.ing[id]:v;
+        actual[id]=qty;
+        const ing=E.ing(S,id);
+        if(!ing||ing.ind||ing.untracked||!(qty>0))continue;
+        const use=E.consume(sim,id,qty);
+        if(use.short>1e-9)rows.push({id,k,qty,primary:qty-use.short,primaryCost:use.unknown?null:use.cost,left:use.short,chosen:[],options:[]});
+      }
+      return actual;
+    });
+    if(!rows.length)return {rows,fills,plans,stale:!!f.fills?.length};
+    const reserved=E.activeProjects(S).filter(p=>E.RESERVING.includes(p.status)).map(p=>({...p,
+      items:p.items.filter(it=>!f.parts.some(x=>x.projectId===p.id&&x.itemId===it.id))}));
+    for(const n of Object.values(E.simulate(sim,reserved).per)){
+      for(const t of n.taken)if(t.lotId){
+        const l=sim.lots.find(x=>x.id===t.lotId);if(l)l.qty=Math.max(0,l.qty-t.qty);
+      }
+    }
+    const candidates=row=>{
+      const list=[];
+      for(const r of E.familyRefs(S,E.ing(S,E.baseId(S,row.id)))){
+        const to=E.productKey(r.id);
+        if(row.id===to||row.id===r.ingId)continue;
+        const available=E.stock(sim,to),qty=Math.min(row.left,available);
+        if(!(qty>1e-9))continue;
+        const tmp={...sim,lots:E.orderLots(sim,to).map(l=>({...l})),moves:[]};
+        const c=E.consume(tmp,to,qty);
+        const lots=c.taken.map(t=>({...t,dlc:sim.lots.find(l=>l.id===t.lotId)?.dlc||''}));
+        const cost=c.unknown?null:c.cost;
+        const token=JSON.stringify([row.k,row.id,row.qty,row.primary,to,r.name,r.brand,r.store,qty,cost,lots]);
+        list.push({to,qty,cost,lots,token,available,from:row.id,k:row.k});
+      }
+      return list;
+    };
+    for(const pick of f.fills||[]){
+      const row=rows.find(x=>x.id===pick.from&&x.k===pick.k);
+      const option=row&&candidates(row).find(x=>x.token===pick.token);
+      if(!option)return {rows,fills,plans,stale:true};
+      E.consume(sim,option.to,option.qty);
+      row.left=Math.max(0,row.left-option.qty);row.chosen.push(option);fills[row.k].push(option);
+    }
+    for(const row of rows)if(row.left>1e-9)row.options=candidates(row);
+    return {rows,fills,plans,stale:false};
+  };
+  function withFills(S,n,actual,picks){
+    if(!picks?.length)return;
+    const free=new Map(S.lots.map(l=>[l.id,l.qty]));
+    n.fills=[];
+    for(const pick of picks){
+      const {from,to,qty,lots}=pick,r=E.pinned(S,to);
+      if(!(from in n.ing)||!r||from===to||from===r.ingId||!Number.isFinite(qty)||qty<=0||
+        !E.familyRefs(S,E.ing(S,E.baseId(S,from))).some(x=>x.id===r.id))throw Error('Complément incompatible.');
+      const left=(actual[from]??n.ing[from])-qty;
+      if(left< -1e-9)throw Error('Complément trop important.');
+      actual[from]=Math.max(0,left);
+      let sum=0;
+      for(const t of lots){
+        const l=S.lots.find(x=>x.id===t.lotId);
+        if(!l||l.refId!==r.id||l.ingId!==r.ingId||!E.usable(l)||!Number.isFinite(t.qty)||t.qty<=0||free.get(l.id)+1e-9<t.qty)
+          throw Error('Lot du complément modifié. Revois les pesées.');
+        free.set(l.id,free.get(l.id)-t.qty);sum+=t.qty;
+      }
+      if(Math.abs(sum-qty)>1e-9)throw Error('Quantité du complément invalide.');
+      n.fills.push({from,to,qty,lots});
+    }
+  }
   function withDoses(S,n,opt){
     const actual={...opt.actual}; n.doses={};
+    withFills(S,n,actual,opt.fills);
     for(const id in n.ing)if(E.ing(S,id)?.ind&&n.ing[id]===0){
       const d=opt.doses?.[id];
       if(d!=null){const v=E.dose(S,id,d);n.doses[id]=v;actual[id]=v.qty;}
@@ -414,8 +634,15 @@ const E = (() => {
           if (!(ey > 0)) { out.errors.push('Rendement manquant : ' + sub.name); continue; }
           E.expand(S, ln.id, need / ey, out, opt, stack.concat(recipeId));
         }
-      } else out.ing[ln.id] = (out.ing[ln.id] || 0) + q;
+       } else {
+        const key=E.lineKey(ln),ref=ln.refId&&E.ref(S,ln.refId);
+        if(ln.refId&&(!ref||ref.archived||ref.ingId!==ln.id||ref.unit!==E.ing(S,ln.id)?.unit)){
+          out.errors.push('Produit à sélectionner de nouveau dans '+r.name);continue;
+        }
+        out.ing[key]=(out.ing[key]||0)+q;
+      }
     }
+    if(!stack.length)out.ing=Object.fromEntries(Object.entries(out.ing).sort(([a],[b])=>Number(!!E.pinned(S,b))-Number(!!E.pinned(S,a))));
     return stack.length || opt.raw ? out : E.colorize(S,out);
   };
   E.wouldCycle = (S, recipeId, subId) => { if (recipeId === subId) return true; const s = E.rec(S, subId); return !!s && s.lines.some(l => l.type === 'r' && E.wouldCycle(S, recipeId, l.id)); };
@@ -493,7 +720,12 @@ const E = (() => {
     for (const x of p.extras || []) if (!x.done) out.ing[x.ingId] = (out.ing[x.ingId] || 0) + x.qty;
     return out;
   };
-  E.reservations=(S,exceptId)=>E.simulate(S,E.activeProjects(S).filter(p=>E.RESERVING.includes(p.status)&&p.id!==exceptId)).ing;
+  E.aggregateNeeds=(S,needs)=>{
+    const out={...needs};
+    for(const [id,v] of Object.entries(needs)){const r=E.pinned(S,id);if(r)out[r.ingId]=(out[r.ingId]||0)+v;}
+    return out;
+  };
+  E.reservations=(S,exceptId)=>E.aggregateNeeds(S,E.simulate(S,E.activeProjects(S).filter(p=>E.RESERVING.includes(p.status)&&p.id!==exceptId)).ing);
   E.reserved=(S,ingId,exceptId)=>E.reservations(S,exceptId)[ingId]||0;
   E.activeProjects = S => S.projects.filter(p => E.ACTIVE.includes(p.status)).sort((a, b) => a.date.localeCompare(b.date));
   /* simulation commune aux besoins, aux courses et aux coûts : préparation par préparation, à sa date réelle */
@@ -524,7 +756,7 @@ const E = (() => {
   E.buyList = S => {
     const rows=E.shopping(S);
     for(const [id,x] of Object.entries(S.shop||{})){
-      if(!x?.manual || !E.ing(S,id) || rows.some(r=>r.ingId===id && r.missing>0))continue;
+      if(!x?.manual || !E.ing(S,id) || rows.some(r=>(r.ingId===id || (x.refId&&r.ref?.id===x.refId)) && r.missing>0))continue;
       const ref=E.ref(S,x.refId)||E.favRef(S,id),price=E.lastPrice(ref);
       const add={ingId:id,ref,manual:true,stock:E.stock(S,id),missing:ref?.size||1,packs:1,spend:price?(price.normalPrice??price.price):null};
       const found=rows.find(r=>r.ingId===id);
@@ -573,14 +805,23 @@ const E = (() => {
   /* ---- production : contrôle, fabrication stricte ou provisoire, régularisation ---- */
   E.checkBatch = (S, n, actual = {}) => {
     const short = [], unknown = [], invalid = [], prep = [], prepUnknown = [];
+    const allocated=new Map();
     for (const [id, v] of Object.entries(n.ing)) {
       const need = actual[id] ?? v;
       if (!Number.isFinite(need) || need < 0) { invalid.push(id); continue; }
       if (E.untracked(S, id)) continue;
       if(!need && E.ing(S,id)?.ind && !E.stock(S,id))short.push({ingId:id,need:1,avail:0,missing:1});
       let left = need;
-      for (const lot of E.orderLots(S, id)) { if (left <= 1e-9) break; if (!Number.isFinite(lot.unitCost)) { if (!unknown.includes(id)) unknown.push(id); } left -= lot.qty; }
+      for (const lot of E.orderLots(S, id)) { if (left <= 1e-9) break; const free=lot.qty-(allocated.get(lot.id)||0);if(free<=1e-9)continue;
+        if(!Number.isFinite(lot.unitCost)&&!unknown.includes(id))unknown.push(id);
+        const used=Math.min(free,left);allocated.set(lot.id,(allocated.get(lot.id)||0)+used);left-=used; }
       if (left > 1e-9) short.push({ ingId: id, need, avail: need - left, missing: left });
+    }
+    for(const pick of n.fills||[])for(const t of pick.lots){
+      const l=S.lots.find(x=>x.id===t.lotId),used=(allocated.get(t.lotId)||0)+t.qty;
+      if(!l||used>l.qty+1e-9)invalid.push(pick.to);
+      else if(!Number.isFinite(l.unitCost)&&!unknown.includes(pick.to))unknown.push(pick.to);
+      allocated.set(t.lotId,used);
     }
     const av = E.prepAvail(S);
     for (const [id, v] of Object.entries(n.preps)) { if (v > (av[id] || 0) + 1e-9) prep.push({ recipeId: id, missing: v - (av[id] || 0) }); else if (E.prepCostInStock(S, id, E.today(), v) == null) prepUnknown.push(id); }
@@ -606,6 +847,15 @@ const E = (() => {
         continue;
       }
       const c = E.consume(S, id, actual[id] ?? n.ing[id], { projectId: prod.projectId, prodId: prod.id, note: prod.label }); prod.taken.push(...c.taken); if (c.short) prod.pending.push({ kind: 'ing', id, qty: c.short }); }
+    if(n.fills?.length){
+      prod.fills=n.fills.map(({from,to,qty})=>({from,to,qty}));
+      for(const x of n.fills)for(const t of x.lots){
+        const l=S.lots.find(v=>v.id===t.lotId);
+        const c=E.consume({...S,lots:[l]},x.to,t.qty,{prodId:prod.id,projectId:prod.projectId,note:'Complément · '+prod.label});
+        if(c.short)throw Error('Stock du complément insuffisant.');
+        prod.taken.push(...c.taken);
+      }
+    }
     E.refreshProd(S, prod);
   }
   E.completeDose=(S,p,id,drops)=>{
@@ -714,7 +964,11 @@ const E = (() => {
     }
     return { res, unknown };
   };
-  E.recipeAllergens = (S, recipeId) => E.allergensOf(S, Object.keys(E.expand(S, recipeId, 1).ing));
+  E.recipeAllergens = (S, recipeId) => {
+    const n=E.expand(S,recipeId,1),a=E.allergensOf(S,Object.keys(n.ing));
+    if(n.errors.length)a.unknown.push('recette');
+    return a;
+  };
   E.projectAllergens = (S, p) => {
     const ids = new Set(); for (const it of p.items) Object.keys(E.itemNeeds(S, p, it, {}, 1).ing).forEach(x => ids.add(x));
     (p.extras || []).forEach(x => ids.add(x.ingId));
@@ -1718,7 +1972,7 @@ function stPlaces() {
 }
 function lotRow(l) {
   const ing = E.ing(S, l.ingId), ref = E.ref(S, l.refId), exp = l.dlc && l.dlc < E.today();
-  return `<div class="row" data-act="lot" data-id="${l.id}"><span class="t"><b>${esc(ing.name)}</b><span>${esc(ref ? ref.name : 'Lot')} · acheté ${fd(l.date)}${l.opened ? ' · ouvert ' + fd(l.opened) : ''}${l.dlc ? ' · DLC ' + fd(l.dlc) : ''}</span></span><span class="v">${q(l.qty, ing.unit)}<small>${exp ? '<span class="chip r">périmé</span>' : eur(l.qty * (l.unitCost || 0))}</small></span></div>`;
+  return `<div class="row" data-act="lot" data-id="${l.id}"><span class="t"><b>${esc(ing.name)}</b><span>${esc(ref ? ref.name : 'Lot')}${l.offer?' · Promo '+esc(l.offer.label):''}${l.lotNo?' · lot '+esc(l.lotNo):''}${l.paidTotal!=null?' · payé '+eur(l.paidTotal):''} · acheté ${fd(l.date)}${l.opened ? ' · ouvert ' + fd(l.opened) : ''}${l.dlc ? ' · DLC ' + fd(l.dlc) : ''}</span></span><span class="v">${q(l.qty, ing.unit)}<small>${exp ? '<span class="chip r">périmé</span>' : eur(l.qty * (l.unitCost || 0))}</small></span></div>`;
 }
 function stPreps() {
   const ps = S.preps.filter(p => p.qty > 0);
@@ -1729,7 +1983,7 @@ function stPreps() {
 function stPurchases() {
   const ps = S.purchases.slice().sort((a, b) => b.date.localeCompare(a.date));
   return `<div class="btns" style="margin-bottom:12px"><button class="btn p" data-act="ticket">${ico('receipt')} Importer un ticket</button><button class="btn" data-act="buy">${ico('cart')} Saisir un achat</button></div>
-  <div class="list">${ps.map(p => `<div class="row"><span class="av">${ico('receipt')}</span><span class="t"><b>${esc(p.store)}</b><span>${fdl(p.date)} · ${p.lines.length ? p.lines.length + ' ligne(s)' : 'détail non saisi'}${p.key ? ' · ticket' : ''}</span></span><span class="v">${eur(p.total)}</span></div>`).join('')}</div>`;
+  <div class="list">${ps.map(p => `<div class="row"><span class="av">${ico('receipt')}</span><span class="t"><b>${esc(p.store)}</b><span>${fdl(p.date)} · ${p.lines.length ? p.lines.length + ' ligne(s)' : 'détail non saisi'}${p.key ? ' · ticket' : ''}${p.lines.some(l=>l.offer)?' · Promo −'+eur(p.lines.reduce((a,l)=>a+(l.offer?.discount||0),0)):''}</span></span><span class="v">${eur(p.total)}</span></div>`).join('')}</div>`;
 }
 function stCompare() {
   if (!S.ings.length) return '<div class="empty">Ajoute des produits pour comparer leurs prix.</div>';
@@ -1761,10 +2015,12 @@ ACT.pinStock=el=>{
  commit(tracked?'Fiche conservée au catalogue':'Produit suivi. Quantité inchangée.',()=>{i.inventoryPinned=!tracked;});
 };
 VIEWS.ing = () => {
+  const product=E.pinned(S,R.id);
+  if(product){ R.ref=product.id; R.id=product.ingId; }
   const i = E.ing(S, R.id); if (!i) return '<div class="empty">Introuvable.</div>';
   const refs = E.refsOf(S, i.id), st = E.stock(S, i.id), res = E.reserved(S, i.id), sel = E.ref(S, R.ref) || E.favRef(S, i.id);
   const ps = sel ? E.priceStats(sel) : null, lots = S.lots.filter(l => l.ingId === i.id && l.qty > 0);
-  const needs = E.allNeeds(S).ing[i.id] || 0, recs = S.recipes.filter(r => r.lines.some(l => l.type !== 'r' && l.id === i.id));
+  const needs = E.aggregateNeeds(S,E.allNeeds(S).ing)[i.id] || 0, recs = S.recipes.filter(r => r.lines.some(l => l.type !== 'r' && l.id === i.id));
   if (ps) afterRender.push(() => drawChart(sel));
   return `<div style="display:flex;align-items:center;gap:6px;margin-top:8px"><button class="ib" data-act="back" aria-label="Retour">${ico('back', 2.2)}</button><span class="chip">${esc(i.cat)}</span>${i.perish ? '<span class="chip a">périssable · FEFO</span>' : '<span class="chip">FIFO</span>'}</div>
   <h1 style="font-size:clamp(30px,7vw,42px);margin:8px 0 14px">${esc(i.name)}</h1>
@@ -1973,6 +2229,7 @@ VIEWS.assistant = () => {
 function actCard(m) {
   const a = m.act;
   return `<div class="act"><span class="chip ${a.status === 'fait' ? 'g' : a.status === 'annulé' ? 'r' : 'a'}">${a.status === 'fait' ? 'Appliqué' : a.status === 'annulé' ? 'Annulé' : 'À confirmer'}</span><b style="margin-top:6px">${esc(a.title)}</b><span class="sm muted">${esc(a.detail || '')}</span>
+  ${a.status==='attente'&&['buy','set'].includes(a.kind)?`<label class="f">Date limite du nouveau lot (facultatif)<input class="i" type="date" id="actExpiry_${esc(a.id)}"></label>`:''}
   ${a.status === 'attente' ? `<div class="btns" style="margin-top:10px">${(a.choices || [['ok', 'Confirmer']]).map(([k, l]) => `<button class="btn ${k === 'no' ? '' : 'p'}" style="min-height:40px" data-act="actDo" data-id="${a.id}" data-k="${k}">${esc(l)}</button>`).join('')}<button class="btn" style="min-height:40px" data-act="actDo" data-id="${a.id}" data-k="no">Annuler</button></div>` : ''}</div>`;
 }
 function pushAct(act) { act.id = E.uid('a'); act.status = 'attente'; S.chat.push({ role: 'act', act }); }
@@ -2014,7 +2271,7 @@ function localAssistant(t) {
   if (/assez de/.test(n) && (m = n.match(/assez de (.+?) pour (.+)/))) {
     const ing = findI(m[1]); const r = S.recipes.map(x => ({ x, s: E.match(m[2].replace(/^(deux|2) /, ''), x.name) })).filter(x => x.s).sort((a, b) => b.s - a.s)[0];
     if (!ing || !r) return 'Je n’ai pas reconnu l’ingrédient ou la recette.'; const mult = /deux|2/.test(m[2]) ? 2 : 1;
-    const need = (E.expand(S, r.x.id, mult).ing[ing.id] || 0), av = E.stock(S, ing.id) - E.reserved(S, ing.id);
+    const need = (E.aggregateNeeds(S,E.expand(S, r.x.id, mult).ing)[ing.id] || 0), av = E.stock(S, ing.id) - E.reserved(S, ing.id);
     return `${r.x.name} ×${mult} demande ${q(need, ing.unit)} de ${ing.name}. Disponible (hors réservations) : ${q(av, ing.unit)}. ${av >= need ? 'C’est suffisant.' : 'Il manque ' + q(need - av, ing.unit) + '.'}`;
   }
   if (/reste|stock|combien.*(de|d )/.test(n) && !/coute|cout/.test(n)) {
@@ -2040,12 +2297,12 @@ function localAssistant(t) {
   if (/devis/.test(n)) { const p = E.activeProjects(S)[0]; if (p) { pushAct({ kind: 'quote', projectId: p.id, title: `Créer un devis pour « ${p.name} »`, detail: 'Lignes et prix proposés à partir des coûts et de ton taux de marque visé, modifiables en brouillon.' }); return 'À confirmer ci-dessous.'; } }
   return 'Je comprends surtout : stocks restants, achats (« j’ai acheté 2 kg de farine à 1,80 € »), utilisations, produits terminés, coûts, adaptations de recettes, comparaisons de prix, courses, planning et devis.';
 }
-function applyAct(a, k) {
+function applyAct(a, k,dlc='') {
   if (k === 'no') { a.status = 'annulé'; return; }
-  if (a.kind === 'buy') { const ref = E.ref(S, a.refId), ing = E.ing(S, ref.ingId); const total = k === 'unit' ? a.price * a.qty / (ing.unit === 'pc' ? 1 : 1000) : a.price; E.buy(S, a.refId, { packs: a.qty / ref.size, bulk:ing.unit!=="pc", total }); }
+  if (a.kind === 'buy') { const ref = E.ref(S, a.refId), ing = E.ing(S, ref.ingId); const total = k === 'unit' ? a.price * a.qty / (ing.unit === 'pc' ? 1 : 1000) : a.price; E.buy(S, a.refId, { packs: a.qty / ref.size, bulk:ing.unit!=="pc", dlc,total }); }
   if (a.kind === 'zero') E.correct(S, a.ingId, 0, 'produit terminé');
   if (a.kind === 'use') { const c = E.consume(S, a.ingId, a.qty, { type: 'utilisation perso' }); if (c.short) toast('Stock insuffisant : ' + q(c.short, E.ing(S, a.ingId).unit) + ' signalés comme manquants.'); }
-  if (a.kind === 'set') E.correct(S, a.ingId, a.qty, 'déclaration assistant');
+  if (a.kind === 'set') E.correct(S, a.ingId, a.qty, 'déclaration assistant',dlc);
   if (a.kind === 'price') E.recordPrice(S, a.refId, a.price, 'relevé', { src: 'assistant' });
   if (a.kind === 'quote') { const x = makeQuote(E.proj(S, a.projectId)); setTimeout(() => go('quote', x.id), 50); }
   a.status = 'fait';
@@ -2232,7 +2489,7 @@ function productReview() {
   const d = PH.res, uns = k => d.unsure.includes(k) || d[k] == null ? 'unc' : '';
   const calcKg = d.price && d.size ? d.price / d.size * (d.unit === 'pc' ? 1 : 1000) : null, incoherent = calcKg && d.kgShown && Math.abs(calcKg - d.kgShown) / d.kgShown > .03;
   const ref = matchRef(d), pk = ingPick(d, ref);
-  setTimeout(pdUnitNote, 0);
+  setTimeout(()=>{pdUnitNote();if($('#pdExpiry'))offerInputs(d.offerDraft||{});},0);
   return `${PH.src === 'off' ? '<div class="note a"><b>Open Food Facts</b> : fiche collaborative trouvée par le code-barres, à vérifier sur l’emballage. Le prix et le magasin n’y figurent pas : complète-les.</div>' : PH.src === 'manual' ? '<div class="note">Saisie à la main : le code-barres lu est déjà rempli.</div>' : PH.sim ? '<div class="note a"><b>Simulation</b> : réponse prédéfinie, ta photo n’a pas été analysée.</div>' : (PH.src === 'cloud' ? '<div class="note g">Lu par l’IA Gemini. Vérifie les champs surlignés avant d’enregistrer.</div>' : '<div class="note g">Analysé par Claude. Vérifie les champs surlignés.</div>')}
   ${PH.imgs.length ? `<div style="display:flex;gap:8px;margin-top:10px">${PH.imgs.map(im => `<img src="${im.url}" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:10px">`).join('')}</div>` : ''}
   <label class="f"><span>Nom</span><input class="i ${uns('name')}" id="pdN" value="${esc(d.name || '')}" placeholder="non visible"></label>
@@ -2240,22 +2497,27 @@ function productReview() {
   <label class="f"><span>Contenance</span><input class="i ${uns('size')}" inputmode="decimal" id="pdQ" value="${d.size ?? ''}"></label><label class="f"><span>Unité</span><select class="i" id="pdU">${['g', 'ml', 'pc'].map(u => `<option ${d.unit === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label>
   <label class="f"><span>Paquets dans l’article</span><input class="i" inputmode="numeric" id="pdBg" value="${d.bags || ''}" placeholder="1"></label><label class="f"><span>Pièces dans l’article</span><input class="i" inputmode="numeric" id="pdPc" value="${d.pcs || ''}" placeholder="ex. 24 biscuits"></label>
   <label class="f"><span>Prix affiché (€)</span><input class="i ${uns('price')}" inputmode="decimal" id="pdP" value="${d.price != null ? String(d.price).replace('.', ',') : ''}"></label><label class="f"><span>Prix au kg/L ${d.kgShown != null ? '(étiquette)' : '(calculé)'}</span><input class="i ${d.kgShown != null ? uns('kgShown') : ''}" inputmode="decimal" id="pdK" ${d.kgShown != null ? 'data-manual="1"' : ''} value="${d.kgShown != null ? d.kgShown : calcKg != null ? String(E.r2(calcKg)).replace('.', ',') : ''}"></label>
-  <label class="f"><span>Code-barres</span><input class="i ${uns('barcode')}" inputmode="numeric" id="pdC" value="${esc(d.barcode || '')}" placeholder="non visible"></label><label class="f"><span>Promotion</span><input class="i" id="pdPr" value="${esc(d.promo || '')}" placeholder="aucune visible"></label></div>
+  <label class="f"><span>Code-barres</span><input class="i ${uns('barcode')}" inputmode="numeric" id="pdC" value="${esc(d.barcode || '')}" placeholder="non visible"></label><label class="f"><span>Note sur l’offre</span><input class="i" id="pdPr" value="${esc(d.promo || '')}" placeholder="aucune visible"></label></div>
   <label class="f"><span>Composition</span><textarea class="i ${uns('composition')}" id="pdCo" placeholder="non visible">${esc(d.composition || '')}</textarea></label>
   ${aiMode() ? `<button class="btn w" style="margin-top:8px" data-act="pdCompo" ${PH.compoBusy ? 'disabled' : ''}>${ico('cam')}${PH.compoBusy ? 'Lecture de la composition…' : d.composition ? 'Relire la composition en photo' : 'Lire la composition en photo'}</button>` : ''}
   <div class="sm" id="pdAl" style="margin-top:8px">${pdAlHTML(d.allergens, d.traces, d.composition)}</div>
   <div id="pdKc">${pdKcHTML(d.price, d.size, d.unit, d.kgShown)}</div>
-  <label class="f"><span>Ingrédient générique</span><select class="i" id="pdI" data-fam="${esc(pk.fam)}" data-new="${esc(pk.newName)}">${pickOptions(pk.related, pk.pre, pk.fam, pk.newName)}</select></label><div id="pdUn"></div>
-  ${!pk.pre && pk.related.length ? `<p class="xs muted" style="margin:4px 0 0">Choisis parmi tes ${esc(pk.fam)}${/[sx]$/i.test(pk.fam) ? '' : 's'} pour éviter un doublon, ou crée un nouvel ingrédient s’il n’y est pas.</p>` : ''}
+  <label class="f"><span>Ingrédient générique</span><input class="i" id="pdFamily" list="pdFamilies" maxlength="70" autocomplete="off" placeholder="Ex. Beurre, Farine, Sucre" value="${esc(pk.newName)}" data-auto="${esc(pk.newName)}" ${ref?'readonly':''}></label>
+  <datalist id="pdFamilies">${[...new Set(['Beurre','Farine','Sucre',...S.ings.map(i=>E.familyOf(i))])].sort((a,b)=>a.localeCompare(b,'fr')).map(n=>`<option value="${esc(n)}"></option>`).join('')}</datalist>
+  <input type="hidden" id="pdI" value="${esc(pk.pre)}"><div id="pdUn"></div>
+  <p class="xs muted" style="margin-top:5px">${ref?'Référence déjà enregistrée.':'Vérifie la famille. Le nom commercial et la marque restent sur le produit.'}</p>
   ${ref ? `<div class="note g" style="margin-top:10px">Produit connu : <b>${esc(ref.name)}</b>. Sa fiche sera mise à jour, sans doublon.</div>` : '<div class="note" style="margin-top:10px">Nouvelle référence : elle sera créée sous l’ingrédient choisi.</div>'}
   <div class="f" style="margin-top:12px"><span>Quantité achetée (pour « Acheté »)</span>${qtyStepper('pdX', 1)}</div><div id="pdXc" class="xs muted" style="margin-top:4px">${pdXHTML(d.price, d.size, d.unit, 1)}</div>
+  ${offerFields('pd',d.offerDraft||{})}
+  <div class="grid2"><label class="f">Date limite du lot<input class="i" type="date" id="pdExpiry"  value="${esc(d.stockExpiry||'')}"></label><label class="f">N° de lot<input class="i" id="pdLot" placeholder="Facultatif" value="${esc(d.stockLot||'')}"></label></div>
+  <div class="xs muted">Facultatif · seulement pour l’achat. Si les dates diffèrent, enregistre chaque lot séparément.</div>
   <div class="btns" style="margin-top:14px"><button class="btn" data-act="pdSave" data-k="price">Enregistrer le prix seulement</button><button class="btn" data-act="pdSave" data-k="list">Ajouter aux courses</button><button class="btn s" data-act="pdSave" data-k="buy">Acheté : ajouter au stock</button></div>
   <p class="xs muted">Une photo en rayon n’est jamais un achat : seul le dernier bouton crée une entrée en stock.</p>`;
 }
 /* composition en photo : seuls la composition, les allergènes et les traces sont remplis ; le reste de la fiche ne bouge pas */
 function pdKeep() {
   const d = PH.res, k = $('#pdK');
-  Object.assign(d, { name: val('pdN').trim(), brand: val('pdB').trim(), store: val('pdS').trim(), size: numv('pdQ') || null, unit: val('pdU'), price: val('pdP').trim() ? numv('pdP') : null, barcode: val('pdC').trim() || null, promo: val('pdPr').trim(), composition: val('pdCo').trim() });
+  Object.assign(d, { offerDraft:readOffer(),stockExpiry:val('pdExpiry'),stockLot:val('pdLot'),family:val('pdFamily').trim(), name: val('pdN').trim(), brand: val('pdB').trim(), store: val('pdS').trim(), size: numv('pdQ') || null, unit: val('pdU'), price: val('pdP').trim() ? numv('pdP') : null, barcode: val('pdC').trim() || null, promo: val('pdPr').trim(), composition: val('pdCo').trim() });
   if (k && k.dataset.manual) d.kgShown = numv('pdK');
   return { ing: val('pdI'), n: val('pdX') };
 }
@@ -2264,7 +2526,7 @@ ACT.pdCompo = async () => {
   const fs = await pickFiles('image/*', false); if (!fs.length) return;
   let img; try { const c = await compress(fs[0], 1600, .85); img = { url: c.dataUrl, blob: c.blob }; } catch (e) { return toast(e.message || 'Photo illisible.'); }
   const keep = pdKeep(); PH.compoBusy = true; refreshSheet();
-  const back = () => setTimeout(() => { const i = $('#pdI'); if (i && keep.ing && [...i.options].some(o => o.value === keep.ing)) i.value = keep.ing; const x = $('#pdX'); if (x && keep.n) x.value = keep.n; pdCalc(); pdUnitNote(); }, 0);
+  const back = () => setTimeout(() => { const i = $('#pdI'); if (i && keep.ing) i.value = keep.ing; const x = $('#pdX'); if (x && keep.n) x.value = keep.n; pdCalc(); pdUnitNote(); }, 0);
   try {
     const v = await readImages('product', [img.blob]) || {}, d = PH.res;
     const comp = typeof v.composition === 'string' ? v.composition.trim() : '';
@@ -2285,47 +2547,55 @@ function pdKcHTML(price, size, unit, shown) {
 }
 function pdXHTML(price, size, unit, n) { if (!(size > 0)) return ''; const bg = numv('pdBg') > 1 ? numv('pdBg') * n : 0, pc = numv('pdPc') > 0 ? numv('pdPc') * n : 0; return `${n} × ${q(size, unit)} = <b>${q(size * n, unit)}</b>${pc ? ' · ' + q(pc, 'pc') : ''}${bg ? ' · ' + nf(bg, 1) + ' paquets' : ''} en stock${price > 0 ? ` · ${n} × ${eur(price)} = <b>${eur(E.r2(price * n))}</b>` : ''}`; }
 function pdCalc() {
+  if($('#offerBox'))offerPreview();
   const x = $('#pdXc'); if (x) x.innerHTML = pdXHTML(numv('pdP'), numv('pdQ'), val('pdU'), Math.max(1, Math.round(numv('pdX') || 1)));
   const k = $('#pdK'), o = $('#pdKc'); if (!k || !o) return;
   const p = numv('pdP'), sz = numv('pdQ'), u = val('pdU'), c = p > 0 && sz > 0 ? p / sz * (u === 'pc' ? 1 : 1000) : null;
   if (!k.dataset.manual) k.value = c != null ? String(E.r2(c)).replace('.', ',') : '';
   o.innerHTML = pdKcHTML(p, sz, u, k.dataset.manual ? numv('pdK') : null);
 }
-/* ingrédient générique : seulement les ingrédients de la même famille, triés A→Z, le bon déjà choisi */
-const PK_STOP = new Set(['le', 'la', 'les', 'de', 'du', 'des', 'd', 'l', 'en', 'au', 'aux', 'a', 'et', 'pour', 'avec', 'sans', 'bio', 'un', 'une', 'paquet', 'sachet', 'boite', 'pot', 'kg', 'g', 'ml', 'cl', 'l', 'lot', 'pack']);
-const pkStem = w => w.length > 3 ? w.replace(/(s|x)$/, '') : w;
-const ingFamily = name => (E.norm(name).split(' ').filter(x => x.length > 1 && !PK_STOP.has(x) && !/\d/.test(x))[0] || '');
 // nom sans la contenance : « Farine de blé T45 1 kg » → « Farine de blé T45 »
 const prodBaseName = n => (String(n || '').replace(/\s*[-–,]?\s*\d+(?:[.,]\d+)?\s*(?:kg|g|gr|ml|cl|l)\b.*$/i, '').replace(/\s*[x×]\s*\d+.*$/i, '').trim() || String(n || '').trim());
 const byFr = (a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' });
-function ingPick(d, ref) {
-  const name = d.name || '', fam = ingFamily(name), fs = pkStem(fam), rel = new Map();
-  const fi = name ? E.findIng(S, name) : [];
-  fi.forEach(i => rel.set(i.id, i));
-  // même famille = même premier mot (« Sucre glace », « Sucre semoule »), pas « Cacao non sucré »
-  if (fs) S.ings.forEach(i => { if (pkStem(ingFamily(i.name)) === fs || (i.syn || []).some(x => pkStem(ingFamily(x)) === fs)) rel.set(i.id, i); });
-  // produits déjà rangés : un autre « sucre en poudre » va sous le même ingrédient
-  const byRef = S.refs.map(r => ({ r, s: E.match(name, r.name) })).filter(x => x.s > 0 && ingFamily(x.r.name) === fam).sort((a, b) => b.s - a.s).map(x => x.r.ingId).filter(id => E.ing(S, id));
-  byRef.forEach(id => rel.set(id, E.ing(S, id)));
-  if (ref && E.ing(S, ref.ingId)) rel.set(ref.ingId, E.ing(S, ref.ingId));
-  const related = [...rel.values()].sort(byFr);
-  const pre = ref ? ref.ingId : byRef[0] || (fi[0] && fi[0].id) || (related.length === 1 ? related[0].id : '');
-  const newName = prodBaseName(name).slice(0, 60);
-  return { fam, related, pre, newName };
+function ingPick(d,ref){
+  const current=ref&&E.ing(S,ref.ingId);
+  const title=prodBaseName(d.name),brand=E.norm(d.brand);
+  const stripped=brand&&E.norm(title).startsWith(brand+' ')?E.norm(title).slice(brand.length+1):'';
+  const family=current?E.familyOf(current):d.family||E.familyName(title,d.genericName)||E.familyName(stripped)||prodBaseName(d.genericName||title);
+  const newName=String(family||'').trim().slice(0,70);
+  const exact=current||S.ings.find(i=>newName&&E.norm(i.name)===E.norm(newName));
+  return {newName,pre:exact?.id||(newName?'new':'')};
 }
-function pickOptions(list, pre, fam, newName, all) {
-  const opt = i => `<option value="${i.id}" ${i.id === pre ? 'selected' : ''}>${esc(i.name)}</option>`;
-  return `${!pre ? `<option value="" disabled ${list.length ? 'selected' : ''}>— Choisis l’ingrédient —</option>` : ''}
-   ${list.length ? `<optgroup label="${all ? 'Tous les ingrédients (A→Z)' : 'Proches de « ' + esc(fam) + ' » (A→Z)'}">${list.map(opt).join('')}</optgroup>` : ''}
-   <option value="new" ${!pre && !list.length ? 'selected' : ''}>+ Nouvel ingrédient${newName ? ' « ' + esc(newName) + ' »' : ''}</option>
-   ${all ? '' : '<option value="all">Afficher tous les ingrédients (A→Z)…</option>'}`;
+function syncFamily(){
+  const input=$('#pdFamily'),hidden=$('#pdI');if(!input||!hidden)return;
+  const d={name:val('pdN'),brand:val('pdB'),size:numv('pdQ'),unit:val('pdU'),store:val('pdS'),barcode:val('pdC').trim()};
+  const ref=matchRef(d),automatic=ingPick({...d,genericName:PH.res.genericName},ref);
+  if(ref||input.readOnly||input.value===input.dataset.auto){
+    input.value=automatic.newName;input.dataset.auto=input.value;
+  }
+  input.readOnly=!!ref;
+  const family=input.value.trim();
+  hidden.value=family&&E.norm(family)?ingPick({...d,family},ref).pre:'';
 }
+function exactIngredient(name,unit){
+  name=String(name||'').trim();
+  if(!E.norm(name))throw Error('Indique le nom de l’ingrédient.');
+  const existing=S.ings.find(i=>E.norm(i.name)===E.norm(name));
+  if(existing)return existing;
+  const ing={id:E.uid('i'),name:name[0].toUpperCase()+name.slice(1),unit,cat:'Divers',syn:[],alg:{},algDoc:false,tech:{},fav:'',perish:['beurre','creme','lait','mascarpone','yaourt'].includes(E.norm(name))};
+  S.ings.push(ing);return ing;
+}
+document.addEventListener('input',e=>{
+  if(['pdN','pdB','pdS','pdC','pdQ','pdFamily'].includes(e.target?.id)){
+    if(e.target.id==='pdFamily')e.target.dataset.auto='\u0001';
+    syncFamily();pdUnitNote();
+  }
+});
 document.addEventListener('input', e => { const t = e.target; if (!t || !t.id) return; if (t.id === 'pdK') t.dataset.manual = t.value.trim() ? '1' : ''; if (['pdP', 'pdQ', 'pdK', 'pdX'].includes(t.id)) pdCalc(); if (['pdQ', 'pdC', 'pdN', 'pdPc'].includes(t.id)) pdUnitNote(); if (['pdBg', 'pdPc'].includes(t.id)) pdCalc(); if (t.id === 'pdCo' && PH && PH.res) { const o = $('#pdAl'); if (o) o.innerHTML = pdAlHTML(PH.res.allergens, PH.res.traces, t.value); } });
 document.addEventListener('click', e => { const x = e.target.closest && e.target.closest('[data-for="pdX"]'); if (!x) return; const i = $('#pdX'); if (i) { i.value = Math.max(1, Math.round(numv('pdX') || 1) + +x.dataset.step); pdCalc(); } });
-document.addEventListener('change', e => { const t = e.target; if (!t || !t.id) return; if (t.id === 'pdU') pdCalc(); if (t.id === 'pdU' || t.id === 'pdI') pdUnitNote();
-  if (t.id === 'pdI' && t.value === 'all') { t.innerHTML = pickOptions([...S.ings].sort(byFr), '', t.dataset.fam, t.dataset.new, true); t.value = ''; } });
+document.addEventListener('change',e=>{if(e.target?.id==='pdU'){syncFamily();pdCalc();pdUnitNote();}});
 function readProductForm() {
-  const d = Object.assign({}, PH.res, { name: val('pdN').trim(), brand: val('pdB').trim(), store: val('pdS').trim(), size: numv('pdQ'), unit: val('pdU'), price: numv('pdP'), kgShown: $('#pdK') && $('#pdK').dataset.manual ? numv('pdK') : null, barcode: val('pdC').trim() || null, promo: val('pdPr').trim(), composition: val('pdCo').trim(), bags: Math.max(0, Math.round(numv('pdBg') || 0)), pcs: Math.max(0, Math.round(numv('pdPc') || 0)) });
+  const d = Object.assign({}, PH.res, { family:val('pdFamily').trim(), name: val('pdN').trim(), brand: val('pdB').trim(), store: val('pdS').trim(), size: numv('pdQ'), unit: val('pdU'), price: numv('pdP'), kgShown: $('#pdK') && $('#pdK').dataset.manual ? numv('pdK') : null, barcode: val('pdC').trim() || null, promo: val('pdPr').trim(), composition: val('pdCo').trim(), bags: Math.max(0, Math.round(numv('pdBg') || 0)), pcs: Math.max(0, Math.round(numv('pdPc') || 0)) });
   if (!/^\d+(?:[.,]\d{1,2})?$/.test(val('pdP').trim()) || !/^\d+(?:[.,]\d+)?$/.test(val('pdQ').trim()) || !d.name || !(d.size > 0) || !Number.isFinite(d.price) || d.price < 0 || !Number.isFinite(d.size)) throw new Error('Nom, contenance et prix sont nécessaires.');
   return d;
 }
@@ -2399,7 +2669,7 @@ function saveProduct(d, ingId) {
   if(ref && (ref.unit!==d.unit || ref.size!==d.size)) throw Error('Conditionnement différent pour ce code-barres. Vérifie la fiche.');
   const fresh=!ref, before=ref?.composition||'';
   if (!ref) {
-    if (!ingId) { const ni = ensureIng(prodBaseName(d.name), d.unit); ingId = ni.id; }
+    if (!ingId) { const ni = d.family?exactIngredient(d.family,d.unit):ensureIng(prodBaseName(d.name), d.unit); ingId = ni.id; }
     ref = { id: E.uid('r'), ingId, name: d.name, brand: d.brand || '', store: d.store || '', size: d.size, unit: E.ing(S, ingId).unit, barcode: d.barcode || '', tag: '', prices: [], confirmedAt: '', composition: d.composition || '', promo: d.promo || '' };
     S.refs.push(ref); const ing = E.ing(S, ingId); if (!ing.fav) ing.fav = ref.id;
   } else { if (d.barcode && !ref.barcode) ref.barcode = d.barcode; if (d.composition) ref.composition = d.composition; }
@@ -2429,12 +2699,14 @@ function parseSize(label) { const m = E.norm(label).match(/(\d+(?:[.,]\d+)?)\s*(
 function prepTicket(t) {
   t.lines.forEach(l => {
     if (l.sel !== undefined) return;
-    const ing = E.findIng(S, l.label.replace(/\b(mr|barq|liq)\b/gi, ' ').replace(/\d\S*/g, ' ').replace(/\bx\b/gi, ' '))[0], sz = parseSize(l.label);
+    const family=E.familyName(l.label);
+    const ing = family?S.ings.find(i=>E.norm(i.name)===E.norm(family)):E.findIng(S, l.label.replace(/\b(mr|barq|liq)\b/gi, ' ').replace(/\d\S*/g, ' ').replace(/\bx\b/gi, ' '))[0], sz = parseSize(l.label);
     l.ingId = ing ? ing.id : ''; const refs = ing ? E.refsOf(S, ing.id) : [];
     const matches=refs.filter(r=>E.norm(r.store)===E.norm(t.store||'')&&sz&&r.unit===sz.unit&&r.size===sz.size);
-    const same=matches.length===1?matches[0]:null;
+    const same=matches.length===1&&(!family||E.norm(prodBaseName(matches[0].name))===E.norm(prodBaseName(l.label)))?matches[0]:null;
     l.sel = same ? same.id : ing ? 'new' : 'newing'; l.size = sz ? sz.size : (same ? same.size : 1); l.unit = sz ? sz.unit : ing ? ing.unit : 'pc';
-    if (!ing) { const k = baseMatch(l.label.replace(/\d\S*/g, ' '), true); if (k) { l.newName = BASE_ING[k][0]; if (!sz) l.unit = BASE_ING[k][2]; } }
+    if(family&&!ing){l.newName=family;if(!sz)l.unit=['Lait','Crème','Huile'].includes(family)?'ml':family==='Œufs'?'pc':'g';}
+    else if (!ing) { const k = baseMatch(l.label.replace(/\d\S*/g, ' '), true); if (k) { l.newName = BASE_ING[k][0]; if (!sz) l.unit = BASE_ING[k][2]; } }
   });
 }
 function ticketReview() {
@@ -2450,6 +2722,7 @@ function ticketReview() {
    <label class="f"><span>Total net (€)</span><input class="i" inputmode="decimal" id="tl${i}t" value="${esc(String(l.total??''))}" data-tl="${i}" data-k="total"></label></div>
    <div class="grid2"><label class="f"><span>Paquets reçus</span><input class="i" inputmode="numeric" id="tl${i}q" value="${esc(String(l.received??l.qty??1))}" data-tl="${i}" data-k="received"></label><label class="f"><span>Contenance</span><input class="i" inputmode="decimal" id="tl${i}z" value="${esc(String(l.size??1))}" data-tl="${i}" data-k="size"></label></div>
    <label class="f"><span>Unité</span><select class="i" data-tl="${i}" data-k="unit">${['g','ml','pc'].map(u=>`<option ${u===l.unit?'selected':''}>${u}</option>`).join('')}</select></label>
+   ${l.sel==='skip'?'':`<div class="grid2"><label class="f">Date limite du lot<input type="date" class="i" id="tl${i}d" data-tl="${i}" data-k="stockExpiry" value="${esc(l.stockExpiry||'')}"></label><label class="f">N° de lot<input class="i" placeholder="Facultatif" id="tl${i}b" data-tl="${i}" data-k="stockLot" value="${esc(l.stockLot||'')}"></label></div>`}
    ${l.sel === 'newing' ? `<label class="f"><span>Nom de l’ingrédient</span><input class="i" id="tl${i}n" value="${esc(l.newName || l.label.toLowerCase().replace(/^./, c => c.toUpperCase()))}" data-tl="${i}" data-k="newName"></label>` : ''}</div>`; }).join('')}
   <button class="btn s w" style="margin-top:14px" data-act="tkConfirm" ${dup === 'identique' ? 'disabled' : ''}>Confirmer : achat, lots et prix payés</button>
   <p class="xs muted">Offre « 2 achetés, 1 offert » : indique 3 paquets reçus, le prix net est réparti sur la quantité réellement reçue.</p>`;
@@ -3119,6 +3392,7 @@ ACT.prod = el => { const id = el.dataset.id;
     const AL = E.prodAllergens(S, p), alg = AL.res, unk = [...new Set(p.taken.filter(t => t.lotId && !Number.isFinite((S.lots.find(l => l.id === t.lotId) || {}).unitCost)).map(t => t.lotId))];
     return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="chip ${PSTAT[p.status] || 'g'}">${esc(p.status || 'validée')}</span><span class="muted sm">${fdl(p.date)}</span></div><h2 style="font-size:26px;margin:8px 0">${esc(p.label || recName(p.recipeId))}</h2>
     <div class="kpis"><div class="kpi"><b>${p.costKnown === false ? '—' : eur(p.cost)}</b><span>${p.costKnown === false ? 'Coût non définitif' : 'Coût réel'}</span></div><div class="kpi"><b>× ${nf(p.factor, 3)}</b><span>${p.projectId ? esc((P(p.projectId) || {}).name || 'Projet') : 'Hors projet'}</span></div></div>
+    ${(p.fills||[]).map(x=>`<p class="note">${esc(ingName(x.from))} · complété avec ${q(x.qty,E.ing(S,x.to)?.unit)} de ${esc(ingName(x.to))}</p>`).join('')}
     ${Object.entries(p.doses||{}).map(([id,v])=>`<div class="note" style="margin-top:10px">${esc(ingName(id))} · ${v.drops==null?'Non compté · vérifier le stock. Coût incomplet.':nf(v.drops,0)+' gouttes · ≈ '+nf(v.ml,3)+' ml'+(v.cost==null?'':' · ≈ '+nf(v.cost,4)+' €')}${v.drops==null?`<button class="btn w" data-act="completeDose" data-p="${esc(p.id)}" data-id="${esc(id)}">Préciser et déduire les gouttes</button>`:''}</div>`).join('')}
     ${p.pending.length ? `<div class="sec"><h2 style="font-size:20px">À régulariser</h2></div><div class="list">${p.pending.map((x, k) => `<div class="row" style="cursor:default;flex-wrap:wrap"><span class="t" style="flex-basis:100%"><b>${esc(pendLabel(x))} manquants</b><span>Stock actuel : ${x.kind === 'prep' ? q(E.prepAvail(S)[x.id] || 0, 'g') : q(E.stock(S, x.id), (E.ing(S, x.id) || {}).unit)}</span></span><button class="btn" style="min-height:40px" data-act="regDo" data-p="${p.id}" data-k="${k}" data-m="consume">Déduire maintenant</button><button class="btn" style="min-height:40px" data-act="regDo" data-p="${p.id}" data-k="${k}" data-m="waive">Non utilisé</button>${x.kind === 'ing' && E.favRef(S, x.id) ? `<button class="btn" style="min-height:40px" data-act="fxBuyR" data-id="${x.id}">Achat oublié</button>` : ''}</div>`).join('')}</div>` : ''}
     ${unk.length ? `<div class="note a" style="margin-top:10px">Coût de lot inconnu : ${unk.map(lid => { const l = S.lots.find(x => x.id === lid); return `<button class="lnk" data-act="lotCost" data-id="${lid}">${esc(ingName(l.ingId))}${l.lotNo ? ' (lot ' + esc(l.lotNo) + ')' : ''}</button>`; }).join(' · ')}</div>` : ''}
@@ -3156,9 +3430,10 @@ ACT.phAnalyze = () => analyzePhotos();
 ACT.phSim = el => { PH.sim = true; PH.res = PH.mode === 'ticket' ? SIM_TICKET() : PH.mode === 'recipe' ? { name: 'Génoise chocolat (import)', portions: 8, ingredients: [{ name: 'œufs', qty: 4, unit: null }, { name: 'sucre', qty: 120, unit: 'g' }, { name: 'farine', qty: 90, unit: 'g' }, { name: 'cacao', qty: 30, unit: 'g' }], steps: ['Monter les œufs et le sucre', 'Incorporer farine et cacao', 'Cuire 25 min à 180 °C'] } : JSON.parse(JSON.stringify(DEMO[el.dataset.k || 'sucre'])); refreshSheet(true); };
 ACT.demoScan = el => { addScan(DEMO[el.dataset.k], { sim: true }); render(); };
 ACT.pdSave = el => {
+  syncFamily();
   let d; try { d = readProductForm(); } catch (e) { return toast(e.message); }
   const k = el.dataset.k, ingSel0 = val('pdI'), isShop = PH.mode === 'shop', photo = PH.imgs[0] ? PH.imgs[0].url : '';
-  if (!matchRef(d) && (!ingSel0 || ingSel0 === 'all')) { const s = $('#pdI'); if (s) s.focus(); return toast('Choisis l’ingrédient générique, ou « + Nouvel ingrédient ».'); }
+  if (!matchRef(d) && (!ingSel0 || ingSel0 === 'all')) { $('#pdFamily')?.focus();return toast('Écris le nom générique, par exemple Beurre.'); }
   const ingSel = ingSel0 === 'new' ? '' : ingSel0;
   if (isShop && k !== 'buy') { // en rayon : on affiche la carte magasin avec l’analyse
     
@@ -3168,7 +3443,7 @@ ACT.pdSave = el => {
   if(k==='buy'&&!/^[1-9][0-9]*$/.test(val('pdX').trim()))return toast('Nombre entier de paquets requis.');
   if(!commit(k === 'buy' ? 'Achat ajouté au stock' : k === 'list' ? 'Ajouté à tes courses' : 'Prix enregistré, stock inchangé', () => {
     const ref = saveProduct(d, ingSel);
-    if (k === 'buy') { const n = Math.max(1, Math.round(numv('pdX') || 1)); E.buy(S, ref.id, { packs: n, total: E.r2(d.price * n), store: d.store }); S.purchases.push({ id: E.uid('p'), date: E.today(), store: d.store || '', total: E.r2(d.price * n), key: '', lines: [{ refId: ref.id, packs: n, total: E.r2(d.price * n) }] }); } else E.recordPrice(S, ref.id, d.price, 'relevé', { store: d.store, src: PH.sim ? 'simulation' : 'photo' });
+    if (k === 'buy') { const n = Math.max(1, Math.round(numv('pdX') || 1)); E.offerBuy(S,ref.id,{packs:n,price:d.price,deal:readOffer(),total:E.r2(d.price*n),dlc:val('pdExpiry'),lotNo:val('pdLot').trim(),store:d.store}); } else E.recordPrice(S, ref.id, d.price, 'relevé', { store: d.store, src: PH.sim ? 'simulation' : 'photo' });
     if (k === 'list') S.shop[ref.ingId] = { checked: false, manual: true, refId:ref.id };
   }))return;
   if (PH.imgs[0] && S.settings.keepShopPhotos) { const b = PH.imgs[0].blob, rid = (matchRef(d) || {}).id; storeImage(b, 'produit').then(h => { const r = E.ref(S, rid); if (r && !r.photo) { r.photo = h; save(); } }).catch(() => { }); }
@@ -3194,7 +3469,7 @@ ACT.tkConfirm = async () => {
     if(l.sel==='skip')continue;
     const raw=k=>val('tl'+i+k).trim();
     if(!['p','q'].every(k=>/^[1-9]\d*$/.test(raw(k)))||+raw('q')<+raw('p')||!/^\d+(?:[.,]\d{1,2})?$/.test(raw('t'))||!/^\d+(?:[.,]\d+)?$/.test(raw('z'))||!(l.size>0))return toast('Vérifie les quantités et le prix de la ligne '+(i+1));
-    Object.assign(l,{qty:+raw('p'),received:+raw('q'),total:numv('tl'+i+'t')});
+    Object.assign(l,{stockExpiry:raw('d'),stockLot:raw('b'),qty:+raw('p'),received:+raw('q'),total:numv('tl'+i+'t')});
     const r=E.ref(S,l.sel);
     if(r&&(r.size!==l.size||r.unit!==l.unit))return toast('Format différent. Choisis une autre référence pour la ligne '+(i+1));
   }
@@ -3213,12 +3488,12 @@ ACT.tkConfirm = async () => {
       if (l.sel === 'skip') continue; let refId = l.sel;
       if (l.sel === 'new' || l.sel === 'newing') {
         let ingId = l.ingId;
-        if (l.sel === 'newing') ingId = ensureIng(l.newName || l.label.toLowerCase().replace(/\b\d\S*|\bx\d+/g, '').trim(), l.unit || 'pc').id;
+        if (l.sel === 'newing') ingId = l.newName&&E.familyName(l.newName)===l.newName?exactIngredient(l.newName,l.unit||'pc').id:ensureIng(l.newName || l.label.toLowerCase().replace(/\b\d\S*|\bx\d+/g, '').trim(), l.unit || 'pc').id;
         if(E.ing(S,ingId)?.unit!==l.unit)throw Error('Unité à vérifier pour '+l.label);
         const ref = { id: E.uid('r'), ingId, alg:{...E.ing(S,ingId).alg}, algDoc:false, name: l.label.toLowerCase().replace(/^./, c => c.toUpperCase()), brand: '', store: t.store, size: +l.size || 1, unit: E.ing(S, ingId).unit, barcode: '', tag: '', prices: [], confirmedAt: '' };
         S.refs.push(ref); refId = ref.id; if (!E.ing(S, ingId).fav) E.ing(S, ingId).fav = ref.id;
       }
-      lines.push({ refId, packs: +l.qty || 1, received: +(l.received || l.qty) || 1, total: +l.total });
+      lines.push({ refId,dlc:l.stockExpiry,lotNo:l.stockLot, packs: +l.qty || 1, received: +(l.received || l.qty) || 1, total: +l.total });
     }
     const pu = E.importPurchase(S, { store: t.store, date: t.date, total: t.total, fromTicket: true, photoHash, confirmDistinct:!!dup, lines });
     if (PH.imgs[0] && S.settings.keepTickets !== false) { const b = PH.imgs[0].blob; storeImage(b, 'ticket').then(h => { pu.photo = h; save(); }).catch(() => { }); }
@@ -3357,6 +3632,41 @@ ACT.clients = () => sheet('Clients', () => `<div class="list">${S.clients.map(c 
 ACT.newRecipe = () => recipeEditor(null);
 ACT.goRecipes = () => go('recipes');
 ACT.editRecipe = el => recipeEditor(E.rec(S, el.dataset.id));
+function recipeProducts(l,k){
+  if(l.type==='r')return '';
+  const i=E.ing(S,l.id),refs=E.familyRefs(S,i);
+  if(!refs.length&&!l.refId)return '';
+  const rows=refs.map(r=>{
+    const st=E.stock(S,E.productKey(r.id)),up=E.unitPrice(r);
+    const label=[r.name,r.brand,r.store,q(r.size,r.unit),st>0?q(st,r.unit)+' en stock':'épuisé',up==null?'prix à compléter':eur(perKgOf(r))+perUnitLabel(i.unit)].filter(Boolean).join(' · ');
+    return {r,st,label};
+  }).sort((a,b)=>Number(b.st>0)-Number(a.st>0)||a.label.localeCompare(b.label,'fr'));
+  return `<label class="f" style="margin:0 12px 12px;display:block;max-width:calc(100% - 24px)"><span>${esc(E.familyOf(i))} · produit pour cette recette</span>
+    <select class="i" data-product="${k}" style="width:100%;min-width:0;max-width:100%">
+    ${l.refId&&!refs.some(r=>r.id===l.refId)?'<option selected disabled value="">Référence indisponible · choisir</option>':''}
+    <option value="" ${!l.refId?'selected':''}>${esc(l.requiredProduct?'Choisir le produit':i.name+' · stock automatique')}</option>
+    ${rows.map(({r,label})=>`<option value="${esc(r.id)}" ${l.refId===r.id?'selected':''}>${esc(label)}</option>`).join('')}</select>
+    <span class="xs muted" data-product-info="${k}">${esc(rows.find(x=>x.r.id===l.refId)?.label||'')}</span></label>`;
+}
+function chooseRecipeProduct(l,refId){
+  if(!refId){delete l.refId;return;}
+  const ref=E.familyRefs(S,E.ing(S,l.id)).find(r=>r.id===refId);
+  if(!ref)throw Error('Ce produit est indisponible ou son unité est incompatible.');
+  if(l.id!==ref.ingId){delete l.label;delete l.disp;}
+  l.id=ref.ingId;l.refId=ref.id;
+}
+function recipeMatches(term){
+  const res=new Map(),add=i=>{
+    const key=E.norm(E.familyRefs(S,i).length?E.familyOf(i):i.name)+'|'+i.unit;
+    if(!res.has(key)||E.norm(i.name)===E.norm(term))res.set(key,i);
+  };
+  E.findIng(S,term).forEach(add);
+  for(const i of S.ings)if(E.match(term,E.familyOf(i)))add(i);
+  for(const r of S.refs)if(!r.archived&&E.match(term,[r.brand,r.name].join(' '))){
+    const i=E.ing(S,r.ingId);if(i)add(i);
+  }
+  return [...res.values()].slice(0,8);
+}
 function recipeEditor(r0) {
   const D = r0 ? JSON.parse(JSON.stringify(r0)) : { id: E.uid('rc'), name: '', cat: 'Gâteaux', base: false, yield: 0, portions: 8, lines: [], steps: [], times: {}, notes: '', version: 1, rating: 0, fav: false, archived: false, used: '', source: Object.assign({}, DEST) };
   const body = () => `<label class="f"><span>Nom</span><input class="i" id="reN" value="${esc(D.name)}"></label>
@@ -3364,7 +3674,7 @@ function recipeEditor(r0) {
    <label class="f"><span>Rangement</span><select class="i" id="reSrc">${destOptions(srcOf(D))}</select></label><label class="f"><span>Page du livre</span><input class="i" id="rePg" value="${esc(srcOf(D).page || '')}" placeholder="facultatif"></label>
    <label class="f"><span>Quantité produite</span><span style="display:flex;gap:6px"><input class="i" inputmode="numeric" id="reP" value="${D.portions || ''}" style="flex:1;min-width:0"><select class="i" id="rePu" style="width:auto">${['parts', 'pièces', 'personnes'].map(u => `<option ${PU(D) === u ? 'selected' : ''}>${u}</option>`).join('')}</select></span></label><label class="f"><span>Rendement (g)</span><input class="i" inputmode="decimal" id="reY" value="${D.yield || ''}" placeholder="calculé si vide"></label><label class="f"><span>Pertes de fabrication (%)</span><input class="i" inputmode="decimal" id="reLo" value="${D.loss || ''}" placeholder="0"></label></div>
    <label class="f"><span>Ingrédients et sous-recettes</span></label>
-   <div class="list" id="reL">${D.lines.map((l, i) => `<div class="row" style="cursor:default"><span class="t"><b>${esc(l.type === 'r' ? recName(l.id) : ingName(l.id))}</b><span>${l.type === 'r' ? 'sous-recette' : E.ing(S, l.id).ind ? 'colorant' : esc(U[E.ing(S, l.id).unit])}</span></span>${l.type !== 'r' && E.ing(S, l.id).ind ? '<span class="sm muted" style="width:96px;text-align:right">quelques gouttes</span>' : `<input class="i" style="width:96px" inputmode="decimal" value="${l.qty}" data-rl="${i}" id="rl${i}">`}<button class="ib" data-rlx="${i}" aria-label="Retirer">${ico('trash')}</button></div>`).join('') || '<div class="empty sm">Tape « sucre », « choco »… ci-dessous.</div>'}</div>
+   <div class="list" id="reL">${D.lines.map((l, i) => `<div class="row" style="cursor:default"><span class="t"><b>${esc(l.type === 'r' ? recName(l.id) : E.familyRefs(S,E.ing(S,l.id)).length?E.familyOf(E.ing(S,l.id)):ingName(l.id))}</b><span>${l.type === 'r' ? 'sous-recette' : E.ing(S, l.id).ind ? 'colorant' : esc(U[E.ing(S, l.id).unit])}</span></span>${l.type !== 'r' && E.ing(S, l.id).ind ? '<span class="sm muted" style="width:96px;text-align:right">quelques gouttes</span>' : `<input class="i" style="width:96px" inputmode="decimal" value="${l.qty}" data-rl="${i}" id="rl${i}">`}<button class="ib" data-rlx="${i}" aria-label="Retirer">${ico('trash')}</button></div>${recipeProducts(l,i)}`).join('') || '<div class="empty sm">Tape « sucre », « choco »… ci-dessous.</div>'}</div>
    <div style="position:relative"><input class="i" id="reQ" placeholder="Ajouter : sucre, beurre, génoise…" autocomplete="off" style="margin-top:8px"><div id="reS" class="list" style="position:absolute;left:0;right:0;z-index:3;display:none"></div></div>
    <label class="f"><span>Étapes (une par ligne, « 12 min » détecté pour les minuteurs)</span><textarea class="i" id="reSt">${esc(D.steps.map(s => s.t + (s.min ? ' (' + s.min + ' min)' : '')).join('\n'))}</textarea></label>
    <label class="f"><span>Notes</span><textarea class="i" id="reNo">${esc(D.notes)}</textarea></label>
@@ -3372,14 +3682,31 @@ function recipeEditor(r0) {
    <button class="btn p w" style="margin-top:14px" id="reGo">${r0 ? 'Enregistrer' : 'Créer la recette'}</button>`;
   const keep = () => { D.name = val('reN'); D.cat = val('reC'); D.base = val('reB') === '1'; D.portions = numv('reP') || 0; D.pu = val('rePu') || 'parts'; D.yield = numv('reY') || 0; D.loss = Math.min(90, Math.max(0, numv('reLo') || 0)); D.notes = val('reNo'); D.temp = numv('reT') || ''; D.dims = val('reD'); const oldSteps = D.steps || []; D.steps = val('reSt').split('\n').map(s => s.trim()).filter(Boolean).map((s, i) => { const m = s.match(/\((\d+) ?min\)$/) || s.match(/(\d+) ?min/); const t = s.replace(/\s*\(\d+ ?min\)$/, ''); const prev = oldSteps.find(o => o.t === t) || oldSteps[i]; return Object.assign({ t, min: m ? +m[1] : 0 }, prev && prev.img ? { img: prev.img } : {}, prev && prev.ded && prev.t === t ? { ded: true } : {}); }); const sv = val('reSrc'); if (sv && sv !== 'newbook') D.source = Object.assign(parseDest(sv), val('rePg').trim() ? { page: val('rePg').trim() } : {}); D.lines.forEach((l, i) => { const v = numv('rl' + i); if (v != null) { if (Math.abs(v - l.qty) > 1e-9) { delete l.disp; if (v > 0) { delete l.qs; delete l.unk; } } l.qty = v; } }); };
   sheet(r0 ? 'Modifier la recette' : 'Nouvelle recette', body, { mount: b => {
+    $$('[data-product]',b).forEach(x=>x.onchange=()=>{
+      const k=+x.dataset.product,l=D.lines[k];
+      try{chooseRecipeProduct(l,x.value);}catch(e){x.value=l.refId||'';return toast(e.message);}
+      const info=$('[data-product-info="'+k+'"]',b);
+      if(info)info.textContent=x.value?x.options[x.selectedIndex].text:'';
+    });
     const qi = $('#reQ', b), box = $('#reS', b), srcSel = $('#reSrc', b); srcSel.onchange = () => { if (srcSel.value === 'newbook') { keep(); bookEditor(null, id => { D.source = { type: 'livre', bookId: id }; refreshSheet(); }); } };
     qi.oninput = () => { const t = qi.value.trim(); if (!t) { box.style.display = 'none'; return; }
-      const ings = E.findIng(S, t).slice(0, 5), recs = S.recipes.filter(r => r.base && r.id !== D.id && E.match(t, r.name)).slice(0, 3);
-      box.innerHTML = ings.map(i => { const rf = E.favRef(S, i.id); return `<button class="row" data-add="i:${i.id}"><span class="t"><b>${esc(i.name)}</b><span>${rf ? esc(rf.brand) + ' · ' + esc(rf.store) + ' · ' + eur(perKgOf(rf)) + perUnitLabel(i.unit) : 'sans prix'}</span></span></button>`; }).join('') + recs.map(r => `<button class="row" data-add="r:${r.id}"><span class="t"><b>${esc(r.name)}</b><span>Sous-recette · ${q(r.yield, 'g')}</span></span></button>`).join('') + (ings.some(i => E.norm(i.name) === E.norm(t)) ? '' : `<button class="row" data-add="new:${esc(t)}"><span class="av">${ico('plus')}</span><span class="t"><b>Créer « ${esc(t)} »</b><span>Nouveau produit, prix à renseigner plus tard</span></span></button>`);
+      const ings = recipeMatches(t), recs = S.recipes.filter(r => r.base && r.id !== D.id && E.match(t, r.name)).slice(0, 3);
+      box.innerHTML = ings.map(i => { const refs=E.familyRefs(S,i);return `<button class="row" data-add="i:${esc(i.id)}"><span class="t"><b>${esc(refs.length?E.familyOf(i):i.name)}</b><span>${refs.length?refs.length+' produit(s) · choisir dans la recette':esc(U[i.unit])}</span></span></button>`; }).join('') + recs.map(r => `<button class="row" data-add="r:${r.id}"><span class="t"><b>${esc(r.name)}</b><span>Sous-recette · ${q(r.yield, 'g')}</span></span></button>`).join('') + (ings.some(i => E.norm(i.name) === E.norm(t)||E.norm(E.familyOf(i))===E.norm(t)) ? '' : `<button class="row" data-add="new:${esc(t)}"><span class="av">${ico('plus')}</span><span class="t"><b>Créer « ${esc(t)} »</b><span>Nouveau produit, prix à renseigner plus tard</span></span></button>`);
       box.style.display = 'block'; };
-    box.onclick = e => { const x = e.target.closest('[data-add]'); if (!x) return; let [t, id] = x.dataset.add.split(/:(.*)/); if (t === 'new') { id = ensureIng(id, 'g').id; t = 'i'; save(); } if (t === 'r' && E.wouldCycle(S, D.id, id)) return toast('Impossible : cela créerait une boucle de sous-recettes.'); keep(); D.lines.push(t !== 'r' && E.ing(S, id).ind ? { type: 'i', id, qty: 0, qs: true, note: 'quelques gouttes' } : { type: t === 'r' ? 'r' : 'i', id, qty: t === 'r' ? E.rec(S, id).yield : (E.ing(S, id).unit === 'pc' ? 1 : 100) }); refreshSheet(); };
+    box.onclick = e => { const x = e.target.closest('[data-add]'); if (!x) return; let [t, id] = x.dataset.add.split(/:(.*)/); if (t === 'new') { id = ensureIng(id, 'g').id; t = 'i'; save(); } if (t === 'r' && E.wouldCycle(S, D.id, id)) return toast('Impossible : cela créerait une boucle de sous-recettes.'); keep(); D.lines.push(t !== 'r' && E.ing(S, id).ind ? { type: 'i', id, qty: 0, qs: true, note: 'quelques gouttes' } : { type: t === 'r' ? 'r' : 'i', id, qty: t === 'r' ? E.rec(S, id).yield : (E.ing(S, id).unit === 'pc' ? 1 : 100) });
+      const l=D.lines[D.lines.length-1];
+      if(t==='i'){
+        const refs=E.familyRefs(S,E.ing(S,id));
+        if(refs.length===1&&refs[0].ingId===id)chooseRecipeProduct(l,refs[0].id);
+        else if(refs.length)l.requiredProduct=true;
+      }
+      refreshSheet(); };
     $$('[data-rlx]', b).forEach(x => x.onclick = () => { keep(); D.lines.splice(+x.dataset.rlx, 1); refreshSheet(); });
     $('#reGo', b).onclick = () => { keep(); if (!D.name.trim()) return toast('Donne un nom.'); if (!D.lines.length) return toast('Ajoute au moins un ingrédient.');
+      for(const l of D.lines)if(l.type!=='r'){
+        if((l.requiredProduct&&!l.refId)||(l.refId&&!E.familyRefs(S,E.ing(S,l.id)).some(r=>r.id===l.refId)))return toast('Choisis le produit pour '+ingName(l.id));
+      }
+      D.lines.forEach(l=>delete l.requiredProduct);
       if (!D.yield) D.yield = E.r2(D.lines.reduce((a, l) => { if (l.type === 'r') return a + l.qty; const i = E.ing(S, l.id); return a + (i.unit === 'pc' ? l.qty * (i.pieceW || 0) : l.qty * (i.density || 1)); }, 0));
       commit(r0 ? 'Recette enregistrée' : 'Recette créée', () => { if (r0) Object.assign(r0, D); else S.recipes.push(D); }); closeSheet(); go('recipe', D.id); };
   } });
@@ -3396,6 +3723,116 @@ ACT.toProject = el => { const rid = el.dataset.id, f = +(el.dataset.f || RF[rid]
 ACT.toProjectGo = el => { commit('Ajouté au projet', () => P(el.dataset.p).items.push({ id: E.uid('it'), recipeId: el.dataset.r, factor: +el.dataset.f, done: false })); closeSheet(); go('project', el.dataset.p, 'recettes'); };
 
 /* stocks */
+/* Promotions limitées aux paquets sélectionnés */
+function offerFields(mode,previous={}){
+  const lot=mode==='lot';
+  return `<details id="offerBox" data-mode="${mode}" style="margin:12px 0" ${lot||previous.kind?'open':''}>
+    <summary class="btn" style="cursor:pointer">Promo · ${lot?'ce lot':'cet achat'}</summary>
+    <label class="f">Type de remise<select class="i" id="ofKind">
+      ${lot?'':'<option value="">Aucune remise</option>'}
+      <option value="pair">2ᵉ à −60 % · même référence</option>
+      ${lot?'':'<option value="mixed">2ᵉ à −60 % · autre référence</option>'}
+      <option value="single" ${lot?'selected':''}>2ᵉ seul à −60 % · premier déjà compté</option>
+      <option value="percent">Autre pourcentage ou nombre de paquets</option>
+      <option value="amount">Remise exacte du ticket (€)</option>
+    </select></label>
+    <div id="ofDetails"></div><div class="note g" id="ofResult" aria-live="polite" style="margin-top:8px"></div>
+  </details>`;
+}
+function offerInputs(previous={}){
+  const box=$('#offerBox');if(!box)return;
+  if(previous.kind)$('#ofKind').value=previous.kind;
+  const kind=val('ofKind'),mode=box.dataset.mode;
+  const refId=mode==='by'?val('byR'):mode==='pd'?matchRef(PH.res)?.id:'';
+  const options=kind==='mixed'?S.refs.filter(r=>!r.archived&&r.id!==refId&&r.id!=='r_eau').sort(byFr):[];
+  $('#ofDetails').innerHTML=kind==='mixed'?`<p class="sm">Saisis un premier paquet au prix normal. Sélectionne ici le deuxième, celui remisé sur le ticket. Les deux entreront en stock.</p>
+    <label class="f">Deuxième produit à −60 %<select class="i" id="ofRef"><option value="">Choisir…</option>${options.map(r=>`<option value="${esc(r.id)}" ${r.id===previous.refId?'selected':''}>${esc([r.name,r.brand,r.store].filter(Boolean).join(' · '))} · ${q(r.size,r.unit)}</option>`).join('')}</select></label>
+    <label class="f">Prix normal du deuxième (€)<input class="i" inputmode="decimal" id="ofPrice" value="${esc(previous.price??'')}"></label>
+    <div class="grid2"><label class="f">Date limite<input class="i" type="date" id="ofDlc" value="${esc(previous.dlc||'')}"></label><label class="f">Lot du deuxième<input class="i" id="ofLot" value="${esc(previous.lotNo||'')}"></label></div>`:
+    kind==='single'?'<p class="sm">Un seul paquet remisé. Le premier a déjà été enregistré à part.</p>':
+    kind==='pair'?'<p class="sm">Indique le nombre total de paquets. Une réduction par paire complète.</p>':
+    kind?`<div class="grid2"><label class="f">Paquets remisés<input class="i" inputmode="numeric" id="ofCount" value="${esc(previous.count??1)}"></label>
+    <label class="f">${kind==='amount'?'Remise totale (€)':'Remise (%)'}<input class="i" inputmode="decimal" id="ofValue" value="${esc(kind==='amount'?previous.amount??'':previous.rate??60)}"></label></div>`:'';
+  offerPreview();
+}
+function readOffer(){
+  const kind=val('ofKind');if(!kind)return null;
+  const num=id=>/^\d+(?:[.,]\d{1,2})?$/.test(val(id).trim())?numv(id):null;
+  if(kind==='single')return {kind,count:1,rate:60};
+  if(kind==='mixed')return {kind,refId:val('ofRef'),price:num('ofPrice'),dlc:val('ofDlc'),lotNo:val('ofLot').trim()};
+  return {kind,count:Number(val('ofCount')),rate:num('ofValue'),amount:num('ofValue')};
+}
+function offerPreview(){
+  const box=$('#offerBox');if(!box)return;
+  const mode=box.dataset.mode,deal=readOffer(),out=$('#ofResult');
+  const price=numv(mode==='by'?'byU':mode==='pd'?'pdP':'lotPrice');
+  const packs=Number(val(mode==='by'?'byP':mode==='pd'?'pdX':'lotPacks'));
+  if(mode==='by'){
+    $('#byT').readOnly=!!deal;$('#byReset').disabled=!!deal;
+    $('#byI').hidden=!!deal;
+  }
+  if(mode==='pd')$('#pdXc').hidden=!!deal;
+  const summary=box.querySelector('summary');
+  summary.textContent=deal?'Promo · remise sélectionnée':'Promo · cet achat';
+  out.hidden=!deal;if(!deal)return;
+  try{
+    if(!(price>0))throw Error('Indique le prix avant remise.');
+    if(mode==='by'&&Number(val('byF')))throw Error('Enregistre les paquets offerts séparément.');
+    const mixed=deal.kind==='mixed';
+    if(mixed&&(!deal.refId||packs!==1))throw Error('Choisis le deuxième produit et indique 1 paquet pour le premier.');
+    const quote=mixed?E.offerQuote(deal.price,1,{kind:'percent',rate:60,count:1}):E.offerQuote(price,packs,deal);
+    const total=mixed?E.r2(price+quote.total):quote.total;
+    if(mode==='by')$('#byT').value=frNum(total);
+    summary.textContent='Promo · '+quote.label+' sur '+quote.count+' paquet(s)';
+    out.className='note g';
+    out.innerHTML=`${mixed?'Premier au prix normal · '+eur(price)+'<br>'+esc(E.ref(S,deal.refId)?.name)+' · ':packs>quote.count?(packs-quote.count)+' au prix normal · '+eur((packs-quote.count)*price)+'<br>':''}${quote.count} paquet(s) remisé(s) · ${eur(quote.net)}<br>Économie ${eur(quote.discount)} · <b>Total ${eur(total)}</b><br><span class="xs">Vérifie le ticket. Saisis les prix avant remise.</span>`;
+  }catch(e){if(mode==='by')$('#byT').value='';out.className='note a';out.textContent=e.message;}
+}
+document.addEventListener('change',e=>{
+  if(!$('#offerBox'))return;
+  if(e.target.id==='ofKind'){
+    if($('#byT')){$('#byT').dataset.touched='';$('#byU').oninput();}
+    offerInputs();
+  }
+  if(e.target.id==='ofRef'){
+    const lp=E.lastPrice(E.ref(S,val('ofRef')));
+    $('#ofPrice').value=lp?frNum(lp.normalPrice??lp.price):'';
+    $('#ofLot').value='';$('#ofDlc').value='';offerPreview();
+  }
+});
+document.addEventListener('input',e=>{
+  if($('#offerBox')&&['ofCount','ofValue','ofPrice','pdX','pdP','lotPrice'].includes(e.target.id))offerPreview();
+});
+ACT.lotOffer=el=>{
+  const id=el.dataset.id,l=S.lots.find(x=>x.id===id);
+  let info;try{info=E.offerInfo(S,l);}catch(e){return toast(e.message);}
+  const {ref,packs,old,link,normal}=info;
+  const before=JSON.stringify([l.paidTotal,l.unitCost,l.qty,l.init,l.offer,link?.p.total]);
+  sheet('Promo sur ce lot',()=>`<b>${esc(ref.name)}</b><p>${fd(l.date)} · ${packs} paquet(s) · ${eur(old)}${l.lotNo?' · lot '+esc(l.lotNo):''}${l.dlc?' · date limite '+fd(l.dlc):''}</p>
+   <p class="sm">Pour deux chocolats différents, ouvre uniquement le lot du chocolat remisé. Le premier reste au prix normal.</p>
+   <input type="hidden" id="lotPacks" value="${packs}">
+   <label class="f">Prix habituel par paquet (€)<input id="lotPrice" class="i" inputmode="decimal" value="${frNum(normal)}"></label>
+   ${offerFields('lot')}
+   <p class="note a">${link?'Le total de cet achat sera corrigé.':'Achat non identifié avec certitude. Seul le coût du lot sera corrigé.'} Vérifie que le ticket n’inclut pas déjà la remise. Les coûts des fabrications concernées seront recalculés.</p>
+   <button class="btn p w" id="saveOffer">${l.offer?'Modifier la remise':'Appliquer à ce lot'}</button>
+   ${l.offer?'<button class="btn w" id="eraseOffer">Retirer la promo</button>':''}`,
+   {mount:b=>{
+      const prev=l.offer;offerInputs(prev?{kind:'amount',count:packs,amount:prev.discount}:{});
+      const apply=erase=>{
+        const current=S.lots.find(x=>x.id===id);
+        if(!current||JSON.stringify([current.paidTotal,current.unitCost,current.qty,current.init,current.offer,link?.p.total])!==before)return toast('Lot modifié. Rouvre la fiche.');
+        if(erase&&!confirm('Remettre seulement ce lot à son prix habituel ?'))return;
+        if(!erase){
+          const deal=readOffer();let quote;
+          try{quote=E.offerQuote(numv('lotPrice'),packs,deal);}catch(e){return toast(e.message);}
+          if(!confirm(ref.name+' · '+fd(l.date)+'\n'+eur(old)+' → '+eur(quote.total)+' pour '+packs+' paquet(s).\n'+(link?'Total de l’achat après correction · '+eur(E.r2(link.p.total+quote.total-old)):'Aucun ticket associé avec certitude. Seul le lot sera corrigé.')+'\nConfirmer ?'))return;
+        }
+        if(commit('Prix du lot mis à jour',()=>E.correctOffer(S,id,numv('lotPrice'),erase?null:readOffer())))closeSheet();
+      };
+      $('#saveOffer',b).onclick=()=>apply(false);
+      if($('#eraseOffer',b))$('#eraseOffer',b).onclick=()=>apply(true);
+   }});
+};
 function buySheet(refId, packs, price, after) {
   if (!S.refs.some(r => !r.archived)) return sheet('Enregistrer un achat', () => `<p class="muted">Aucun produit enregistré. Crée-le d’abord : il sera ensuite proposé à chaque achat.</p><div class="btns"><button class="btn p" data-act="newIng">Saisie rapide</button><button class="btn" data-act="photo">Photo</button><button class="btn" data-act="ticket">Ticket</button></div>`);
   sheet('Enregistrer un achat', () => `<label class="f"><span>Référence</span><select class="i" id="byR">${S.refs.filter(r => !r.archived && r.id !== 'r_eau').sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' })).map(r => `<option value="${r.id}" ${r.id === refId ? 'selected' : ''}>${esc(r.name)}${r.store ? ' · ' + esc(r.store) : ''}</option>`).join('')}</select></label>
@@ -3403,7 +3840,8 @@ function buySheet(refId, packs, price, after) {
    <div class="grid2"><label class="f"><span>Prix d’un paquet (€)</span><input class="i" inputmode="decimal" id="byU" value=""></label><label class="f"><span>Total payé (€)</span><input class="i" inputmode="decimal" id="byT" value=""></label>
    <label class="f"><span>Paquets offerts en plus</span><input class="i" inputmode="numeric" id="byF" value="0"></label><label class="f"><span>Date</span><input class="i" type="date" id="byD" value="${E.today()}"></label>
    <label class="f"><span>Date limite (facultatif)</span><input class="i" type="date" id="byL"></label><label class="f"><span>N° de lot fournisseur</span><input class="i" id="byN" placeholder="facultatif"></label><label class="f" style="grid-column:1/-1"><span>Emplacement</span><select class="i" id="byE">${['Placard', 'Réserve', 'Réfrigérateur', 'Congélateur', 'Laboratoire'].map(x => `<option>${x}</option>`).join('')}</select></label></div>
-   <div id="byI" class="note g" style="margin-top:10px"></div><button class="btn s w" style="margin-top:12px" id="byGo">Ajouter au stock</button>`,
+   ${offerFields('by')}
+   <div id="byI"  class="note g" style="margin-top:10px"></div><button class="btn s w" style="margin-top:12px" id="byGo">Ajouter au stock</button>`,
   { mount: b => {
     const T = $('#byT', b), U = $('#byU', b);
     const setU = () => { const lp = E.lastPrice(E.ref(S, val('byR'))); if (!U.dataset.touched) U.value = price != null && val('byR') === refId ? frNum(price) : lp ? frNum(lp.normalPrice ?? lp.price) : ''; };
@@ -3412,15 +3850,16 @@ function buySheet(refId, packs, price, after) {
       if (!T.dataset.touched) T.value = u != null ? frNum(E.r2(u * p)) : '';
       const t = numv('byT'), qn = (p + off) * r.size, per = perUnitLabel(r.unit);
       $('#byI', b).innerHTML = `<b>${p + off} × ${q(r.size, r.unit)} = ${q(qn, r.unit)}</b> entrent en stock${off ? ` (dont ${off} offert${off > 1 ? 's' : ''})` : ''}.<br>${u != null && !T.dataset.touched ? `${p} × ${eur(u)} = <b>${eur(E.r2(u * p))}</b>` : t != null ? `Total manuel fixe <b>${eur(t)}</b>` : 'Indique le prix.'}${t != null && qn ? ` · coût réel ${eur(t / qn * (r.unit === 'pc' ? 1 : 1000))}${per}` : ''}${lp ? `<br><span class="xs muted">Dernier prix ${eur(lp.price)} le ${fd(lp.date)}</span>` : ''}`;
+      offerPreview();
     };
     T.insertAdjacentHTML('afterend','<button type="button" class="btn" id="byReset">Recalculer le total</button>'); $('#byReset',b).onclick=()=>{T.dataset.touched='';upd()};
     T.oninput = e => { e.target.dataset.touched = e.target.value.trim() ? 1 : ''; upd(); };
     U.oninput = e => { e.target.dataset.touched = 1; T.dataset.touched = ''; upd(); };
-    $('#byR', b).onchange = () => { U.dataset.touched = ''; T.dataset.touched = ''; setU(); upd(); };
+    $('#byR', b).onchange = () => { $('#ofKind').value='';offerInputs(); $('#byL').value='';$('#byN').value='';U.dataset.touched = ''; T.dataset.touched = ''; setU(); upd(); };
     ['byP', 'byF'].forEach(i => $('#' + i, b).oninput = upd);
-    stepperWire(b, 'byP', upd); setU(); upd();
+    stepperWire(b, 'byP', upd); setU(); upd();offerInputs();
     $('#byGo', b).onclick = () => { const t = numv('byT'), p = Number(val('byP')), off = Number(val('byF')); if((!T.dataset.touched&&!/^\d+(?:[.,]\d+)?$/.test(val('byU').trim()))||!val('byD')||!Number.isSafeInteger(p)||p<1||!Number.isSafeInteger(off)||off<0||!/^\d+(?:[.,]\d{1,2})?$/.test(val('byT').trim())||t<0)return toast('Vérifie la date, les paquets entiers et le total payé.'); if (t == null) return toast('Indique le prix d’un paquet ou le total payé.');
-      if(commit('Achat enregistré, stock mis à jour', () => { const ref = E.ref(S, val('byR')); E.buy(S, ref.id, { packs: p, received: p + off, total: t, date: val('byD'), dlc: val('byL'), loc: val('byE'), store: ref.store, lotNo: val('byN').trim() }); S.purchases.push({ id: E.uid('p'), date: val('byD'), store: ref.store, total: t, key: '', lines: [{ refId: ref.id, packs: p, received:p+off, total: t }] }); if (S.shop[ref.ingId]) delete S.shop[ref.ingId]; after && after(); })) closeSheet(); };
+      if(commit('Achat enregistré, stock mis à jour', () => { const ref = E.ref(S, val('byR')); E.offerBuy(S,ref.id,{packs:p,free:off,price:numv('byU'),deal:readOffer(),total:t,date:val('byD'),dlc:val('byL'),loc:val('byE'),store:ref.store,lotNo:val('byN').trim()}); after && after(); })) closeSheet(); };
   } });
 }
 /* quantité avec − et + (au moins 1) */
@@ -3432,18 +3871,18 @@ ACT.consumeQuick = el => { const id0 = el && el.dataset && el.dataset.id;
  const options=E.stockIndex(S).items.filter(i=>E.stock(S,i.id)>0);
  if(!options.length || (id0&&!options.some(i=>i.id===id0)))return toast('Aucun stock disponible à déduire.');
  sheet('Déclarer une consommation', () => `<label class="f"><span>Produit</span><select class="i" id="csI">${options.map(i => `<option value="${i.id}" ${i.id === id0 ? 'selected' : ''}>${esc(i.name)} · ${q(E.stock(S, i.id), i.unit)}</option>`).join('')}</select></label><div class="grid2"><label class="f"><span>Quantité</span><input class="i" inputmode="decimal" id="csQ" placeholder="en g, ml ou pièces"></label><label class="f"><span>Motif</span><select class="i" id="csT"><option value="utilisation perso">Utilisation personnelle</option><option value="perte">Perte</option><option value="péremption">Péremption</option><option value="essai">Essai technique</option></select></label></div><button class="btn p w" style="margin-top:12px" id="csGo">Déduire du stock</button>`, { mount: b => $('#csGo', b).onclick = () => { const qn = numv('csQ'); if (!(qn > 0)) return; if(qn>E.stock(S,val('csI')))return toast('Stock insuffisant. Vérifie la quantité.'); commit('Consommation enregistrée', () => { const c = E.consume(S, val('csI'), qn, { type: val('csT') }); if (c.short) setTimeout(() => toast('Stock insuffisant : manque ' + q(c.short, E.ing(S, val('csI')).unit) + ' signalé'), 600); }); closeSheet(); } }); };
-ACT.weigh = el => { const i = E.ing(S, el.dataset.id); sheet('Peser le reste · ' + i.name, () => `<p class="muted sm">Stock théorique : ${q(E.stock(S, i.id), i.unit)}.</p><label class="f"><span>Quantité réellement présente (${i.unit})</span><input class="i" inputmode="decimal" id="wgQ"></label><button class="btn p w" style="margin-top:12px" id="wgGo">Corriger</button>`, { mount: b => $('#wgGo', b).onclick = () => { const v = numv('wgQ'); if (v == null || v < 0) return; commit('Stock corrigé (mouvement tracé)', () => E.correct(S, i.id, v, 'pesée')); closeSheet(); } }); };
+ACT.weigh = el => { const i = E.ing(S, el.dataset.id); sheet('Peser le reste · ' + i.name, () => `<p class="muted sm">Stock théorique : ${q(E.stock(S, i.id), i.unit)}.</p><label class="f"><span>Quantité réellement présente (${i.unit})</span><input class="i" inputmode="decimal" id="wgQ"></label><label class="f">Date limite si ajout de stock<input type="date" class="i" id="wgD"></label><button class="btn p w" style="margin-top:12px" id="wgGo">Corriger</button>`, { mount: b => $('#wgGo', b).onclick = () => { const v = numv('wgQ'); if (v == null || v < 0) return; commit('Stock corrigé (mouvement tracé)', () => E.correct(S, i.id, v, 'pesée',val('wgD'))) && closeSheet(); } }); };
 ACT.finished = el => commit('Produit terminé : stock à zéro', () => E.correct(S, el.dataset.id, 0, 'produit terminé'));
 ACT.lot = el => { const l = S.lots.find(x => x.id === el.dataset.id), i = E.ing(S, l.ingId); sheet('Lot · ' + i.name, () => `<table class="t"><tbody><tr><td>Reste</td><td class="n">${q(l.qty, i.unit)} / ${q(l.init, i.unit)}</td></tr><tr><td>Coût du lot</td><td class="n">${l.unitCost == null ? 'inconnu' : eur(l.unitCost * (i.unit === 'pc' ? 1 : 1000)) + perUnitLabel(i.unit)}</td></tr><tr><td>Acheté</td><td class="n">${fd(l.date)}</td></tr><tr><td>Ouvert</td><td class="n">${l.opened ? fd(l.opened) : '—'}</td></tr><tr><td>Date limite</td><td class="n">${l.dlc ? fd(l.dlc) : 'non renseignée'}</td></tr><tr><td>Référence</td><td class="n">${esc((E.ref(S, l.refId) || {}).name || '—')}</td></tr></tbody></table>${(() => { const used = S.productions.filter(p => (p.taken || []).some(t => t.lotId === l.id)); return used.length ? `<p class="sm" style="margin:10px 0 0">Utilisé dans : ${used.map(p => `<button class="lnk" data-act="prod" data-id="${p.id}">${esc(p.label || recName(p.recipeId))} (${fd(p.date)})</button>`).join(' · ')}</p>` : ''; })()}
   <div class="grid2"><label class="f"><span>Peser ce lot (${i.unit})</span><input class="i" inputmode="decimal" id="ltQ" value="${E.r2(l.qty)}"></label><label class="f"><span>Emplacement</span><select class="i" id="ltL">${['Placard', 'Réserve', 'Réfrigérateur', 'Congélateur', 'Laboratoire'].map(x => `<option ${x === l.loc ? 'selected' : ''}>${x}</option>`).join('')}</select></label><label class="f"><span>Date limite</span><input class="i" type="date" id="ltD" value="${l.dlc}"></label><label class="f"><span>N° de lot fournisseur</span><input class="i" id="ltN" value="${esc(l.lotNo || '')}"></label></div>
-  <div class="btns" style="margin-top:12px"><button class="btn p" id="ltGo">Enregistrer</button><button class="btn" id="ltO">${l.opened ? 'Déjà ouvert' : 'Ouvrir le paquet'}</button><button class="btn" data-act="lotCost" data-id="${l.id}">${l.unitCost == null ? 'Renseigner le coût' : 'Corriger le coût'}</button><button class="btn d" id="ltP">Perte / jeté</button></div><p class="xs muted">Seul ce lot est modifié. Chaque correction crée un mouvement tracé.</p>`,
-  { mount: b => { $('#ltGo', b).onclick = () => commit('Lot mis à jour', () => { const nq = numv('ltQ'); if (nq != null && Math.abs(nq - l.qty) > 1e-9) { E.move(S, { type: 'correction', ingId: l.ingId, qty: nq - l.qty, note: 'pesée du lot' }); l.qty = Math.max(0, nq); } if (val('ltL') !== l.loc) E.transfer(S, l.id, val('ltL')); l.dlc = val('ltD'); l.lotNo = val('ltN').trim(); }) && closeSheet();
+  <div class="btns" style="margin-top:12px"><button class="btn p" id="ltGo">Enregistrer</button><button class="btn" id="ltO">${l.opened ? 'Déjà ouvert' : 'Ouvrir le paquet'}</button><button class="btn" data-act="lotOffer" data-id="${l.id}">${l.offer?'Promo · '+esc(l.offer.label):'Promo'}</button><button class="btn" data-act="lotCost" data-id="${l.id}">${l.unitCost == null ? 'Renseigner le coût' : 'Corriger le coût'}</button><button class="btn d" id="ltP">Perte / jeté</button></div><p class="xs muted">Seul ce lot est modifié. Chaque correction crée un mouvement tracé.</p>`,
+  { mount: b => { $('#ltGo', b).onclick = () => commit('Lot mis à jour', () => { const nq = numv('ltQ'); if (nq != null && Math.abs(nq - l.qty) > 1e-9) { E.move(S, { type: 'correction', ingId: l.ingId, qty: nq - l.qty, note: 'pesée du lot' }); l.qty = Math.max(0, nq); } if (val('ltL') !== l.loc) E.transfer(S, l.id, val('ltL')); E.checkExpiry(val('ltD'),l.date);l.dlc = val('ltD'); l.lotNo = val('ltN').trim(); }) && closeSheet();
     $('#ltO', b).onclick = () => { if (!l.opened) commit('Paquet ouvert', () => { l.opened = E.today(); }); };
     $('#ltP', b).onclick = () => commit('Perte enregistrée', () => { E.move(S, { type: 'perte', ingId: l.ingId, qty: -l.qty, cost: l.qty * (l.unitCost || 0) }); l.qty = 0; }) && closeSheet(); } }); };
 ACT.prep = el => { const p = S.preps.find(x => x.id === el.dataset.id); sheet(recName(p.recipeId), () => `<table class="t"><tbody><tr><td>Quantité</td><td class="n">${q(p.qty, 'g')} / ${q(p.init, 'g')}</td></tr><tr><td>Coût restant</td><td class="n">${eur(p.qty * p.unitCost)}</td></tr><tr><td>Fabriqué</td><td class="n">${fd(p.date)}</td></tr><tr><td>Limite renseignée</td><td class="n">${p.dlc ? fd(p.dlc) : '—'}</td></tr></tbody></table>
  <div class="grid2"><label class="f"><span>Utilisé (g)</span><input class="i" inputmode="decimal" id="ppQ"></label><label class="f"><span>Emplacement</span><select class="i" id="ppL">${['Réfrigérateur', 'Congélateur', 'Laboratoire'].map(x => `<option ${x === p.loc ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div>
  <div class="btns" style="margin-top:12px"><button class="btn p" id="ppGo">Enregistrer</button><button class="btn" data-act="labelP" data-id="${p.id}">Étiquette</button><button class="btn d" id="ppX">Jeter</button></div><p class="xs muted">Utiliser une préparation ne redéduit pas ses ingrédients.</p>`, { mount: b => { $('#ppGo', b).onclick = () => commit('Préparation mise à jour', () => { const u = numv('ppQ'); if (u > 0) E.consumePrep(S, p.recipeId, Math.min(u, p.qty)); if (val('ppL') !== p.loc) { p.loc = val('ppL'); } }) && closeSheet(); $('#ppX', b).onclick = () => commit('Préparation jetée (perte tracée)', () => { E.move(S, { type: 'perte prépa', recipeId: p.recipeId, qty: -p.qty, cost: p.qty * p.unitCost }); p.qty = 0; }) && closeSheet(); } }); };
-ACT.inventory = () => sheet('Inventaire rapide', () => `<p class="muted sm">Corrige seulement ce qui diffère, puis valide en une fois. Dernier inventaire : ${S.settings.lastInv ? fdl(S.settings.lastInv) : 'jamais'}.</p><div class="list">${E.stockIndex(S).items.map(i => `<div class="row" style="cursor:default"><span class="t"><b>${esc(i.name)}</b><span>théorique ${q(E.stock(S, i.id), i.unit)}</span></span><input class="i" style="width:100px" inputmode="decimal" id="iv_${i.id}" placeholder="${E.r2(E.stock(S, i.id))}"></div>`).join('')}</div><button class="btn p w" style="margin-top:12px" id="ivGo">Valider l’inventaire</button>`, { mount: b => $('#ivGo', b).onclick = () => { let n = 0; commit('Inventaire validé', () => { for (const i of E.stockIndex(S).items) { const v = numv('iv_' + i.id); if (v != null && v >= 0) { if (E.correct(S, i.id, v, 'inventaire')) n++; } } S.settings.lastInv = E.today(); }); closeSheet(); toast(n + ' correction(s) tracée(s)'); } });
+ACT.inventory = () => sheet('Inventaire rapide', () => `<p class="muted sm">Corrige seulement ce qui diffère, puis valide en une fois. Dernier inventaire : ${S.settings.lastInv ? fdl(S.settings.lastInv) : 'jamais'}.</p><div class="list">${E.stockIndex(S).items.map(i => `<div class="row" style="cursor:default"><span class="t"><b>${esc(i.name)}</b><span>théorique ${q(E.stock(S, i.id), i.unit)}</span><details><summary class="xs">Date si ajout</summary><input class="i" type="date" aria-label="Date limite du nouveau lot" id="ivD_${i.id}"></details></span><input class="i" style="width:100px" inputmode="decimal" id="iv_${i.id}" placeholder="${E.r2(E.stock(S, i.id))}"></div>`).join('')}</div><button class="btn p w" style="margin-top:12px" id="ivGo">Valider l’inventaire</button>`, { mount: b => $('#ivGo', b).onclick = () => { let n = 0; if(!commit('Inventaire validé', () => { for (const i of E.stockIndex(S).items) { const v = numv('iv_' + i.id); if (v != null && v >= 0) { if (E.correct(S, i.id, v, 'inventaire',val('ivD_'+i.id))) n++; } } S.settings.lastInv = E.today(); }))return; closeSheet(); toast(n + ' correction(s) tracée(s)'); } });
 ACT.newIng = () => sheet('Nouveau produit', () => `<p class="muted sm">L’essentiel suffit : le reste peut attendre.</p><label class="f"><span>Produit</span><input class="i" id="niN" placeholder="Ex. Sucre roux"></label><div class="grid2"><label class="f"><span>Unité de recette</span><select class="i" id="niU"><option value="g">grammes</option><option value="ml">millilitres</option><option value="pc">pièces</option></select></label><label class="f"><span>Catégorie</span><input class="i" id="niC" value="Divers" list="icats"><datalist id="icats">${[...new Set(S.ings.map(i => i.cat))].map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
  <label class="f"><span>Marque</span><input class="i" id="niB"></label><label class="f"><span>Magasin</span><input class="i" id="niS" value="E.Leclerc"></label><label class="f"><span>Conditionnement</span><input class="i" inputmode="decimal" id="niZ" placeholder="1000"></label><label class="f"><span>Prix (€)</span><input class="i" inputmode="decimal" id="niP"></label></div><div id="niI" class="note" style="margin-top:10px">Saisis le conditionnement et le prix.</div><button class="btn p w" style="margin-top:12px" id="niGo">Enregistrer</button>`,
  { mount: b => { const upd = () => { const z = numv('niZ'), p = numv('niP'), u = val('niU'); $('#niI', b).innerHTML = z > 0 && p != null ? `Prix ${u === 'pc' ? 'à la pièce' : u === 'g' ? 'au kg' : 'au litre'} : <b>${eur(p / z * (u === 'pc' ? 1 : 1000))}</b> · au ${u === 'pc' ? 'pièce' : u === 'g' ? 'gramme' : 'ml'} : ${eur(p / z, 4)}${u !== 'pc' ? ` · 250 ${u} : ${eur(p / z * 250)}` : ''}` : 'Saisis le conditionnement et le prix.'; }; ['niZ', 'niP', 'niU'].forEach(i => $('#' + i, b).oninput = upd);
@@ -3476,12 +3915,12 @@ function refEditor(ingId, r0) {
 }
 ACT.setFav = el => commit('Référence favorite', () => { const r = E.ref(S, el.dataset.id); E.ing(S, r.ingId).fav = r.id; });
 ACT.recPrice = el => { const r = E.ref(S, el.dataset.id); sheet('Nouveau relevé · ' + r.name, () => `<div class="grid2"><label class="f"><span>Prix (€)</span><input class="i" inputmode="decimal" id="rpP" value="${(E.lastPrice(r).normalPrice??E.lastPrice(r).price)}"></label><label class="f"><span>Type</span><select class="i" id="rpK"><option value="relevé">Relevé en magasin</option><option value="payé">Prix réellement payé</option></select></label><label class="f"><span>Date</span><input class="i" type="date" id="rpD" value="${E.today()}"></label><label class="f"><span>Magasin</span><input class="i" id="rpS" value="${esc(r.store)}"></label></div><button class="btn p w" style="margin-top:12px" id="rpGo">Enregistrer</button><p class="xs muted">Un relevé ne change pas la quantité en stock.</p>`, { mount: b => $('#rpGo', b).onclick = () => { const p = numv('rpP'); if (p == null) return; commit('Prix enregistré', () => E.recordPrice(S, r.id, p, val('rpK'), { date: val('rpD'), store: val('rpS') })); closeSheet(); } }); };
-ACT.editIng = el => { const i = E.ing(S, el.dataset.id); sheet('Fiche · ' + i.name, () => `<label class="f"><span>Nom</span><input class="i" id="eiN" value="${esc(i.name)}"></label><label class="f"><span>Synonymes (séparés par des virgules)</span><input class="i" id="eiS" value="${esc((i.syn || []).join(', '))}"></label>
+ACT.editIng = el => { const i = E.ing(S, el.dataset.id); sheet('Fiche · ' + i.name, () => `<label class="f"><span>Nom</span><input class="i" id="eiN" value="${esc(i.name)}"></label>${i.ind?'':`<label class="f"><span>Famille dans les recettes</span><input class="i" id="eiFamily" maxlength="70" value="${esc(i.family||'')}" placeholder="${esc(E.familyName(i.name)||i.name)}"></label><p class="xs muted">Laisse vide pour le classement automatique. Ex. Beurre pour un beurre de tourage.</p>`}<label class="f"><span>Synonymes (séparés par des virgules)</span><input class="i" id="eiS" value="${esc((i.syn || []).join(', '))}"></label>
  <div class="grid2"><label class="f"><span>Périssable (FEFO)</span><select class="i" id="eiP"><option value="0">Non</option><option value="1" ${i.perish ? 'selected' : ''}>Oui</option></select></label><label class="f"><span>Densité (g/ml)</span><input class="i" inputmode="decimal" id="eiD" value="${i.density || ''}"></label>${i.unit === 'pc' ? `<label class="f"><span>Poids moyen par pièce (g)</span><input class="i" inputmode="decimal" id="eiW" value="${i.pieceW || ''}"></label>` : ''}</div>
  <label class="f"><span>Caractéristiques (clé : valeur, une par ligne)</span><textarea class="i" id="eiT">${esc(Object.entries(i.tech || {}).map(([k, v]) => k + ' : ' + v).join('\n'))}</textarea></label>
  <label class="f" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="eiDoc" ${i.algDoc ? 'checked' : ''} style="width:22px;height:22px;accent-color:var(--ch)"> <span style="margin:0">Allergènes vérifiés sur l’emballage</span></label>
  <table class="t"><tbody>${E.ALG.map(([k, l]) => `<tr><td>${esc(l)}</td><td class="n"><select class="i" style="min-height:36px;padding:4px 8px;width:auto" id="al_${k}"><option value="">—</option><option value="P" ${i.alg[k] === 'P' ? 'selected' : ''}>Présent</option><option value="T" ${i.alg[k] === 'T' ? 'selected' : ''}>Traces</option></select></td></tr>`).join('')}</tbody></table>
- <button class="btn p w" style="margin-top:12px" id="eiGo">Enregistrer</button>`, { mount: b => $('#eiGo', b).onclick = () => { commit('Fiche enregistrée', () => { i.name = val('eiN') || i.name; i.syn = val('eiS').split(',').map(s => s.trim()).filter(Boolean); i.perish = val('eiP') === '1'; i.density = numv('eiD') || undefined; if (i.unit === 'pc') i.pieceW = numv('eiW') || undefined; i.tech = Object.fromEntries(val('eiT').split('\n').map(l => l.split(':')).filter(p => p.length > 1).map(([k, ...v]) => [k.trim(), v.join(':').trim()])); i.algDoc = $('#eiDoc').checked; i.alg = {}; for (const [k] of E.ALG) { const v = val('al_' + k); if (v) i.alg[k] = v; } }); closeSheet(); } }); };
+ <button class="btn p w" style="margin-top:12px" id="eiGo">Enregistrer</button>`, { mount: b => $('#eiGo', b).onclick = () => { commit('Fiche enregistrée', () => { i.name = val('eiN') || i.name; if(!i.ind)i.family=val('eiFamily').trim(); i.syn = val('eiS').split(',').map(s => s.trim()).filter(Boolean); i.perish = val('eiP') === '1'; i.density = numv('eiD') || undefined; if (i.unit === 'pc') i.pieceW = numv('eiW') || undefined; i.tech = Object.fromEntries(val('eiT').split('\n').map(l => l.split(':')).filter(p => p.length > 1).map(([k, ...v]) => [k.trim(), v.join(':').trim()])); i.algDoc = $('#eiDoc').checked; i.alg = {}; for (const [k] of E.ALG) { const v = val('al_' + k); if (v) i.alg[k] = v; } }); closeSheet(); } }); };
 ACT.tool = el => { const t = S.tools.find(x => x.id === (el.dataset && el.dataset.id)) || null, d = t || { name: '', cat: 'Divers', dims: '', qty: 1, reusable: true, notes: '' };
   sheet(t ? 'Matériel' : 'Nouveau matériel', () => `<label class="f"><span>Nom</span><input class="i" id="tlN" value="${esc(d.name)}"></label><div class="grid2"><label class="f"><span>Dimensions / capacité</span><input class="i" id="tlD" value="${esc(d.dims)}"></label><label class="f"><span>Quantité</span><input class="i" inputmode="numeric" id="tlQ" value="${d.qty}"></label><label class="f"><span>Puissance (W)</span><input class="i" inputmode="numeric" id="tlW" value="${d.watts || ''}"></label><label class="f"><span>Type</span><select class="i" id="tlR"><option value="1">Réutilisable</option><option value="0" ${d.reusable ? '' : 'selected'}>Consommable</option></select></label></div><label class="f"><span>Notes</span><textarea class="i" id="tlNo">${esc(d.notes || '')}</textarea></label><button class="btn p w" style="margin-top:12px" id="tlGo">Enregistrer</button>`,
   { mount: b => $('#tlGo', b).onclick = () => { if (!val('tlN').trim()) return; commit('Matériel enregistré', () => { const x = t || { id: E.uid('t'), cat: 'Divers' }; Object.assign(x, { name: val('tlN'), dims: val('tlD'), qty: numv('tlQ') || 0, watts: numv('tlW') || undefined, reusable: val('tlR') === '1', notes: val('tlNo') }); if (!t) S.tools.push(x); }); closeSheet(); } }); };
@@ -3521,7 +3960,7 @@ ACT.quick = () => sheet('Action rapide', () => `<style>.qg{display:grid;grid-tem
 ACT.goShop = () => { closeSheet(); go('shop'); }; ACT.goCalc = () => { closeSheet(); go('calc'); };
 ACT.say = el => sendChat(el.dataset.t);
 ACT.clearChat = () => commit('Conversation effacée', () => { S.chat = []; });
-ACT.actDo = el => { const m = S.chat.find(x => x.role === 'act' && x.act.id === el.dataset.id); if (!m) return; commit(el.dataset.k === 'no' ? 'Action annulée' : 'Action appliquée', () => applyAct(m.act, el.dataset.k), el.dataset.k !== 'no'); };
+ACT.actDo = el => { const m = S.chat.find(x => x.role === 'act' && x.act.id === el.dataset.id); if (!m) return; commit(el.dataset.k === 'no' ? 'Action annulée' : 'Action appliquée', () => applyAct(m.act, el.dataset.k, $('#actExpiry_'+m.act.id)?.value||''), el.dataset.k !== 'no'); };
 
 /* données */
 function copy(t) { try { navigator.clipboard.writeText(t).then(() => toast('Copié'), () => fallbackCopy(t)); } catch (e) { fallbackCopy(t); } }
@@ -3617,7 +4056,7 @@ document.addEventListener('input', e => {
   if (d.sim) updSim(d.sim);
   if (d.calc) ({ q: updQuant, e: updEnergy, b: updBread, c: updConv, t: updTour, ch: updChoc })[d.calc]();
   if (d.pat) updPattern();
-  if (d.tl != null) { const l = PH.res.lines[+d.tl]; l[d.k] = d.k === 'sel' || d.k === 'unit' || d.k === 'newName' ? t.value : numv(t.id); if (d.k === 'sel'){const r=E.ref(S,t.value);if(r){l.unit=r.unit;l.size=r.size;}refreshSheet();} }
+  if (d.tl != null) { const l = PH.res.lines[+d.tl]; l[d.k] = d.k === 'sel' || d.k === 'unit' || ['newName','stockExpiry','stockLot'].includes(d.k) ? t.value : numv(t.id); if (d.k === 'sel'){const r=E.ref(S,t.value);if(r){l.unit=r.unit;l.size=r.size;}refreshSheet();} }
 });
 document.addEventListener('change', e => {
   const t = e.target, d = t.dataset;
@@ -4094,7 +4533,7 @@ async function handleCode(code) {
   let p = null, status = 'err';
   try {
     const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 9000);
-    const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_fr,brands,quantity,product_quantity,product_quantity_unit,ingredients_text_fr,ingredients_text,allergens_tags,traces_tags`, { signal: ctl.signal });
+    const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=generic_name_fr,generic_name,product_name,product_name_fr,brands,quantity,product_quantity,product_quantity_unit,ingredients_text_fr,ingredients_text,allergens_tags,traces_tags`, { signal: ctl.signal });
     clearTimeout(to);
     if (res.status === 404) status = 'none'; else if (!res.ok) throw new Error('HTTP ' + res.status);
     else { const j = await res.json(); if (j && j.status === 1 && j.product) { p = j.product; status = 'ok'; } else status = 'none'; }
@@ -4114,7 +4553,7 @@ function offToRes(code, p) {
   if (size > 0) { if (u === 'g' || u === 'ml') unit = u; else if (u === 'kg') { size *= 1000; unit = 'g'; } else if (u === 'l') { size *= 1000; unit = 'ml'; } else if (u === 'cl') { size *= 10; unit = 'ml'; } }
   if (!unit) { const ps = p.quantity ? parseSize(String(p.quantity)) : null; if (ps) { size = ps.size; unit = ps.unit; } else size = null; }
   const map = t => [...new Set((t || []).map(x => OFF_ALG[x]).filter(Boolean))], al = map(p.allergens_tags);
-  return { name: String(p.product_name_fr || p.product_name || '').trim() || null, brand: String(p.brands || '').split(',')[0].trim() || null, size, unit: unit || 'g', price: null, kgShown: null, store: null, barcode: code, promo: null,
+  return { genericName:String(p.generic_name_fr||p.generic_name||"").trim(), name: String(p.product_name_fr || p.product_name || '').trim() || null, brand: String(p.brands || '').split(',')[0].trim() || null, size, unit: unit || 'g', price: null, kgShown: null, store: null, barcode: code, promo: null,
     composition: String(p.ingredients_text_fr || p.ingredients_text || '').trim() || null, allergens: al, traces: map(p.traces_tags).filter(a => !al.includes(a)), unsure: size ? [] : ['size'] };
 }
 ACT.bcCreate = el => {
@@ -4213,10 +4652,10 @@ function linesHTML(r, f) {
       continue;
     }
     const ing = E.ing(S, l.id); if (!ing) continue;
-    const up = E.ingUnitPrice(S, l.id);
+    const up = E.ingUnitPrice(S, E.lineKey(l)),chosen=l.refId&&E.ref(S,l.refId);
     const qtxt = ing.ind ? 'quelques gouttes' : l.qs ? 'QS' : l.unk ? '?' : l.disp ? q(l.disp.qty * f, l.disp.unit) : q(qq, ing.unit);
     const sub = l.disp && !l.qs && !l.unk ? `<br><span class="xs muted">≈ ${q(qq, ing.unit)} pour les stocks</span>` : ing.pieceW && ing.unit === 'pc' && qq ? `<br><span class="xs muted">≈ ${q(qq * ing.pieceW, 'g')}</span>` : '';
-    out += `<div class="ln" data-go="ing" data-id="${l.id}" style="cursor:pointer"><span>${gloss(l.label || ing.name)}${sub}${note}${link}${methodBtns(l.label || ing.name, r.id, ['methode_beurre'])}</span><span class="qq">${qtxt}</span><span class="cc">${l.qs || l.unk ? '—' : up == null ? 'prix ?' : eur(up * qq)}</span></div>`;
+    out += `<div class="ln" data-go="ing" data-id="${l.id}" style="cursor:pointer"><span>${gloss(l.label || ing.name)}${l.refId?`<br><span class="sm muted">${chosen&&!chosen.archived?esc([chosen.name,chosen.brand,chosen.store].filter(Boolean).join(' · ')):'Produit à choisir'}</span>`:''}${sub}${note}${link}${methodBtns(l.label || ing.name, r.id, ['methode_beurre'])}</span><span class="qq">${qtxt}</span><span class="cc">${l.qs || l.unk ? '—' : up == null ? 'prix ?' : eur(up * qq)}</span></div>`;
   }
   return `<style>.lgrp{padding:12px 16px 4px;font:700 12px/1.3 var(--tx, inherit);letter-spacing:.06em;text-transform:uppercase;color:var(--ca)}</style><div class="list">${out}</div>`;
 }
@@ -4349,7 +4788,7 @@ const METH = { back: null };
    La progression est gardée sur l'appareil : on peut fermer l'appli et reprendre. */
 let FAB = null, wake = null, tick = null;
 const FABK = spaceKey('grameo.fabrication'), FAB_COL = ['var(--go)', 'var(--sa)', 'var(--am)', 'var(--rd)', 'var(--nv)'];
-const fabSave = () => { try { if (!FAB) localStorage.removeItem(FABK); else localStorage.setItem(FABK, JSON.stringify({ parts: FAB.parts, doses:FAB.doses, phase: FAB.phase, step: FAB.step, done: FAB.done, sub: FAB.sub, ck: FAB.ck, actual: FAB.actual, started: FAB.started, splits:FAB.splits, signature:FAB.signature })); return true; } catch (e) { toast('Progression non sauvegardée. Garde cet écran ouvert.');return false; } };
+const fabSave = () => { try { if (!FAB) localStorage.removeItem(FABK); else localStorage.setItem(FABK, JSON.stringify({ parts: FAB.parts, fills:FAB.fills, doses:FAB.doses, phase: FAB.phase, step: FAB.step, done: FAB.done, sub: FAB.sub, ck: FAB.ck, actual: FAB.actual, started: FAB.started, splits:FAB.splits, signature:FAB.signature })); return true; } catch (e) { toast('Progression non sauvegardée. Garde cet écran ouvert.');return false; } };
 const fabSaved = () => { try { const o = JSON.parse(localStorage.getItem(FABK) || 'null'); return o && Array.isArray(o.parts) && o.parts.length ? o : null; } catch (e) { return null; } };
 
 /* ---- étapes : titre, découpage en phrases, fusion ---- */
@@ -4432,8 +4871,8 @@ function fabSignature(f){
     Object.entries(partNeeds(p,{}).ing).map(([id,v])=>[E.ing(S,id)?.ind?E.norm(E.ing(S,id).name):id,v])])]);
 }
 function resetWeights(){
-  if((Object.keys(FAB.doses||{}).length||Object.keys(FAB.actual).length||Object.values(FAB.ck).some(Boolean)||Object.keys(FAB.done).length)&&!confirm('Modifier la fabrication efface les pesées et les étapes cochées. Continuer ?'))return false;
-  Object.assign(FAB,{actual:{},doses:{},splits:{},ck:{},done:{},sub:{},step:0,signature:null,phase:'prep'});return true;
+  if((FAB.fills?.length||Object.keys(FAB.doses||{}).length||Object.keys(FAB.actual).length||Object.values(FAB.ck).some(Boolean)||Object.keys(FAB.done).length)&&!confirm('Modifier la fabrication efface les pesées et les étapes cochées. Continuer ?'))return false;
+  Object.assign(FAB,{actual:{},fills:[],doses:{},splits:{},ck:{},done:{},sub:{},step:0,signature:null,phase:'prep'});return true;
 }
 function fabCalc() {
   const f = FAB, avail = E.prepAvail(S), n = { ing: {}, preps: {}, errors: [] }; f.per = [];
@@ -4468,7 +4907,7 @@ function openFab() {
 function fabEnd() { FAB = null; fabSave(); try { wake && wake.release(); } catch (e) { } wake = null; renderFab(); render(); }
 ACT.fabClose = () => {
   const f = FAB; if (!f) return;
-  const progress = Object.keys(f.actual).length || f.phase !== 'prep' || Object.keys(f.done).length || Object.values(f.ck).some(Boolean);
+  const progress = f.fills?.length || Object.keys(f.actual).length || f.phase !== 'prep' || Object.keys(f.done).length || Object.values(f.ck).some(Boolean);
   if (!progress) return fabEnd();
   sheet('Quitter la fabrication ?', () => `<p class="muted">Ta progression est gardée sur cet appareil : tu pourras reprendre à l’étape ${f.step + 1} depuis l’accueil.</p>
    <div class="btns" style="margin-top:12px"><button class="btn p" data-act="fabLater">Reprendre plus tard</button><button class="btn" data-act="sclose">Continuer</button></div>
@@ -4535,6 +4974,8 @@ function runFab(f, provisional) {
     if(JSON.stringify(n.ing)!==JSON.stringify(f.per[i].ing))throw Error('Ingrédients modifiés. Reprends les pesées.');
     if(JSON.stringify(n.preps)!==JSON.stringify(f.per[i].preps))throw Error('Stock de préparations modifié. Revois les pesées.');
   }
+  const plan=E.fillPlan(S,f);
+  if(plan.stale)throw Error('Le stock ou les quantités ont changé. Vérifie les compléments.');
   const total = f.n.ing, prev = JSON.stringify(S), out = [];
   try {
     for (let i = 0; i < f.parts.length; i++) {
@@ -4543,7 +4984,7 @@ function runFab(f, provisional) {
       const doses=f.doses?.[i]||{};
       if(p.kind==='item'&&P(p.projectId)?.items.find(it=>it.id===p.itemId)?.recipeId!==p.recipeId)throw Error('Recette du projet modifiée. Relance depuis le projet.');
       for(const id in need)if(!need[id]&&E.ing(S,id)?.ind&&doses[id]===undefined)throw Error('Précise les gouttes ou choisis « Je n’ai pas compté » · '+E.ing(S,id).name);
-      const opt = { actual, provisional, doses };
+      const opt = { actual, provisional, doses, fills:plan.fills[i] };
       if (p.kind === 'item') out.push(E.produceItem(S, p.projectId, p.itemId, opt));
       else if (p.kind === 'base') { E.produceBase(S, p.recipeId, p.factor, Object.assign(opt, { produced: numv('fbQ'), dlc: val('fbD'), loc: val('fbL') })); out.push(S.productions[S.productions.length - 1]); }
       else out.push(E.produceFree(S, p.recipeId, p.factor, opt));
@@ -4635,6 +5076,47 @@ function bindDoses(){
   }
   update();
 }
+function fillPanel(f,plan){
+  if(plan.stale)return `<div class="note r">Stock ou pesée modifiés. Vérifie les compléments avant de continuer.<button class="btn w" data-act="resetFill">Revoir les choix</button></div>`;
+  const opts=[];
+  const html=plan.rows.map(row=>{
+    if(!row.options.length&&!row.chosen.length)return '';
+    const u=E.ing(S,row.id).unit;
+    const show=(o,chosen)=>{
+      const r=E.pinned(S,o.to),al=E.prodAllergens(S,{id:'preview',taken:o.lots});
+      const allergens=Object.entries(al.res).map(([k,v])=>(E.ALG.find(a=>a[0]===k)?.[1]||k)+(v==='T'?' (traces)':'')).join(', ');
+      const expiry=o.lots.map(l=>l.dlc?fd(l.dlc):'non renseignée').join(', ');
+      return `<div style="border-top:1px solid var(--ln);padding-top:10px;margin-top:10px">
+       <b>${esc([r.name,r.brand,r.store].filter(Boolean).join(' · '))}</b>
+       <div class="sm">${q(o.qty,u)} · ${o.cost==null?'Prix inconnu':eur(o.cost)} · Date limite ${esc(expiry)}</div>
+       <p class="sm">Allergènes · ${esc(allergens||'aucun indiqué')}${al.unknown.length?' · Étiquette à vérifier':''}</p>
+       ${chosen?'<span class="chip g">Complément choisi</span>':`<button class="btn w" data-act="useFill" data-n="${opts.push(o)-1}">Compléter avec ${q(o.qty,u)}</button>`}
+       </div>`;
+    };
+    return `<div class="panel" style="padding:14px;margin:12px 0">
+      <b>${esc(ingName(row.id))}</b>${f.parts.length>1?' · '+esc(f.names[row.k]):''}
+      <p class="sm">Besoin ${q(row.qty,u)} · ${q(row.primary,u)} du produit prévu</p>
+      ${row.chosen.map(x=>show(x,true)).join('')}
+      <p class="note ${row.left>1e-9?'a':'g'}">${row.left>1e-9?'Il manque '+q(row.left,u):'Quantité complète · '+q(row.qty,u)}</p>
+      ${row.options.length?'<div class="sm">Vérifie la composition et la compatibilité avec la recette. Ce choix vaut pour cette fabrication uniquement.</div>':''}
+      ${row.options.map(x=>show(x,false)).join('')}</div>`;
+  }).join('');
+  f.fillOptions=opts;
+  return html+(f.fills?.length?'<button class="btn w" data-act="undoFill">Annuler le dernier complément</button>':'');
+}
+function changeFill(fills){
+  const values=['fbQ','fbD','fbL'].map(id=>[id,$('#'+id)?.value]);
+  FAB.fills=fills;fabSave();renderFab();
+  for(const [id,v] of values)if(v!=null&&$('#'+id))$('#'+id).value=v;
+}
+ACT.useFill=el=>{
+  const o=FAB?.fillOptions?.[+el.dataset.n];if(!o||!el.isConnected)return;
+  const fills=[...(FAB.fills||[]),{k:o.k,from:o.from,token:o.token}];
+  if(E.fillPlan(S,{...FAB,fills}).stale){changeFill(FAB.fills||[]);return toast('Disponibilité modifiée. Vérifie le produit.');}
+  changeFill(fills);
+};
+ACT.undoFill=()=>changeFill(FAB.fills.slice(0,-1));
+ACT.resetFill=()=>changeFill([]);
 function renderFab(top) {
   const el = $('#fabv'); if (!FAB) { el && el.remove(); return; }
   const sig=fabSignature(FAB);
@@ -4643,6 +5125,19 @@ function renderFab(top) {
   }
   FAB.signature=sig;
   fabCalc(); const f = FAB; if (!f.parts.length) return fabEnd();
+  const plan=E.fillPlan(S,f);
+  if(f.fills?.length){
+    const costs=Object.fromEntries(Object.entries(f.n.ing).filter(([id,v])=>v||!E.ing(S,id)?.ind).map(([id,v])=>[id,f.actual[id]??v]));
+    let extra=0;
+    for(const row of plan.rows)if(row.chosen.length){
+      costs[row.id]-=row.qty;
+      extra+=row.primaryCost??NaN;
+      for(const choice of row.chosen)extra+=choice.cost??NaN;
+    }
+    const c=E.costOf(S,Object.fromEntries(Object.entries(costs).filter(([,v])=>v>1e-9)));
+    for(const [id,v] of Object.entries(f.n.preps))extra+=v*(E.prepCostInStock(S,id,E.today(),v)??NaN);
+    f.est=plan.stale||plan.rows.some(r=>r.left>1e-9)||!Number.isFinite(extra)||c.missing.length||f.n.errors.length?null:c.total+extra;
+  }
   const N = f.steps.length, nd = Object.keys(f.done).filter(k => f.done[k] && +k < N).length, mix = f.parts.length > 1;
   const dot = i => mix ? `<span class="fdot" style="background:${FAB_COL[i % FAB_COL.length]}"></span>` : '';
   const head = `<div style="display:flex;align-items:center;gap:8px"><button class="ib" data-act="fabClose" aria-label="Quitter">${ico('back', 2.2)}</button><span class="chip g">${f.phase === 'prep' ? 'Préparer' : f.phase === 'end' ? 'Terminer' : 'Étapes'}</span><span class="muted sm">${wake ? 'écran maintenu allumé' : ''}</span></div>
@@ -4651,7 +5146,7 @@ function renderFab(top) {
   let body = '';
   if (f.phase === 'prep') {
     const ids = Object.keys(f.n.ing).filter(id=>f.n.ing[id]||!E.ing(S,id)?.ind), done = ids.filter(id => f.ck[id]).length, common = f.steps.filter(g => g.items.length > 1).length;
-    const sh = ids.filter(id => E.stock(S, id) + 1e-9 < (f.actual[id] ?? f.n.ing[id]));
+    const sh = ids.filter(id=>plan.rows.some(x=>x.id===id&&x.left>1e-9));
     body = `<div class="sec"><h2>${mix ? 'Recettes mélangées' : 'Quantité'}</h2></div>
     <div class="panel">${f.parts.map((p, i) => { const r = E.rec(S, p.recipeId), pr = p.kind === 'item' ? P(p.projectId) : null; return `<div class="fpart"><span class="av">${recArt(r)}</span><span style="min-width:0"><b>${dot(i)}${esc(r.name)}</b><span class="sm muted" style="display:block">${r.portions ? nf(r.portions * p.factor, 1) + ' ' + PU(r) + ' · ' : ''}× ${nf(p.factor, 3)} · ${q(E.effYield(r) * p.factor, 'g')}${pr ? ' · projet ' + esc(pr.name) : ''}</span>
       <span class="btns" style="margin-top:8px">${p.kind === 'item' ? '<span class="xs muted">Quantité réglée par le projet</span>' : `<button class="btn" style="min-height:40px" data-act="fabScale" data-i="${i}">${ico('scale')} Parts ou dimensions</button>`}${mix ? `<button class="btn" style="min-height:40px" data-act="fabRm" data-i="${i}">Retirer</button>` : ''}</span></span></div>`; }).join('')}</div>
@@ -4661,7 +5156,7 @@ function renderFab(top) {
     ${subsNote(f)}
     ${Object.keys(f.n.preps).length ? `<div class="note g" style="margin-top:10px">Depuis ton stock : ${Object.keys(f.n.preps).map(id => recName(id) + ' ' + q(f.n.preps[id], 'g')).join(', ')}. Leurs ingrédients ne sont pas redéduits.</div>` : ''}
     <div class="sec"><h2>Pesées${mix ? ' (total)' : ''}</h2><span class="muted sm">${done}/${ids.length}</span></div>
-    <div class="list">${ids.map(id => { const ing = E.ing(S, id), v = f.actual[id] ?? f.n.ing[id], st = E.stock(S, id), parts = mix ? f.per.map((ni, i) => ni.ing[id] ? dot(i) + q(f.splits?.[id]?.[i]??ni.ing[id], ing.unit) : '').filter(Boolean).join(' · ') : ''; return `<div class="fing ${f.ck[id] ? 'on' : ''}"><button class="ck ${f.ck[id] ? 'on' : ''}" style="border:2px solid var(--ln);cursor:pointer" data-act="fck" data-id="${id}" aria-label="Pesé : ${esc(ing.name)}">${ico('check', 3)}</button><span class="nm"><b style="font-size:16.5px">${esc(ing.name)}</b><br><span class="xs muted">${parts ? parts + '<br>' : ''}stock ${q(st, ing.unit)}${st < v ? ' · <span style="color:var(--rd)">insuffisant</span>' : ''}</span></span><span style="text-align:right"><span class="big">${qi(v, ing)}</span><br><button class="lnk xs" data-act="fadj" data-id="${id}">quantité réelle</button></span></div>`; }).join('')}</div>
+    <div class="list">${ids.map(id => { const ing = E.ing(S, id), v = f.actual[id] ?? f.n.ing[id], st = E.stock(S, id), parts = mix ? f.per.map((ni, i) => ni.ing[id] ? dot(i) + q(f.splits?.[id]?.[i]??ni.ing[id], ing.unit) : '').filter(Boolean).join(' · ') : ''; return `<div class="fing ${f.ck[id] ? 'on' : ''}"><button class="ck ${f.ck[id] ? 'on' : ''}" style="border:2px solid var(--ln);cursor:pointer" data-act="fck" data-id="${id}" aria-label="Pesé : ${esc(ing.name)}">${ico('check', 3)}</button><span class="nm"><b style="font-size:16.5px">${esc(ing.name)}</b><br><span class="xs muted">${parts ? parts + '<br>' : ''}stock ${q(st, ing.unit)}${sh.includes(id)?' · <span style="color:var(--rd)">insuffisant</span>':st<v?' · complété':''}</span></span><span style="text-align:right"><span class="big">${qi(v, ing)}</span><br><button class="lnk xs" data-act="fadj" data-id="${id}">quantité réelle</button></span></div>`; }).join('')}</div>
     ${sh.length ? `<div class="note a" style="margin-top:12px">Stock insuffisant pour ${sh.map(ingName).map(esc).join(', ')}. Tu pourras corriger à la validation, à la fin.</div>` : ''}
     <button class="btn p w fdone" style="margin-top:18px" data-act="fabSteps">${N ? `${nd ? 'Reprendre les étapes' : 'C’est prêt : voir les étapes'} (${N})` : 'Terminer'} ${ico('play')}</button>`;
   } else if (f.phase === 'steps' && N) {
@@ -4690,7 +5185,7 @@ function renderFab(top) {
     <button class="btn w" style="margin-top:12px" data-act="fabDrop">Terminer sans déduire le stock</button>`;
   }
   const y = el.scrollTop;
-  el.innerHTML = FAB_CSS + `<div class="w">${head}<div id="doseBox">${dosePanel(f)}</div>${body}</div>`;
+  el.innerHTML = FAB_CSS + `<div class="w">${head}${f.phase==='steps'?'':fillPanel(f,plan)}<div id="doseBox">${dosePanel(f)}</div>${body}</div>`;
   bindDoses(); hydrate(el); el.scrollTop = top ? 0 : y; fabSave();
 }
 function tickTimers() { } // ancien minuteur du mode fabrication : remplacé par timer.js
@@ -5183,7 +5678,7 @@ function subsPanel(p) {
 const COLORS = ['Blanc', 'Noir', 'Rouge', 'Jaune', 'Bleu', 'Vert', 'Orange', 'Rose', 'Violet', 'Marron', 'Doré', 'Argenté'];
 let COL = null;
 ACT.colorants = () => { COL = { picks: {}, ml:'', rate:'', other: '', price: '', store: '', brand: '', date: E.today() }; sheet('Lot de colorants', colBody); };
-function colKeep() { if (!COL) return; for (const k of ['ml','rate','price', 'store', 'brand', 'date', 'other']) { const e = $('#co_' + k); if (e) COL[k] = e.value; } }
+function colKeep() { if (!COL) return; for (const k of ['dlc','lot','ml','rate','price', 'store', 'brand', 'date', 'other']) { const e = $('#co_' + k); if (e) COL[k] = e.value; } }
 function colTotal() { return Object.values(COL.picks).reduce((a, n) => a + n, 0); }
 function colBody() {
   const c = COL, n = colTotal(), price = parseFloat(String(c.price).replace(',', '.')), per = n && price >= 0 ? price / n : null;
@@ -5196,6 +5691,7 @@ function colBody() {
   <p class="xs muted">Sans mesure, 20 gouttes/ml est une estimation. Pour ajuster, compte les gouttes nécessaires pour remplir 1 ml. Sans volume, seul le suivi en pots est disponible.</p>
   <div class="grid2"><label class="f"><span>Prix du lot (€)</span><input class="i" inputmode="decimal" id="co_price" value="${esc(c.price)}" placeholder="ex. 12,90"></label><label class="f"><span>Magasin</span><input class="i" id="co_store" value="${esc(c.store)}"></label>
   <label class="f"><span>Marque</span><input class="i" id="co_brand" value="${esc(c.brand)}" placeholder="facultatif"></label><label class="f"><span>Date d’achat</span><input class="i" type="date" id="co_date" value="${esc(c.date)}"></label></div>
+  <div class="grid2"><label class="f">Date limite commune<input type="date" class="i" id="co_dlc" value="${esc(c.dlc||'')}"></label><label class="f">N° de lot commun<input class="i" id="co_lot" placeholder="Facultatif" value="${esc(c.lot||'')}"></label></div>
   <div class="sec"><h2 style="font-size:17px">Couleurs</h2><span class="muted sm">${n} pot${n > 1 ? 's' : ''}</span></div>
   <div style="display:flex;flex-wrap:wrap;gap:8px">${[...new Set([...COLORS, ...Object.keys(c.picks)])].map(k => `<button class="chip ${c.picks[k] ? 'g' : ''}" style="min-height:40px;padding:0 14px;font-size:14px" data-act="colTap" data-k="${esc(k)}">${esc(k)}${c.picks[k] ? ' ×' + c.picks[k] : ''}</button>`).join('')}</div>
   <div style="display:flex;gap:8px;margin-top:10px"><input class="i" id="co_other" value="${esc(c.other)}" placeholder="Couleur spéciale (ex. bleu canard)"><button class="btn" data-act="colOther">${ico('plus')} Ajouter</button></div>
@@ -5230,7 +5726,7 @@ ACT.colSave = () => {
       let ref = S.refs.find(r => r.ingId === ing.id && r.size===1 && (r.bottleMl||0)===vol && (r.dropsMl||20)===(rate||20) && !r.archived && E.norm(r.name) === E.norm(nm) && E.norm(r.store || '') === E.norm(c.store || ''));
       if (!ref) { ref = { id: E.uid('r'), ingId: ing.id, name: nm, brand: c.brand.trim(), store: c.store.trim(), size: 1, unit: 'pc', barcode: '', tag: '', prices: [], confirmedAt: '', composition: '', promo: '' }; S.refs.push(ref); if (!ing.fav) ing.fav = ref.id; }
       if(vol)Object.assign(ref,{bottleMl:vol,dropsMl:rate||20,calibrated:!!rate||!!ref.calibrated});
-      E.buy(S, ref.id, { packs, total: per * packs, date, store: c.store, purchaseId:pur.id });
+      E.buy(S, ref.id, { packs, total: per * packs, date,dlc:c.dlc||'',lotNo:c.lot||'',store: c.store, purchaseId:pur.id });
       const lineTotal=E.r2(E.r2((allocated+packs)*per)-E.r2(allocated*per));allocated+=packs;
       pur.lines.push({ refId: ref.id, packs, total: lineTotal });
     }

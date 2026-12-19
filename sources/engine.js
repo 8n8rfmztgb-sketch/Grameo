@@ -17,11 +17,40 @@ const E = (() => {
   ];
 
   /* ---- accès ---- */
-  E.ing = (S, id) => S.ings.find(x => x.id === id) || virtualTint(id);
+  // La ligne garde son ingrédient d’origine. La clé de calcul isole la référence choisie.
+  E.productKey=refId=>'ref_'+refId;
+  E.pinned=(S,id)=>typeof id==='string'&&id.startsWith('ref_')&&!S.ings.some(i=>i.id===id)?E.ref(S,id.slice(4)):null;
+  E.baseId=(S,id)=>E.pinned(S,id)?.ingId||id;
+  E.lineKey=l=>l.refId&&l.type!=='r'?E.productKey(l.refId):l.id;
+  E.ing=(S,id)=>{
+    const r=E.pinned(S,id);
+    if(!r)return S.ings.find(x=>x.id===id)||virtualTint(id);
+    const i=S.ings.find(x=>x.id===r.ingId);
+    return i&&{...i,id,fav:r.id,name:[i.name,r.name,r.brand,r.store].filter(Boolean).filter((x,j,a)=>a.indexOf(x)===j).join(' · ')};
+  };
+  E.familyName=(label,hint='')=>{
+    for(const text of [label,hint]){
+      const n=E.norm(String(text||'').replace(/œ/gi,'oe'));
+      if(/^(?:pate a sucre|beurre (?:de (?!tourage\b)|d )|lait (?:de |d )|creme (?:de |d )|chocolat en poudre|sucre vanille|levure chimique|levure de boulanger|farine (?:de |d )(?!ble\b|froment\b)|chocolatine|pain |biscuit |gateau |arome |colorant )/.test(n))continue;
+      if(/^(?:la )?belle des pres (?:doux|beurre|demi sel)\b/.test(n))return 'Beurre';
+      if(/^(?:du |de la |le |la |les |l |bio )?oeufs?\b/.test(n))return 'Œufs';
+      for(const family of ['Beurre','Farine','Sucre','Chocolat','Crème','Lait','Vanille','Miel','Sel','Huile','Gélatine','Mascarpone','Cacao','Amandes','Noisettes','Pistaches','Fraises','Framboises','Citrons','Pommes','Poires','Bananes','Yaourt','Fécule','Cassonade']){
+        const root=E.norm(family).replace(/s$/,'');
+        if(new RegExp('^(?:(?:du|de la|le|la|les|l|bio) )?'+root+'s?(?: |$)').test(n))return family;
+      }
+    }
+    return '';
+  };
+  E.familyOf=i=>i.family||E.familyName(i.name)||i.name;
+  E.familyRefs=(S,i)=>i&&!i.ind&&!i.untracked?S.refs.filter(r=>{
+    if(r.archived||r.unit!==i.unit)return false;
+    const owner=E.ing(S,r.ingId);
+    return owner&&!owner.ind&&!owner.untracked&&owner.unit===i.unit&&E.norm(E.familyOf(owner))===E.norm(E.familyOf(i));
+  }):[];
   E.ref = (S, id) => S.refs.find(x => x.id === id);
   E.rec = (S, id) => S.recipes.find(x => x.id === id);
   E.proj = (S, id) => S.projects.find(x => x.id === id);
-  E.refsOf = (S, ingId) => S.refs.filter(r => r.ingId === ingId && !r.archived);
+  E.refsOf = (S, ingId) => E.pinned(S,ingId)?[E.pinned(S,ingId)].filter(r=>!r.archived):S.refs.filter(r => r.ingId === ingId && !r.archived);
 
   /* ---- prix ---- */
   E.lastPrice = ref => ref && ref.prices.length ? ref.prices[ref.prices.length - 1] : null;
@@ -49,7 +78,10 @@ const E = (() => {
   /* ---- lots & stock ---- */
   // un lot n'est utilisable qu'à partir de sa date d'entrée et jusqu'à sa date limite
   E.usable = (lot, today = E.today()) => lot.qty > 1e-9 && (!lot.date || lot.date <= today) && !(lot.dlc && lot.dlc < today);
-  E.lotsOf = (S, ingId, today) => S.lots.filter(l => l.ingId === ingId && E.usable(l, today));
+  E.lotsOf = (S, ingId, today) => {
+    const r=E.pinned(S,ingId);
+    return S.lots.filter(l=>l.ingId===(r?.ingId||ingId)&&(!r||l.refId===r.id)&&E.usable(l,today));
+  };
   // Un ingrédient d'une fiche n'est pas une entrée en stock.
   E.stockIndex = S => {
     const history=new Set(), expired=new Set(), tracked=new Set(), internal=new Set(), regular=new Set();
@@ -83,11 +115,17 @@ const E = (() => {
   E.stockValue = (S, today) => S.lots.filter(l => E.usable(l, today) && Number.isFinite(l.unitCost)).reduce((a, l) => a + l.qty * l.unitCost, 0);
   E.orderLots = (S, ingId, today) => {
     const ing = E.ing(S, ingId), ls = E.lotsOf(S, ingId, today).slice();
-    if (ing && ing.perish) ls.sort((a, b) => (a.dlc || '9999').localeCompare(b.dlc || '9999') || a.date.localeCompare(b.date));
+    if (ls.some(l=>l.dlc) || ing?.perish) ls.sort((a, b) => (a.dlc || '9999').localeCompare(b.dlc || '9999') || a.date.localeCompare(b.date));
     else ls.sort((a, b) => a.date.localeCompare(b.date) || (a.n || 0) - (b.n || 0));
     return ls;
   };
   E.move = (S, m) => { const x = Object.assign({ id: E.uid('m'), date: E.today(), at: new Date().toISOString() }, m); S.moves.push(x); return x; };
+  E.checkExpiry=(dlc,date)=>{
+    if(!dlc)return;
+    const d=new Date(dlc+'T00:00:00Z');
+    if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==dlc)throw Error('Date limite invalide.');
+    if(date&&dlc<date)throw Error('La date limite précède la date d’achat. Vérifie le lot.');
+  };
   E.addLot = (S, { ingId, refId, qty, unitCost, date, dlc, loc, purchaseId, note, lotNo }) => {
     const lot = { id: E.uid('l'), n: S.lots.length, ingId, refId, qty: +qty, init: +qty, unitCost: unitCost == null || !Number.isFinite(+unitCost) ? null : +unitCost, date: date || E.today(), dlc: dlc || '', loc: loc || 'Placard', purchaseId: purchaseId || '', opened: '', lotNo: lotNo || '', note: note || '' };
     S.lots.push(lot); return lot;
@@ -103,32 +141,139 @@ const E = (() => {
       if (rest <= 1e-9) break;
       const t = Math.min(l.qty, rest); l.qty -= t; rest -= t;
       if (!Number.isFinite(l.unitCost)) unknown = true; else cost += t * l.unitCost;
-      const al = E.lotAlg(S, l); taken.push({ ingId, lotId: l.id, qty: t, lotNo: l.lotNo || '', refId: l.refId || '', alg: al.alg, algDoc: al.doc });
+      const al = E.lotAlg(S, l); taken.push({ ingId:l.ingId, lotId: l.id, qty: t, lotNo: l.lotNo || '', refId: l.refId || '', alg: al.alg, algDoc: al.doc });
     }
     const used = qty - rest;
-    if (used > 0) E.move(S, { type: meta.type || 'conso', ingId, qty: -used, taken, unknown, cost, projectId: meta.projectId || '', prodId: meta.prodId || '', note: meta.note || '', date: meta.date });
+    if (used > 0) E.move(S, { type: meta.type || 'conso', ingId:E.baseId(S,ingId), qty: -used, taken, unknown, cost, projectId: meta.projectId || '', prodId: meta.prodId || '', note: meta.note || '', date: meta.date });
     return { taken, cost, short: rest > 1e-9 ? rest : 0, unknown };
   };
   E.transfer = (S, lotId, loc) => { const l = S.lots.find(x => x.id === lotId); const from = l.loc; l.loc = loc; E.move(S, { type: 'transfert', ingId: l.ingId, qty: 0, note: from + ' → ' + loc }); };
-  E.correct = (S, ingId, target, reason = 'correction inventaire') => {
+  E.correct = (S, ingId, target, reason = 'correction inventaire',dlc='') => {
     const cur = E.stock(S, ingId), d = target - cur;
     if (Math.abs(d) < 1e-9) return 0;
     if (d < 0) E.consume(S, ingId, -d, { type: reason === 'perte' ? 'perte' : 'correction', note: reason });
-    else { E.addLot(S, { ingId, refId: (E.favRef(S, ingId) || {}).id, qty: d, unitCost: E.ingUnitPrice(S, ingId), note: reason }); E.move(S, { type: 'correction', ingId, qty: d, note: reason }); }
+    else { E.checkExpiry(dlc,E.today());const ref=E.favRef(S,ingId);E.addLot(S, { ingId:E.baseId(S,ingId), refId: ref?.id,dlc,qty: d, unitCost: E.ingUnitPrice(S, ingId), note: reason }); E.move(S, { type: 'correction', ingId, qty: d, note: reason }); }
     return d;
   };
 
   /* ---- achats ---- */
   E.buy = (S, refId, { packs = 1, total, date, store, dlc, loc, purchaseId, kind = 'payé', received, lotNo, bulk=false } = {}) => {
     const ref = E.ref(S, refId); if (!ref) throw new Error('Référence inconnue');
+    E.checkExpiry(dlc,date||E.today());
     const recv = received ?? packs;
     if((bulk ? !(Number.isFinite(packs)&&packs>0&&recv===packs) : !Number.isSafeInteger(packs)||packs<1||!Number.isSafeInteger(recv)||recv<packs)||!Number.isFinite(total)||total<0||!Number.isFinite(ref.size)||ref.size<=0||ref.unit!==E.ing(S,ref.ingId)?.unit) throw Error('Vérifie les paquets, le total et l’unité du produit.'); // ex. 2 achetés + 1 offert => packs 2, received 3
     const qty = recv * ref.size, unitCost = total / qty;
-    E.recordPrice(S, refId, total / recv, kind, { date, store, src: purchaseId ? 'ticket' : 'achat' }).normalPrice = total / packs;
+    const paid=E.recordPrice(S, refId, total / recv, kind, { date, store, src: purchaseId ? 'ticket' : 'achat' });paid.normalPrice=total/packs;
     const lot = E.addLot(S, { ingId: ref.ingId, refId, qty, unitCost, date, dlc, loc, purchaseId, lotNo });
+    paid.lotId=lot.id;lot.packs=packs;lot.received=recv;lot.paidTotal=total;
     E.move(S, { type: 'achat', ingId: ref.ingId, qty, cost: total, note: ref.name, date: date || E.today(), lotId: lot.id });
-    if(S.shop)delete S.shop[ref.ingId];
+    if(S.shop){delete S.shop[ref.ingId];delete S.shop[E.productKey(ref.id)];}
     return lot;
+  };
+  // Offres exprimées en centimes. Une remise ne modifie jamais le tarif habituel.
+  E.offerQuote=(price,packs,deal)=>{
+    const gross=Math.round(price*100);
+    if(!Number.isFinite(price)||price<=0||Math.abs(price*100-gross)>1e-6||!Number.isSafeInteger(gross*packs)||!Number.isSafeInteger(packs)||packs<1)throw Error('Indique le prix habituel par paquet et la quantité.');
+    const count=deal.kind==='pair'?Math.floor(packs/2):deal.count;
+    if(!Number.isSafeInteger(count)||count<1||count>packs)throw Error('Vérifie le nombre de paquets remisés. Pour une paire, indique au moins deux paquets.');
+    const rate=deal.kind==='pair'?60:deal.rate;
+    if(deal.kind!=='amount'&&(!Number.isFinite(rate)||rate<=0||rate>100))throw Error('Remise attendue entre 0 et 100 %.');
+    const discount=deal.kind==='amount'?Math.round(deal.amount*100):Math.round(gross*rate/100+1e-9)*count;
+    if(!Number.isSafeInteger(discount)||discount<=0||discount>gross*count)throw Error('Vérifie la remise sur le ticket.');
+    return {normal:price,packs,count,discount:discount/100,net:(gross*count-discount)/100,total:(gross*packs-discount)/100,
+      label:deal.kind==='amount'?'-'+(discount/100).toFixed(2).replace('.',',')+' €':'−'+rate+' %'};
+  };
+  E.offerBuy=(S,refId,o)=>{
+    const r=E.ref(S,refId),p={id:E.uid('p'),date:o.date||E.today(),store:o.store||r?.store||'',key:'',lines:[],total:0};
+    if(!r||r.archived)throw Error('Choisis le produit.');
+    if(!Number.isSafeInteger(o.free??0)||(o.free??0)<0)throw Error('Nombre de paquets offerts invalide.');
+    const lines=[];
+    function append(ref,qty,total,meta,offer=null){
+      if(!qty)return;
+      if(!ref||ref.archived||!(ref.size>0)||ref.unit!==E.ing(S,ref.ingId)?.unit||!Number.isSafeInteger(qty)||qty<1||!Number.isFinite(total)||total<0)throw Error('Vérifie la référence, la quantité et le prix.');
+      E.checkExpiry(meta.dlc,p.date);
+      lines.push({refId:ref.id,packs:qty,received:qty+(meta.free||0),total,dlc:meta.dlc||'',lotNo:meta.lotNo||'',offer});
+    }
+    const deal=o.deal;
+    if(!deal)append(r,o.packs,o.total,o);
+    else{
+      if(o.free)throw Error('Enregistre les paquets offerts séparément de la remise.');
+      if(deal.kind==='mixed'){
+        const other=E.ref(S,deal.refId);
+        if(!other||other.id===refId||o.packs!==1)throw Error('Choisis une autre référence et un seul premier paquet.');
+        if(!Number.isFinite(o.price)||o.price<0||Math.abs(o.price*100-Math.round(o.price*100))>1e-6)throw Error('Indique le prix du premier paquet.');
+        const offer=E.offerQuote(deal.price,1,{kind:'percent',rate:60,count:1});
+        append(r,1,o.price,o);append(other,1,offer.net,deal,offer);
+      }else{
+        const offer=E.offerQuote(o.price,o.packs,deal);
+        append(r,o.packs-offer.count,E.r2((o.packs-offer.count)*o.price),o);
+        append(r,offer.count,offer.net,o,offer);
+      }
+    }
+    for(const line of lines){
+      const lot=E.buy(S,line.refId,{...line,date:p.date,store:p.store,loc:o.loc,purchaseId:p.id});
+      const paid=E.lastPrice(E.ref(S,line.refId));paid.src='achat';
+      if(line.offer){lot.offer=line.offer;paid.normalPrice=line.offer.normal;paid.offer=line.offer.label;}
+      line.lotId=lot.id;p.lines.push(line);p.total=E.r2(p.total+line.total);
+    }
+    S.purchases.push(p);return p;
+  };
+  E.offerInfo=(S,l)=>{
+    const ref=E.ref(S,l.refId),packs=l.received??(ref?Math.round(l.init/ref.size):0);
+    if(!ref||!Number.isFinite(l.unitCost)||!Number.isSafeInteger(packs)||packs<1||Math.abs(l.init-ref.size*packs)>1e-6||l.packs&&l.packs!==packs)
+      throw Error('Vérifie le format et le coût de ce lot. Les paquets offerts ou le vrac se corrigent avec « Corriger le coût ».');
+    const old=E.r2(l.paidTotal??l.init*l.unitCost);
+    // Les anciennes versions ne reliaient pas toujours l’achat à son lot.
+    const candidates=S.purchases.flatMap(p=>(p.lines||[]).map(line=>({p,line}))).filter(({p,line})=>
+      line.lotId?line.lotId===l.id:(!l.purchaseId||l.purchaseId===p.id)&&p.date===l.date&&line.refId===l.refId&&
+      (line.received??line.packs)===packs&&Math.abs(line.total-old)<.005);
+    const exact=candidates.filter(x=>x.line.lotId===l.id);
+    const unique=candidates.length===1&&(l.purchaseId||S.lots.filter(x=>x.date===l.date&&x.refId===l.refId&&x.init===l.init&&Math.abs(x.unitCost-l.unitCost)<1e-9).length===1);
+    const link=exact[0]||(unique?candidates[0]:null);
+    const historical=ref.prices.filter(x=>!x.lotId&&x.kind==='payé'&&x.date===l.date&&Math.abs(x.price*packs-old)<.005);
+    const paid=ref.prices.find(x=>x.lotId===l.id)||(link&&historical.length===1&&S.lots.filter(x=>x.refId===l.refId&&x.date===l.date).length===1?historical[0]:null);
+    return {ref,packs,old,link,paid,normal:l.offer?.normal??paid?.normalPrice??E.r2(old/packs)};
+  };
+  E.correctOffer=(S,id,price,deal)=>{
+    const l=S.lots.find(x=>x.id===id);if(!l)throw Error('Lot introuvable.');
+    const {ref,packs,old,link,paid}=E.offerInfo(S,l);
+    const offer=deal?E.offerQuote(price,packs,deal):null;
+    if(!offer&&!l.offer)throw Error('Ce lot ne comporte pas de remise.');
+    const count=offer?.count||packs,full=packs-count,qty=count*ref.size;
+    const net=offer?offer.net:E.r2(l.offer.normal*packs),total=offer?offer.total:net;
+    if(full&&qty>l.qty+1e-8)throw Error('La quantité remisée dépasse le stock restant. Vérifie les paquets déjà utilisés.');
+    if(full&&l.offer)throw Error('Retire d’abord la remise existante avant de séparer ce lot.');
+    const delta=E.r2(total-old);
+    if(link&&link.p.total+delta<-.001)throw Error('Le nouveau total est incohérent avec le ticket.');
+    let target=l;
+    if(full){
+      // Les utilisations antérieures restent rattachées à la partie au prix normal.
+      target={...l,id:E.uid('l'),n:S.lots.length,init:qty,qty,opened:'',packs:count,received:count,splitFrom:l.id};
+      l.qty=Math.max(0,l.qty-qty);l.init-=qty;l.received=l.packs=full;l.paidTotal=E.r2(price*full);
+      S.lots.push(target);E.setLotCost(S,l.id,price/ref.size);
+      if(paid){paid.lotId=l.id;paid.price=price;paid.normalPrice=price;}
+    }
+    target.offer=offer;target.paidTotal=net;
+    E.setLotCost(S,target.id,net/qty);
+    if(link){
+      const {p,line}=link;p.total=E.r2(p.total+delta);
+      if(full){Object.assign(line,{packs:full,received:full,lotId:l.id,total:l.paidTotal});p.lines.push({...line,packs:count,received:count,lotId:target.id,total:net,offer});}
+      else Object.assign(line,{lotId:l.id,total:net,offer});
+      target.purchaseId=l.purchaseId=p.id;
+      if(p.key)p.key=E.ticketKey(p);
+    }
+    const entry={date:l.date,price:net/count,normalPrice:offer?.normal??net/count,lotId:target.id,offer:offer?.label||'',kind:'payé',store:ref.store,src:'correction promo'};
+    if(paid&&!full)Object.assign(paid,entry);
+    else{
+      const k=ref.prices.findIndex(x=>x.date>l.date);
+      ref.prices.splice(k<0?ref.prices.length:k,0,entry);
+    }
+    for(const m of S.moves)if(m.taken?.some(t=>t.lotId===l.id)){
+      const ls=m.taken.map(t=>S.lots.find(x=>x.id===t.lotId));
+      if(ls.every(x=>Number.isFinite(x?.unitCost)))m.cost=m.taken.reduce((v,t,k)=>v+t.qty*ls[k].unitCost,0);
+    }
+    E.move(S,{type:'correction promo',ingId:l.ingId,qty:0,lotId:target.id,cost:delta,note:(offer?'Promo '+offer.label:'Promo retirée')+' · '+count+' paquet(s) · '+old+' € → '+total+' €'});
+    return target;
   };
   E.ticketKey = t => [String(t.store || '').toLowerCase().trim(), t.date, (+t.total).toFixed(2)].join('|');
   E.ticketDuplicate = (S, t) => {
@@ -140,11 +285,12 @@ const E = (() => {
   };
   E.importPurchase = (S, t) => {
     const dup=E.ticketDuplicate(S,t); if (dup==='identique'||(dup && !t.confirmDistinct)) throw new Error('Ticket déjà importé');
+    for(const l of t.lines)if(l.refId)E.checkExpiry(l.dlc,t.date||E.today());
     const p = { id: E.uid('p'), date: t.date, store: t.store, photoHash:t.photoHash||'', total: +t.total, key: t.fromTicket ? E.ticketKey(t) : '', lines: [] };
     for (const ln of t.lines) {
       if (!ln.refId) continue;
-      E.buy(S, ln.refId, { packs: ln.packs, received: ln.received, total: ln.total, date: t.date, store: t.store, purchaseId: p.id, dlc: ln.dlc, lotNo: ln.lotNo });
-      p.lines.push({ refId: ln.refId, packs: ln.packs, received:ln.received??ln.packs, total: ln.total });
+      const lot=E.buy(S, ln.refId, { packs: ln.packs, received: ln.received, total: ln.total, date: t.date, store: t.store, purchaseId: p.id, dlc: ln.dlc, lotNo: ln.lotNo });
+      p.lines.push({ lotId:lot.id,refId: ln.refId, packs: ln.packs, received:ln.received??ln.packs, dlc:ln.dlc||'',lotNo:ln.lotNo||'',total: ln.total });
     }
     S.purchases.push(p); return p;
   };
@@ -204,8 +350,82 @@ const E = (() => {
     if(!(Number.isFinite(qty)&&qty>1e-9&&Number.isFinite(ml)&&Number.isFinite(cost)))throw Error('Vérifie le réglage du flacon.');
     return {drops,qty,ml,cost:known?cost:null,remaining,estimate,lots};
   };
+  // D'abord les besoins normaux de toutes les recettes. Seul le solde
+  // des lots peut servir de complément, après les réservations.
+  E.fillPlan=(S,f)=>{
+    const sim={...S,lots:S.lots.map(l=>({...l})),moves:[]},rows=[],fills=f.parts.map(()=>[]);
+    const plans=f.per.map((n,k)=>{
+      const actual={};
+      for(const [id,v] of Object.entries(n.ing)){
+        const measured=f.actual?.[id];
+        const qty=measured!=null&&v>0?f.splits?.[id]?.[k]??measured*v/f.n.ing[id]:v;
+        actual[id]=qty;
+        const ing=E.ing(S,id);
+        if(!ing||ing.ind||ing.untracked||!(qty>0))continue;
+        const use=E.consume(sim,id,qty);
+        if(use.short>1e-9)rows.push({id,k,qty,primary:qty-use.short,primaryCost:use.unknown?null:use.cost,left:use.short,chosen:[],options:[]});
+      }
+      return actual;
+    });
+    if(!rows.length)return {rows,fills,plans,stale:!!f.fills?.length};
+    const reserved=E.activeProjects(S).filter(p=>E.RESERVING.includes(p.status)).map(p=>({...p,
+      items:p.items.filter(it=>!f.parts.some(x=>x.projectId===p.id&&x.itemId===it.id))}));
+    for(const n of Object.values(E.simulate(sim,reserved).per)){
+      for(const t of n.taken)if(t.lotId){
+        const l=sim.lots.find(x=>x.id===t.lotId);if(l)l.qty=Math.max(0,l.qty-t.qty);
+      }
+    }
+    const candidates=row=>{
+      const list=[];
+      for(const r of E.familyRefs(S,E.ing(S,E.baseId(S,row.id)))){
+        const to=E.productKey(r.id);
+        if(row.id===to||row.id===r.ingId)continue;
+        const available=E.stock(sim,to),qty=Math.min(row.left,available);
+        if(!(qty>1e-9))continue;
+        const tmp={...sim,lots:E.orderLots(sim,to).map(l=>({...l})),moves:[]};
+        const c=E.consume(tmp,to,qty);
+        const lots=c.taken.map(t=>({...t,dlc:sim.lots.find(l=>l.id===t.lotId)?.dlc||''}));
+        const cost=c.unknown?null:c.cost;
+        const token=JSON.stringify([row.k,row.id,row.qty,row.primary,to,r.name,r.brand,r.store,qty,cost,lots]);
+        list.push({to,qty,cost,lots,token,available,from:row.id,k:row.k});
+      }
+      return list;
+    };
+    for(const pick of f.fills||[]){
+      const row=rows.find(x=>x.id===pick.from&&x.k===pick.k);
+      const option=row&&candidates(row).find(x=>x.token===pick.token);
+      if(!option)return {rows,fills,plans,stale:true};
+      E.consume(sim,option.to,option.qty);
+      row.left=Math.max(0,row.left-option.qty);row.chosen.push(option);fills[row.k].push(option);
+    }
+    for(const row of rows)if(row.left>1e-9)row.options=candidates(row);
+    return {rows,fills,plans,stale:false};
+  };
+  function withFills(S,n,actual,picks){
+    if(!picks?.length)return;
+    const free=new Map(S.lots.map(l=>[l.id,l.qty]));
+    n.fills=[];
+    for(const pick of picks){
+      const {from,to,qty,lots}=pick,r=E.pinned(S,to);
+      if(!(from in n.ing)||!r||from===to||from===r.ingId||!Number.isFinite(qty)||qty<=0||
+        !E.familyRefs(S,E.ing(S,E.baseId(S,from))).some(x=>x.id===r.id))throw Error('Complément incompatible.');
+      const left=(actual[from]??n.ing[from])-qty;
+      if(left< -1e-9)throw Error('Complément trop important.');
+      actual[from]=Math.max(0,left);
+      let sum=0;
+      for(const t of lots){
+        const l=S.lots.find(x=>x.id===t.lotId);
+        if(!l||l.refId!==r.id||l.ingId!==r.ingId||!E.usable(l)||!Number.isFinite(t.qty)||t.qty<=0||free.get(l.id)+1e-9<t.qty)
+          throw Error('Lot du complément modifié. Revois les pesées.');
+        free.set(l.id,free.get(l.id)-t.qty);sum+=t.qty;
+      }
+      if(Math.abs(sum-qty)>1e-9)throw Error('Quantité du complément invalide.');
+      n.fills.push({from,to,qty,lots});
+    }
+  }
   function withDoses(S,n,opt){
     const actual={...opt.actual}; n.doses={};
+    withFills(S,n,actual,opt.fills);
     for(const id in n.ing)if(E.ing(S,id)?.ind&&n.ing[id]===0){
       const d=opt.doses?.[id];
       if(d!=null){const v=E.dose(S,id,d);n.doses[id]=v;actual[id]=v.qty;}
@@ -233,8 +453,15 @@ const E = (() => {
           if (!(ey > 0)) { out.errors.push('Rendement manquant : ' + sub.name); continue; }
           E.expand(S, ln.id, need / ey, out, opt, stack.concat(recipeId));
         }
-      } else out.ing[ln.id] = (out.ing[ln.id] || 0) + q;
+       } else {
+        const key=E.lineKey(ln),ref=ln.refId&&E.ref(S,ln.refId);
+        if(ln.refId&&(!ref||ref.archived||ref.ingId!==ln.id||ref.unit!==E.ing(S,ln.id)?.unit)){
+          out.errors.push('Produit à sélectionner de nouveau dans '+r.name);continue;
+        }
+        out.ing[key]=(out.ing[key]||0)+q;
+      }
     }
+    if(!stack.length)out.ing=Object.fromEntries(Object.entries(out.ing).sort(([a],[b])=>Number(!!E.pinned(S,b))-Number(!!E.pinned(S,a))));
     return stack.length || opt.raw ? out : E.colorize(S,out);
   };
   E.wouldCycle = (S, recipeId, subId) => { if (recipeId === subId) return true; const s = E.rec(S, subId); return !!s && s.lines.some(l => l.type === 'r' && E.wouldCycle(S, recipeId, l.id)); };
@@ -312,7 +539,12 @@ const E = (() => {
     for (const x of p.extras || []) if (!x.done) out.ing[x.ingId] = (out.ing[x.ingId] || 0) + x.qty;
     return out;
   };
-  E.reservations=(S,exceptId)=>E.simulate(S,E.activeProjects(S).filter(p=>E.RESERVING.includes(p.status)&&p.id!==exceptId)).ing;
+  E.aggregateNeeds=(S,needs)=>{
+    const out={...needs};
+    for(const [id,v] of Object.entries(needs)){const r=E.pinned(S,id);if(r)out[r.ingId]=(out[r.ingId]||0)+v;}
+    return out;
+  };
+  E.reservations=(S,exceptId)=>E.aggregateNeeds(S,E.simulate(S,E.activeProjects(S).filter(p=>E.RESERVING.includes(p.status)&&p.id!==exceptId)).ing);
   E.reserved=(S,ingId,exceptId)=>E.reservations(S,exceptId)[ingId]||0;
   E.activeProjects = S => S.projects.filter(p => E.ACTIVE.includes(p.status)).sort((a, b) => a.date.localeCompare(b.date));
   /* simulation commune aux besoins, aux courses et aux coûts : préparation par préparation, à sa date réelle */
@@ -343,7 +575,7 @@ const E = (() => {
   E.buyList = S => {
     const rows=E.shopping(S);
     for(const [id,x] of Object.entries(S.shop||{})){
-      if(!x?.manual || !E.ing(S,id) || rows.some(r=>r.ingId===id && r.missing>0))continue;
+      if(!x?.manual || !E.ing(S,id) || rows.some(r=>(r.ingId===id || (x.refId&&r.ref?.id===x.refId)) && r.missing>0))continue;
       const ref=E.ref(S,x.refId)||E.favRef(S,id),price=E.lastPrice(ref);
       const add={ingId:id,ref,manual:true,stock:E.stock(S,id),missing:ref?.size||1,packs:1,spend:price?(price.normalPrice??price.price):null};
       const found=rows.find(r=>r.ingId===id);
@@ -392,14 +624,23 @@ const E = (() => {
   /* ---- production : contrôle, fabrication stricte ou provisoire, régularisation ---- */
   E.checkBatch = (S, n, actual = {}) => {
     const short = [], unknown = [], invalid = [], prep = [], prepUnknown = [];
+    const allocated=new Map();
     for (const [id, v] of Object.entries(n.ing)) {
       const need = actual[id] ?? v;
       if (!Number.isFinite(need) || need < 0) { invalid.push(id); continue; }
       if (E.untracked(S, id)) continue;
       if(!need && E.ing(S,id)?.ind && !E.stock(S,id))short.push({ingId:id,need:1,avail:0,missing:1});
       let left = need;
-      for (const lot of E.orderLots(S, id)) { if (left <= 1e-9) break; if (!Number.isFinite(lot.unitCost)) { if (!unknown.includes(id)) unknown.push(id); } left -= lot.qty; }
+      for (const lot of E.orderLots(S, id)) { if (left <= 1e-9) break; const free=lot.qty-(allocated.get(lot.id)||0);if(free<=1e-9)continue;
+        if(!Number.isFinite(lot.unitCost)&&!unknown.includes(id))unknown.push(id);
+        const used=Math.min(free,left);allocated.set(lot.id,(allocated.get(lot.id)||0)+used);left-=used; }
       if (left > 1e-9) short.push({ ingId: id, need, avail: need - left, missing: left });
+    }
+    for(const pick of n.fills||[])for(const t of pick.lots){
+      const l=S.lots.find(x=>x.id===t.lotId),used=(allocated.get(t.lotId)||0)+t.qty;
+      if(!l||used>l.qty+1e-9)invalid.push(pick.to);
+      else if(!Number.isFinite(l.unitCost)&&!unknown.includes(pick.to))unknown.push(pick.to);
+      allocated.set(t.lotId,used);
     }
     const av = E.prepAvail(S);
     for (const [id, v] of Object.entries(n.preps)) { if (v > (av[id] || 0) + 1e-9) prep.push({ recipeId: id, missing: v - (av[id] || 0) }); else if (E.prepCostInStock(S, id, E.today(), v) == null) prepUnknown.push(id); }
@@ -425,6 +666,15 @@ const E = (() => {
         continue;
       }
       const c = E.consume(S, id, actual[id] ?? n.ing[id], { projectId: prod.projectId, prodId: prod.id, note: prod.label }); prod.taken.push(...c.taken); if (c.short) prod.pending.push({ kind: 'ing', id, qty: c.short }); }
+    if(n.fills?.length){
+      prod.fills=n.fills.map(({from,to,qty})=>({from,to,qty}));
+      for(const x of n.fills)for(const t of x.lots){
+        const l=S.lots.find(v=>v.id===t.lotId);
+        const c=E.consume({...S,lots:[l]},x.to,t.qty,{prodId:prod.id,projectId:prod.projectId,note:'Complément · '+prod.label});
+        if(c.short)throw Error('Stock du complément insuffisant.');
+        prod.taken.push(...c.taken);
+      }
+    }
     E.refreshProd(S, prod);
   }
   E.completeDose=(S,p,id,drops)=>{
@@ -533,7 +783,11 @@ const E = (() => {
     }
     return { res, unknown };
   };
-  E.recipeAllergens = (S, recipeId) => E.allergensOf(S, Object.keys(E.expand(S, recipeId, 1).ing));
+  E.recipeAllergens = (S, recipeId) => {
+    const n=E.expand(S,recipeId,1),a=E.allergensOf(S,Object.keys(n.ing));
+    if(n.errors.length)a.unknown.push('recette');
+    return a;
+  };
   E.projectAllergens = (S, p) => {
     const ids = new Set(); for (const it of p.items) Object.keys(E.itemNeeds(S, p, it, {}, 1).ing).forEach(x => ids.add(x));
     (p.extras || []).forEach(x => ids.add(x.ingId));

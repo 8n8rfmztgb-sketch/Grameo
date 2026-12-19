@@ -1,0 +1,46 @@
+const E=require('./engine'),{seedState}=require('./seed'),a=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
+const S=seedState(),ctx=vm.createContext({S,E,toast:()=>{},esc:String,q:String,eur:String,perKgOf:E.unitPrice,perUnitLabel:()=>''});
+function part(f,x,y){const s=fs.readFileSync(f+'.js','utf8'),i=s.indexOf(x);a.ok(i>=0);vm.runInContext(s.slice(i,s.indexOf(y,i)),ctx);}
+part('app4','function matchRef','function addScan');
+part('app4','const prodBaseName','document.addEventListener');
+part('app4','const GML','function pdUnitNote');
+part('app4','const algRe','/* ---- ticket');
+part('app5','function recipeProducts','function recipeEditor');
+for(const [n,f] of [['Belle des prés doux, 250 g','Beurre'],['Beurre de tourage','Beurre'],['Farine T55','Farine'],['Sucre glace','Sucre'],['Beurre de cacao',''],['Pâte à sucre noire',''],['Œufs frais','Œufs']])a.equal(E.familyName(n),f,n);
+const scan=(name,barcode)=>{
+  const d={name,barcode,size:250,unit:'g',brand:'Test',composition:'',allergens:['lait'],traces:[]};
+  const pk=ctx.ingPick(d,ctx.matchRef(d));a.equal(pk.newName,'Beurre');
+  return ctx.saveProduct({...d,family:pk.newName},pk.pre==='new'?'':pk.pre);
+};
+const A=scan('Belle des prés doux, 250 g','111'),B=scan('Beurre demi-sel','222');
+a.equal(scan(A.name,'111').id,A.id);a.equal(S.ings.length,1);a.equal(S.ings[0].name,'Beurre');a.equal(S.refs.length,2);
+A.alg={lait:'P'};B.alg={lait:'P',soja:'T'};A.algDoc=B.algDoc=true;
+E.buy(S,A.id,{total:1.81});E.buy(S,B.id,{total:3});
+const id=A.ingId,l={id,type:'i',qty:200};ctx.chooseRecipeProduct(l,B.id);
+a.equal(ctx.recipeMatches('beurre').length,1);a.match(ctx.recipeProducts(l,0),/Belle des prés/);
+a.equal(E.favRef(S,id).id,A.id);a.equal(E.lineKey(l),E.productKey(B.id));
+S.recipes.push({id:'r',name:'Test',yield:200,lines:[l]});
+const p={id:'p',date:E.today(),items:[{id:'it',recipeId:'r',factor:1}],status:'réservé'};S.projects.push(p);
+a.equal(E.reserved(S,id),200);a.equal(E.projectCost(S,p).food,2.4);a.equal(E.recipeAllergens(S,'r').res.soja,'T');
+a.equal(E.projectAllergens(S,p).res.soja,'T');
+l.qty=300;a.equal(E.shopping(S)[0].missing,50);a.equal(E.shopping(S)[0].ref.id,B.id);
+a.throws(()=>E.produceItem(S,'p','it'),/insuffisant/);a.equal(E.stock(S,id),500);
+l.qty=200;const prod=E.produceItem(S,'p','it');a.equal(prod.taken[0].refId,B.id);a.equal(prod.cost,2.4);
+a.equal(E.stock(S,E.productKey(A.id)),250);a.equal(E.stock(S,E.productKey(B.id)),50);
+const mix={id:'mix',lines:[{id,qty:270},{...l,qty:50}],yield:320};S.recipes.push(mix);
+a.throws(()=>E.produceFree(S,'mix',1),/insuffisant/);a.equal(E.stock(S,id),300);
+B.archived=true;a.throws(()=>E.produceFree(S,'r',1),/sélectionner/);a.ok(E.recipeAllergens(S,'r').unknown.length);
+B.archived=false;
+S.ings.push({id:'t',name:'Beurre de tourage',unit:'g'},{id:'x',name:'Beurre de cacao',unit:'g'});
+a.equal(E.familyRefs(S,E.ing(S,'t')).length,2);a.equal(E.familyRefs(S,E.ing(S,'x')).length,0);
+ctx.chooseRecipeProduct(l,A.id);a.equal(E.recipeAllergens(S,'r').res.soja,undefined);
+a.equal(E.prodAllergens(S,prod).res.soja,'T');
+console.log('OK · fiche générique, choix par recette, prix, lots, allergènes, courses, réservations, stock et archives');
+
+ctx.numFr=Number;ctx.toBaseQty=(n,u)=>u==='kg'?n*1000:n;
+part('app4','function parseSize','function ticketReview');
+const ticket={store:'Test',lines:[{label:'FARINE T55 1 KG'},{label:'SUCRE GLACE 250 G'}]};
+ctx.prepTicket(ticket);a.equal(ticket.lines[0].newName,'Farine');a.equal(ticket.lines[1].newName,'Sucre');
+a.equal(ctx.ingPick({name:'Marque T55',genericName:'Farine de blé T55'}).newName,'Farine');
+a.equal(ctx.ingPick({name:'Produit inconnu',family:'Praliné'}).newName,'Praliné');
+console.log('OK · tickets, indications Open Food Facts et correction manuelle');
